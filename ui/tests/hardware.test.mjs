@@ -308,3 +308,19 @@ test('pair obstacle search is optional and bounded by pitch and step count', asy
     assert.equal(plan(v),undefined);
   }
 });
+
+test('local placement requires explicit nets and bounded search', async () => {
+  const { localPlan } = await import('../src/hardware.ts');
+  assert.deepEqual(localPlan('R2','/A，/B','4','.5','.25'),{optimizeLocal:{
+    ref:'R2',nets:['/A','/B'],radius:4,step:.5,clearance:.25
+  }});
+  for (const v of ['', '/A*','/A,/A','/B?']) assert.equal(localPlan('R2',v,'4','.5','.25'),undefined);
+  assert.equal(localPlan('R2','/A','4','.2','.25'),undefined);
+});
+
+test('layer search validates destination and via clearance budget', async () => {
+  const { differentialPlan } = await import('../src/hardware.ts');
+  const plan = via => differentialPlan('P','N','F.Cu','.2','.25','.01',['.5','1','.3'],via);
+  assert.deepEqual(plan(['In1.Cu','.6','.3']).routePair.detour.via,{to:'In1.Cu',size:.6,drill:.3});
+  for (const v of [['F.Cu','.6','.3'],['In1.Cu','.8','.3'],['In1.Cu','.2','.3']]) assert.equal(plan(v),undefined);
+});

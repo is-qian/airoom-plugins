@@ -269,7 +269,7 @@ export function placementPlan(anchors: string, from: string, to: string, distanc
   };
 }
 
-export function differentialPlan(positive: string, negative: string, layer: string, width: string, gap: string, delta: string, search?: [string,string,string]) {
+export function differentialPlan(positive: string, negative: string, layer: string, width: string, gap: string, delta: string, search?: [string,string,string], alternate?: [string,string,string]) {
   const nets = [positive.trim(), negative.trim()];
   const decimal = (v: string) => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(v) && Number.isFinite(Number(v));
   if (nets.some(n => !n || n.length > 128) || nets[0] === nets[1] || !['F.Cu', 'B.Cu'].includes(layer)
@@ -278,9 +278,14 @@ export function differentialPlan(positive: string, negative: string, layer: stri
   const [step,maxOffset,clearance] = (search ?? []).map(Number);
   if (search && (!search.every(decimal) || step < Number(width)+Number(gap) || step > 20 ||
       maxOffset < step || maxOffset > 32*step || clearance < 0.01 || clearance > 10)) return;
+  const [to,size,drill] = alternate ?? ['', '', ''];
+  if (alternate && (!search || !/^(?:[FB]|In[1-9]\d?)\.Cu$/.test(to) || to === layer ||
+      ![size,drill].every(decimal) || Number(drill)<0.05 || Number(drill)>5 ||
+      Number(size)<Number(drill)+0.01 || Number(size)>10 || 2*step<Number(size)+clearance)) return;
+  const via = alternate ? {via:{to,size:Number(size),drill:Number(drill)}} : {};
   return {
     routePair: { nets, layer, width: Number(width), gap: Number(gap),
-      ...(search ? { detour: { step, maxOffset, clearance } } : {}) },
+      ...(search ? { detour: { step, maxOffset, clearance, ...via } } : {}) },
     constraints: { matchGroups: [{ nets, maxDeltaMm: Number(delta) }] },
   };
 }
@@ -306,4 +311,15 @@ export function escapePlan(reference: string, names: string, layer: string, line
       width < 0.01 || width > 5 || clearance < 0.01 || clearance > 5 ||
       hole < 0.05 || hole > 5 || diameter < hole + 0.01 || diameter > 10) return;
   return { escapeBga: { ref, balls, layer, width, clearance, via: { size: diameter, drill: hole } } };
+}
+
+export function localPlan(reference: string, names: string, range: string, grid: string, gap: string) {
+  const ref = reference.trim();
+  const nets = names.split(/[,，\s]+/).filter(Boolean);
+  const [radius,step,clearance] = [range,grid,gap].map(Number);
+  if (!/^[a-zA-Z0-9_]+$/.test(ref) || nets.length<1 || nets.length>8 || new Set(nets).size!==nets.length ||
+      nets.some(n=>n.length>128 || !/^[a-zA-Z0-9_+./-]+$/.test(n) || /^\d+$/.test(n)) ||
+      [range,grid,gap].some(v=>!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(v)) ||
+      step<0.05 || radius<step || radius>10 || radius>16*step || clearance<0.01 || clearance>5) return;
+  return {optimizeLocal:{ref,nets,radius,step,clearance}};
 }

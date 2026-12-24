@@ -36,9 +36,9 @@ export type Pair = {
   geometry?: {
     segments: [number, string, Point, Point][];
     vias: [number, Point, number, number][];
-    obstacles?: [Point, Point, number][];
+    obstacles?: [Point, Point, number, string?][];
   };
-  detour?: {step: number; maxOffset: number; clearance: number; observedMm: number | null} | null;
+  detour?: {step: number; maxOffset: number; clearance: number; observedMm: number | null; changes?: {at: Point; to: string; size: number; drill: number}[]} | null;
   lengthsMm: number[];
   layers: string[];
   minGapMm: number;
@@ -63,6 +63,9 @@ export type Tuning = {
   targetMm: number;
   members: { net: string; beforeMm: number; afterMm: number }[];
   verified: boolean;
+};
+export type Local = Pick<Tuning, 'members' | 'verified'> & {
+  ref: string; from: Point; to: Point; candidates: number; layer: string; width: number; savedMm: number;
 };
 export type Signal =
   | {
@@ -110,13 +113,16 @@ function RouteGeometry({ route, zh }: {route: Pair | Escape; zh: boolean}) {
         <option value="">{zh ? '叠加各层' : 'All layers'}</option>
         {[...new Set(route.layers)].map(l=><option key={l}>{l}</option>)}
       </select>
+      {!bga && !layer && route.viaPairs>0 && <span className="text-slate-400">
+        {zh?'虚线表示其他铜层':'Dashed tracks are on other layers'}
+      </span>}
       {!!pads?.length && <button className="rounded border border-slate-700 px-2" onClick={()=>focus(!zoom)}>
         {zoom ? (zh?'显示全程':'Full route') : (zh?'放大球阵':'Zoom to balls')}
       </button>}
     </figcaption>
     <svg viewBox={[x, y, width, height].join(' ')} role="img" aria-label={route.nets.join(' / ')}
       className="w-full rounded bg-slate-950 mt-1" style={{height: Math.max(92, Math.min(250, 420*height/width))}}>
-      {data.obstacles?.map(([[x,y],[u,v],r],i) => x===u && y===v ?
+      {data.obstacles?.filter(o=>!layer || !o[3] || o[3]==="*.Cu" || o[3]===layer).map(([[x,y],[u,v],r],i) => x===u && y===v ?
         <circle key={i} cx={x} cy={y} r={r} fill="#9f4548"/> :
         <line key={i} x1={x} y1={y} x2={u} y2={v} stroke="#9f4548" strokeWidth={2*r} strokeLinecap="round"/>)}
       {bga && (!layer || layer===route.layers[0]) && pads?.map(([ball,[x,y],r])=>{
@@ -126,7 +132,8 @@ function RouteGeometry({ route, zh }: {route: Pair | Escape; zh: boolean}) {
         </circle>;
       })}
       {data.segments.map(([i,l,a,b],k) => (!layer || layer===l) &&
-        <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={colors[i]} strokeWidth={route.width} strokeLinecap="round">
+        <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={colors[i]} strokeWidth={route.width} strokeLinecap="round"
+          strokeDasharray={!bga && !layer && l!==route.layer ? [route.width*3,route.width*2.5].join(' ') : undefined}>
           <title>{route.nets[i]} · {l}</title>
         </line>)}
       {data.vias.map(([i,[x,y],size,drill],k)=><g key={k}>
@@ -138,10 +145,10 @@ function RouteGeometry({ route, zh }: {route: Pair | Escape; zh: boolean}) {
   </figure>;
 }
 
-export function RoutingReview({ zh, routing, pair, escape, tuning, signals }: {
-  zh: boolean; routing?: Routing; pair?: Pair; escape?: Escape; tuning?: Tuning; signals?: Signal[];
+export function RoutingReview({ zh, routing, pair, escape, tuning, local, signals }: {
+  zh: boolean; routing?: Routing; pair?: Pair; escape?: Escape; tuning?: Tuning; local?: Local; signals?: Signal[];
 }) {
-  if (!routing && !pair && !escape && !tuning && !signals?.length) return null;
+  if (!routing && !pair && !escape && !tuning && !local && !signals?.length) return null;
   const t = (cn: string, en: string) => zh ? cn : en;
   const fmt = (v: number | null) => v == null ? t('无法核实', 'unknown') : Number(v.toFixed(4));
   const point = (p: Point) => '(' + p.map(fmt).join(', ') + ') mm';
@@ -167,7 +174,8 @@ export function RoutingReview({ zh, routing, pair, escape, tuning, signals }: {
       <p>{t('主干中心线', 'Trunk centerline')} {fmt(pair.coupledMm)} mm · {t('最小边间距', 'Min gap')} {fmt(pair.minGapMm)} mm</p>
       <p>{t('转弯', 'Turns')} {pair.turns} · {t('成对过孔', 'Via pairs')} {pair.viaPairs} · {t('同步加长', 'Added per trace')} {fmt(pair.extraMm)} mm</p>
       {pair.detour && <>
-        <p>{t('单层避障', 'Single-layer detour')} · {t('步长', 'Step')} {fmt(pair.detour.step)} mm · {t('偏移上限','Max offset')} {fmt(pair.detour.maxOffset)} mm</p>
+        <p>{pair.viaPairs ? t('跨层避障','Layer detour') : t('单层避障', 'Single-layer detour')} · {t('步长', 'Step')} {fmt(pair.detour.step)} mm · {t('偏移上限','Max offset')} {fmt(pair.detour.maxOffset)} mm</p>
+        {pair.detour.changes?.map((v,i)=><p key={i}>{point(v.at)} → {v.to} · Ø{fmt(v.size)} / Ø{fmt(v.drill)} mm</p>)}
         <p>{t('障碍间距要求','Required clearance')} {fmt(pair.detour.clearance)} mm
           {pair.detour.observedMm != null && <> · {t('估算最小值','Est. minimum')} {fmt(pair.detour.observedMm)} mm</>}</p>
         <p className="text-slate-400">{t('红色为邻近焊盘、孔和直线的估算边界。请另查板边、弧线、禁布区及铜区。',
@@ -191,6 +199,15 @@ export function RoutingReview({ zh, routing, pair, escape, tuning, signals }: {
       </p>)}
       <p>{escape.verified ? t('走线与过孔已回读，整板 DRC 通过。长度不含孔筒。','Tracks and vias read back. Board DRC clean. Lengths exclude via barrels.')
         : t('整板检查未通过，请查看 DRC。', 'Board checks failed. See DRC.')}</p>
+    </section>}
+    {local && <section className="rounded border border-slate-700 p-2">
+      <strong className={local.verified?'text-teal-200':'text-rose-300'}>{t('局部重布线','Local rerouting')} · {local.ref}</strong>
+      <p>{point(local.from)} → {point(local.to)}</p>
+      <p>{t('候选位置','Candidates')} {local.candidates} · {local.layer} · {fmt(local.width)} mm</p>
+      {local.members.map(m=><p key={m.net}>{m.net} · {fmt(m.beforeMm)} → {fmt(m.afterMm)} mm</p>)}
+      <p>{t('总线长减少','Total length saved')} {fmt(local.savedMm)} mm</p>
+      <p>{local.verified?t('已回读器件和走线，整板 DRC 通过。','Placement and traces verified. Board DRC clean.'):
+        t('线长未缩短或整板检查未通过。','No reduction or board checks failed.')}</p>
     </section>}
     {tuning && <section className="rounded border border-slate-700 p-2">
       <strong className={tuning.verified ? 'text-teal-200' : 'text-rose-300'}>
