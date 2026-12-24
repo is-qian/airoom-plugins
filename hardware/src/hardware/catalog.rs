@@ -1,10 +1,6 @@
 use super::*;
 use sexpr::Node;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    sync::OnceLock,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn pins(symbol: &Node) -> Vec<String> {
     symbol
@@ -25,7 +21,7 @@ fn pads(f: &Node) -> Vec<String> {
         })
         .collect()
 }
-fn library(text: &str, origin: &str, rows: &mut Vec<Value>) -> Result<()> {
+pub(super) fn library(text: &str, origin: &str, rows: &mut Vec<Value>) -> Result<()> {
     let n = Node::parse(text)?;
     match n.tag() {
         "kicad_symbol_lib" => {
@@ -63,37 +59,6 @@ fn library(text: &str, origin: &str, rows: &mut Vec<Value>) -> Result<()> {
         _ => return Err(invalid("Unknown KiCad library")),
     }
     Ok(())
-}
-
-fn bundled() -> &'static [(String, PathBuf)] {
-    static INDEX: OnceLock<Vec<(String, PathBuf)>> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        let mut index = Vec::new();
-        if let Some(dir) = cli::runtime("bp-17.3/share/kicad") {
-            for (kind, ext) in [("symbols", "kicad_sym"), ("footprints", "kicad_mod")] {
-                for lib in fs::read_dir(dir.join(kind)).into_iter().flatten().flatten() {
-                    if !lib.file_type().is_ok_and(|t| t.is_dir()) {
-                        continue;
-                    }
-                    for file in fs::read_dir(lib.path()).into_iter().flatten().flatten() {
-                        let path = file.path();
-                        if path.extension().is_some_and(|v| v == ext)
-                            && file.file_type().is_ok_and(|t| t.is_file())
-                        {
-                            let id = format!(
-                                "{}:{}",
-                                lib.path().file_stem().unwrap().to_string_lossy(),
-                                path.file_stem().unwrap().to_string_lossy()
-                            );
-                            index.push((id, path))
-                        }
-                    }
-                }
-            }
-        }
-        index.sort();
-        index
-    })
 }
 
 fn evidence(d: &Design) -> Result<Vec<Value>> {
@@ -235,24 +200,16 @@ pub fn run(d: &Design, action: Action, query: &str) -> Result<Value> {
 pub fn search(mut rows: Vec<Value>, query: &str) -> Result<Value> {
     let local = rows.len();
     let term = query.trim().to_lowercase();
-    let mut matches = 0;
-    if term.chars().count() >= 2 {
-        for (id, path) in bundled() {
-            if !id.to_lowercase().contains(&term) {
-                continue;
-            }
-            matches += 1;
-            if matches <= 60 {
-                library(
-                    &project::read(path)?,
-                    &format!("Backplane · {id}"),
-                    &mut rows,
-                )?
-            }
-        }
-    }
+    let db = library_index::Index::open()?;
+    let matches = if term.chars().count() >= 2 {
+        db.search(&term, &mut rows)?
+    } else {
+        0
+    };
     if !term.is_empty() {
         rows.retain(|r| r.to_string().to_lowercase().contains(&term))
     }
-    Ok(json!({"rows":rows,"local":local,"bundledMatches":matches,"partial":matches>60}))
+    Ok(
+        json!({"indexStats":db.stats()?,"rows":rows,"local":local,"bundledMatches":matches,"partial":matches>60}),
+    )
 }

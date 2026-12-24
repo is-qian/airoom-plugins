@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { LibraryStats } from '../componentReport';
 import { Plot } from './HardwarePlot';
 import { NativeEditor } from './NativeEditor';
 import { HardwareDelivery } from './HardwareDelivery';
@@ -31,6 +32,7 @@ type Project = {
   pages: { path: string; name: string }[];
 };
 type Report = {
+  indexStats?:LibraryStats;
   placementRotation?:boolean;
   waves?:Wave[]; scope?:string; ports?:string[];
   delta?: ReturnType<typeof compareFindings>;
@@ -422,6 +424,9 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     {!stale && action==='route' && view && 'rows' in view && project && <RouteEditor key={path+project.revision} rows={view.rows} zh={zh}
       query={plan=>query({action:"route",plan,path,revision:project.revision})} finish={(proposal,approve)=>query({action:approve?"publish":"discard",proposal})}
       onSave={file=>void load(true,file,'front',undefined,true)}/>}
+    {view && 'rows' in view && view.indexStats && <p className="text-slate-400">
+      {view.indexStats.persistent?'SQLite':zh?'内存索引':'In-memory'} · {zh?'符号':'Symbols'} {view.indexStats.symbol} · {zh?'封装':'Footprints'} {view.indexStats.footprint} · STEP {view.indexStats.step}
+    </p>}
     {!stale && action!=='route' && view && 'rows' in view && <Rows lang={lang} report={view} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
       row => onInsert([path, project?.revision.slice(0, 10), title, row].join(' · ')) : undefined} />}
     {!path && !busy && !view && <p className="text-slate-400">{scan?.projects.length ? t.hwSearchHint : t.hwHint}</p>}
