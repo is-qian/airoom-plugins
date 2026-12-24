@@ -4,14 +4,14 @@ import {Mates,SolidSketch} from './SolidSketch';
 import {SolidHardware} from './SolidHardware';
 import {Placement, MotionReview} from './SolidMotion';
 import {SolidViewer} from './SolidViewer';
-import {type MotionReport,newSketch,solidPlan,solidRequest} from '../solid';
+import {type Plan,type MotionReport,worstFrame,newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
   motion?:MotionReport;
   process?:Inspection[];
   drawings?:{file:string;part:string;dimensions:number;findings:{kind:string;count:number}[]}[];
   hardware?:{reference:string;size:string;length:number|null;occurrences:string[];quantity:number}[];
-  meshes?:string[]; views?:Record<string,string>; status:'clear'|'blocked'; proposal?:string; folder?:string;
+  enclosure?:string[]; fixedMeshes?:{name:string;mesh:string}[]; meshes?:string[]; views?:Record<string,string>; status:'clear'|'blocked'; proposal?:string; folder?:string;
   board?:{nominal:number;exported:number;margin:number};
   coverage?:{included:number;total:number;missing:string[]};
   parts:{name:string;file:string;volume:number;bounds:number[];pose:number[][];relative?:{at:number[];turn:number}}[];
@@ -50,14 +50,24 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
     (back?remember:redo)(stack.slice(0,-1));
     update(stack[stack.length-1]);
   };
+  async function attachCase() {
+    if(!plan||!linked||!revision)return;
+    wait(true);fail('');
+    try{
+      const r=await query<{plan:Plan['enclosure'];revision:string}>({action:'mechanical',path,revision});
+      if(!r.plan||r.revision!==revision)throw Error(zh?'请重新打开工程':'Reload the PCB');
+      write({...plan,enclosure:r.plan});
+    }catch(e){fail(String(e))}
+    finally{wait(false)}
+  }
   async function run(action:'solid_example'|'solid'|'publish'|'discard',index=0){
     fail('');wait(true);save('');select('iso');
     try{
       if(action==='solid_example')write(await query({action,index}));
       else if(action==='solid' && req){
         const r=await query<Report>(req);
-        seek(r.motion?.frames.find(f=>f.violations)?.step??0);
-        if(r.motion && r.meshes)select('orbit');
+        seek(r.motion?.failed?worstFrame(r.motion):0);
+        if((r.motion||r.fixedMeshes) && r.meshes)select('orbit');
         show(r);
       }
       else if(report?.proposal){
@@ -100,6 +110,12 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           <input type="checkbox" checked={linked} disabled={!revision} onChange={e=>{link(e.target.checked);update(text)}}/>
           {zh?'联查当前 PCB 与已加载器件':'Include PCB and loaded components'}
         </label>
+        {plan && (linked||plan.enclosure) && <div className="space-y-1">
+          {plan.enclosure?<button className={button} onClick={()=>write({...plan,enclosure:undefined})}>{zh?'移除联查外壳':'Remove enclosure'}</button>:
+            <button className={button} onClick={()=>void attachCase()}>{zh?'加入建议外壳':'Add suggested enclosure'}</button>}
+          {plan.enclosure && <p className="text-slate-300">{zh?'固定底壳和上盖。可在 JSON 的 enclosure 中调整参数。外壳与 PCB 只参与联查，三者之间允许接触。':'Fixed tray and lid. Edit enclosure in JSON. Case and PCB are references only and may touch each other.'}</p>}
+          {!linked && <p className="text-amber-300">{zh?'请勾选联查当前 PCB 或移除外壳。':'Include the PCB or remove the enclosure.'}</p>}
+        </div>}
         {linked && <p className="break-all text-slate-400">{path} · {revision?.slice(0,10)}<br/>{zh?'板框左上角底面为原点，向右 +X、向下 −Y、向上 +Z。':'Origin at bottom of top-left corner. Right +X, down −Y, up +Z.'}</p>}
         {plan && <div className="space-y-2">
           <label className="flex items-center gap-2">{zh?'最小间隙 (mm)':'Minimum gap (mm)'}
@@ -131,12 +147,13 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
       {error && <p role="alert" className="break-all text-rose-300">{error}</p>}
       {report && <>
         <div className="flex justify-between font-semibold">
-          <span>STEP · {report.parts.length} {zh?'个零件':'parts'}{report.board?' + PCBA':''}</span>
+          <span>STEP · {report.parts.length} {zh?'个零件':'parts'}{report.board?' + PCBA':''}{report.enclosure?(zh?' + 外壳':' + case'):''}</span>
           <span className={report.proposal?'text-teal-300':'text-rose-300'}>{report.proposal?(zh?'可另存':'Ready to save'):(zh?'装配检查未通过':'Assembly blocked')}</span>
         </div>
         {views.length>1 && <div className="flex flex-wrap gap-1">{views.map(k=>
           <button key={k} aria-pressed={k===current} className={button+(k===current?' bg-teal-900 text-teal-100':'')} onClick={()=>select(k)}>{angles[k]}</button>)}</div>}
-        {current==='orbit' && report.meshes?<SolidViewer motion={report.motion} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='orbit' && report.meshes?<SolidViewer fixedMeshes={report.fixedMeshes} motion={report.motion} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='orbit' && report.board && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
         {report.motion && <MotionReview motion={report.motion} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
         {report.parts.map((p,i)=><div key={p.file} className="flex justify-between flex-wrap gap-1">
           <span>{p.name} · {p.file}.sc</span>
@@ -163,7 +180,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         </div>)}
         {report.board && report.coverage && <div className="text-slate-300">
           <p>PCBA · {report.coverage.included}/{report.coverage.total} STEP · {zh?'标称 / 导出板厚':'Nominal / exported'} {fmt(report.board.nominal)} / {fmt(report.board.exported)} mm</p>
-          <p>{zh?'板厚差保守加到所有板件间隙':'Extra clearance on all PCB pairs'} +{fmt(report.board.margin)} mm</p>
+          <p>{zh?'板厚差加到机械零件与 PCB 的间隙下限':'Extra clearance between parts and PCB'} +{fmt(report.board.margin)} mm</p>
           {!!report.coverage.missing.length && <p className="text-rose-300">{zh?'缺模型':'Missing models'} · {report.coverage.missing.join(', ')}</p>}
         </div>}
         {!!report.checks.length && <table className="w-full text-xs text-right">

@@ -1,17 +1,23 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import * as THREE from 'three';
 import {STLLoader} from 'three/examples/jsm/loaders/STLLoader.js';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 
-import type {MotionReport} from '../solid';
+import {progress,type MotionReport} from '../solid';
 
-type Part={name:string;pose:number[][];volume:number};
-type Props={motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
-const palette=[0x4f9cad,0xf1b764,0x98bb7a,0xaa99cc,0xc77882,0x78b8fc,0xcea37e,0x9dabbf];
+type Part={name:string;pose:number[][];volume?:number};
+type Props={fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
+const palette=[0x4f9cad,0xf1b764,0x98bb7a,0xaa99cc,0xc77882,0x78b8fc,0xcea37e,0x9dabbf,0x249765];
 
-export function SolidViewer({parts,meshes,zh,motion,index}:Props) {
+const origin=[[1,0,0,0],[0,1,0,0],[0,0,1,0]];
+export function SolidViewer({parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
+  const parts=useMemo<Part[]>(()=>fixedMeshes?[...pieces,...fixedMeshes.map(f=>({name:f.name,pose:origin}))]:pieces,[pieces,fixedMeshes]);
+  const meshes=useMemo(()=>fixedMeshes?[...stl,...fixedMeshes.map(f=>f.mesh)]:stl,[stl,fixedMeshes]);
+  const shell=(i:number)=>i>=pieces.length && parts[i].name!=='PCBA';
+  const color=(i:number)=>i<pieces.length?palette[i]:shell(i)?0x9aaecf:palette[8];
+  const [opaque,solid]=useState(false);
   const host=useRef<HTMLDivElement>(null);
-  const adjust=useRef<((chosen:number,offset:number,frame:number)=>void)|undefined>(undefined);
+  const adjust=useRef<((chosen:number,offset:number,frame:number,opaque:boolean)=>void)|undefined>(undefined);
   const [failed,fail]=useState(false);
   const [selected,pick]=useState(-1);
   const [spread,explode]=useState(0);
@@ -27,7 +33,7 @@ export function SolidViewer({parts,meshes,zh,motion,index}:Props) {
       const loader=new STLLoader();
       for(const [i,src] of meshes.entries()){
         const geometry=loader.parse(Uint8Array.from(atob(src),c=>c.charCodeAt(0)).buffer);
-        const model=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:palette[i],roughness:.58}));
+        const model=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:color(i),roughness:.58}));
         models.push(model);
         const pose=new THREE.Matrix4().fromArray([...parts[i].pose.flat(),0,0,0,1]).transpose();
         model.applyMatrix4(pose);
@@ -35,9 +41,9 @@ export function SolidViewer({parts,meshes,zh,motion,index}:Props) {
       }
       const box=new THREE.Box3().setFromObject(scene);
       const base=models.map(m=>{m.updateMatrix();return m.matrix.clone()});
-      const matrices=motion?.frames.map(frame=>{
-        const {pivot,axis,travel,steps}=motion.spec;
-        const t=frame.step/steps;
+      const matrices=motion?.frames.map((frame,i)=>{
+        const {pivot,axis,travel}=motion.spec;
+        const t=progress(motion,i);
         return new THREE.Matrix4().makeTranslation(...pivot)
           .multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...axis).normalize(),frame.angle*Math.PI/180))
           .multiply(new THREE.Matrix4().makeTranslation(-pivot[0],-pivot[1],-pivot[2]))
@@ -84,22 +90,30 @@ export function SolidViewer({parts,meshes,zh,motion,index}:Props) {
         const rect=canvas.getBoundingClientRect();
         const ray=new THREE.Raycaster();
         ray.setFromCamera(new THREE.Vector2(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height),camera);
-        const hit=ray.intersectObjects(models,false)[0];
+        const hit=ray.intersectObjects(models.filter(m=>m.material.opacity>.2),false)[0];
         pick(models.findIndex(m=>m===hit?.object));
       },{signal:events.signal});
-      adjust.current=(chosen,offset,frame)=>{
+      const levels=parts.map((p,i)=>{
+        if(!fixedMeshes)return i/Math.max(1,models.length-1)-.5;
+        if(i<pieces.length)return (i+1)/(pieces.length+1)*.65;
+        return p.name==='Tray' ? -.55 : p.name==='Lid' ? .7 : 0;
+      });
+      adjust.current=(chosen,offset,frame,opaque)=>{
+        camera.zoom=1/(1+.005*offset);
+        camera.updateProjectionMatrix();
         models.forEach((m,i)=>{
-          const fraction=i/Math.max(1,models.length-1)-.5;
           const pose=base[i].clone();
           if(moving[i]&&matrices?.[frame])pose.premultiply(matrices[frame]);
           pose.decompose(m.position,m.quaternion,m.scale);
           m.position.sub(center);
-          m.position.z+=fraction*size*.68*offset/100;
+          m.position.z+=levels[i]*size*.68*offset/100;
           const sample=motion?.frames[frame];
           const failed=sample?.violations && sample.pair.includes(parts[i].name);
-          m.material.emissive.setHex(chosen===i?0x165654:failed?0x561017:0);
-          m.material.transparent=chosen>=0&&chosen!==i;
-          m.material.opacity=m.material.transparent?.23:1;
+          m.material.color.setHex(failed?0xe34b65:color(i));
+          m.material.emissive.setHex(chosen===i?0x165654:failed?0x661017:0);
+          const ghost=shell(i) && !opaque && chosen!==i;
+          m.material.opacity=ghost ? .16 : chosen>=0&&chosen!==i ? .23 : 1;
+          m.material.transparent=m.material.opacity<1;
           m.material.depthWrite=!m.material.transparent;
         });
         render();
@@ -112,17 +126,20 @@ export function SolidViewer({parts,meshes,zh,motion,index}:Props) {
       renderer?.dispose();renderer?.domElement.remove();
     };
   },[meshes,parts,motion]);
-  useEffect(()=>adjust.current?.(selected,spread,index),[selected,spread,meshes,parts,index,motion]);
+  useEffect(()=>adjust.current?.(selected,spread,index,opaque),[selected,spread,meshes,parts,index,motion,opaque]);
   if(failed)return <p className="text-amber-300">{zh?'交互预览不可用，请切换至 STEP 快照。':'Interactive view unavailable. Switch to a STEP snapshot.'}</p>;
   return <div className="space-y-2">
     <div ref={host} className="h-64 w-full overflow-hidden rounded-lg"/>
     <div className="flex items-center gap-2 flex-wrap">
       {parts.map((part,i)=><button key={part.name} aria-pressed={selected===i} className="border border-slate-700 rounded px-2 py-1 cursor-pointer"
-        style={{color:'#'+palette[i].toString(16)}} onClick={()=>pick(selected===i?-1:i)}>{part.name}</button>)}
-      {selected>=0 && <span>{parts[selected].volume.toFixed(2)} mm³</span>}
+        style={{color:'#'+color(i).toString(16)}} onClick={()=>pick(selected===i?-1:i)}>{part.name}</button>)}
+      {parts[selected]?.volume!=null && <span>{parts[selected].volume.toFixed(2)} mm³</span>}
     </div>
+    {fixedMeshes?.length===3 && <label className="flex items-center gap-2">
+      <input type="checkbox" checked={opaque} onChange={e=>solid(e.target.checked)}/>{zh?'不透明外壳':'Opaque case'}
+    </label>}
     {!motion && parts.length>1 && <label className="flex items-center gap-2">{zh?'爆炸图':'Explode'}
       <input className="flex-1 accent-teal-400 min-w-0" type="range" min="0" max="100" value={spread} onChange={e=>explode(+e.target.value)}/>{spread}%</label>}
-    <p className="text-slate-400">{zh?'拖动旋转，滚轮缩放，点击选件。仅显示机械件 STL。':'Drag to rotate, scroll to zoom, click to select. Mechanical STL only.'}</p>
+    <p className="text-slate-400">{zh?'拖动旋转，滚轮缩放，点击选件。网格仅供预览。':'Drag to rotate, scroll to zoom, click to select. Meshes are for preview only.'}</p>
   </div>;
 }

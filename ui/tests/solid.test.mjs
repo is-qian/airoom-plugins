@@ -132,3 +132,29 @@ test('motion vectors and tilt are validated before rendering controls',()=>{
   p.parts[0].tilt=[90];
   assert.equal(parse(m),undefined);
 });
+
+import {progress,worstFrame,solidRequest} from '../src/solid.ts';
+
+test('adaptive controls preserve signed limits and reject malformed joints and unlinked shells',()=>{
+  const p=newSketch('extrude');
+  const m={part:'Part1',axis:[0,1,0],pivot:[1,2,3],travel:[0,-5,0],angle:0,steps:2,adaptive:true,
+    joint:{kind:'slider',limits:[-5,0]}};
+  const parse=motion=>solidPlan(JSON.stringify({...p,motion}));
+  assert.deepEqual(parse(m).motion,m);
+  for(const joint of [null,{}, {kind:'slider',limits:[-5]}, {kind:'hinge',limits:[0,'90']}, {kind:'bad',limits:[0,1]}])
+    assert.equal(parse({...m,joint}),undefined);
+  assert.equal(parse({...m,adaptive:1}),undefined);
+  const text=JSON.stringify({...p,enclosure:{wall:2}});
+  assert.equal(solidRequest(text,false,''),undefined);
+  assert.equal(solidRequest(text,true,'pcb','rev').plan.enclosure.wall,2);
+});
+
+test('motion playback uses normalized adaptive time and keeps legacy spacing',()=>{
+  const m={spec:{steps:2},frames:[{step:0,t:0,gap:1,minimum:0,overlap:0},
+    {step:1,t:.125,gap:0,minimum:1,overlap:0},{step:2,t:.25,gap:0,minimum:1,overlap:2},
+    {step:3,t:.5,gap:0,minimum:1,overlap:1},{step:4,t:1,gap:1,minimum:1,overlap:0}]};
+  assert.equal(worstFrame(m),2);
+  assert.equal(progress(m,2),.25);
+  assert.equal(progress(m,4),1);
+  assert.equal(progress({spec:m.spec,frames:[{step:0},{step:1}]},1),.5);
+});

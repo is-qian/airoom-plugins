@@ -9,17 +9,34 @@ function validProcess(s:Process){
   return s && (s.kind==='print'?Number.isFinite(s.angle):s.kind==='cnc'?[s.radius,s.wall,s.ratio].every(Number.isFinite):s.kind==='sheet'&&Number.isFinite(s.thickness));
 }
 type Vec=[number,number,number];
-export type Motion={part:string;pivot:Vec;axis:Vec;travel:Vec;angle:number;steps:number};
-export type MotionReport={spec:Motion;moving:string[];failed:number;frames:{
-  step:number;angle:number;status:'clear'|'gap'|'overlap';pair:string[];gap:number;minimum:number;overlap:number;violations:number;
+export type Joint={kind:'hinge'|'slider';limits:Range};
+type Sweep={status:'clear'|'blocked'|'unresolved';checks:number;added:number;covered:number;blocked:number;
+  unresolved:{start:number;end:number;reason:'budget'|'depth'}[];marginBound:number|null};
+export type Motion={adaptive?:boolean;joint?:Joint;part:string;pivot:Vec;axis:Vec;travel:Vec;angle:number;steps:number};
+export type MotionReport={sweep?:Sweep;spec:Motion;moving:string[];failed:number;frames:{
+  step:number;t?:number;angle:number;status:'clear'|'gap'|'overlap';pair:string[];gap:number;minimum:number;overlap:number;violations:number;
 }[]};
+export function progress(m:MotionReport,index:number) {
+  const f=m.frames[index]??m.frames[0];
+  return f.t??f.step/m.spec.steps;
+}
+
+export function worstFrame(m:MotionReport) {
+  return m.frames.reduce((a,b)=>b.overlap>a.overlap ||
+    (b.overlap===a.overlap && b.gap-b.minimum<a.gap-a.minimum)?b:a).step;
+}
+
 function validMotion(m:Motion) {
+  const j=m?.joint;
+  if(j!==undefined && (!j || !['hinge','slider'].includes(j.kind) || !Array.isArray(j.limits)
+    || j.limits.length!==2 || !j.limits.every(Number.isFinite)))return false;
+  if(m?.adaptive!==undefined && typeof m.adaptive!=='boolean')return false;
   return typeof m?.part==='string' && Number.isFinite(m.angle) && Number.isInteger(m.steps)
     && [m.pivot,m.axis,m.travel].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite));
 }
 export type Piece = {tilt?:[number,number];process?:Process;name:string; parent?:string; features:{kind:string}[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
-export type Plan = {motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
+export type Plan = {enclosure?:Record<string,unknown>;motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
 
 function validMate(m:Mate) {
   if(m?.fit!==undefined){
@@ -43,6 +60,7 @@ export function profile(f:{kind:string}): f is Profile {
 export function solidPlan(text:string):Plan|undefined {
   try {
     const p=JSON.parse(text);
+    if (p?.enclosure!==undefined && (!p.enclosure || typeof p.enclosure!=='object' || Array.isArray(p.enclosure)))return;
     if ((p?.motion!==undefined&&!validMotion(p.motion)) || (p?.drawings!==undefined&&typeof p.drawings!=='boolean') || !Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
         (p.clearance!==undefined && !Number.isFinite(p.clearance))) return;
     for(const part of p.parts) {
@@ -59,7 +77,7 @@ export function solidPlan(text:string):Plan|undefined {
 
 export function solidRequest(text:string, linked:boolean, path:string, revision?:string) {
   const plan=solidPlan(text);
-  if(!plan || (linked && (!path || !revision))) return;
+  if(!plan || (plan.enclosure && !linked) || (linked && (!path || !revision))) return;
   return linked ? {action:'solid',plan,path,revision} : {action:'solid',plan};
 }
 
