@@ -268,3 +268,15 @@ export function placementPlan(anchors: string, from: string, to: string, distanc
     constraints: { fixed },
   };
 }
+
+export function differentialPlan(positive: string, negative: string, layer: string, width: string, gap: string, delta: string) {
+  const nets = [positive.trim(), negative.trim()];
+  const decimal = (v: string) => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(v) && Number.isFinite(Number(v));
+  if (nets.some(n => !n || n.length > 128) || nets[0] === nets[1] || !['F.Cu', 'B.Cu'].includes(layer)
+    || ![width, gap].every(v => decimal(v) && Number(v) >= 0.01 && Number(v) <= 10)
+    || !decimal(delta) || Number(delta) > 1e9) return;
+  return {
+    routePair: { nets, layer, width: Number(width), gap: Number(gap) },
+    constraints: { matchGroups: [{ nets, maxDeltaMm: Number(delta) }] },
+  };
+}

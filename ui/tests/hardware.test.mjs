@@ -266,3 +266,14 @@ test('assembly review separates BOM and placement exclusions in both languages',
   assert.equal(assemblyLabel('excludedFromPlacement', false), 'Excluded from placement');
   assert.equal(assemblyLabel('dnp', true), '不装配');
 });
+
+test('differential plan retains exact net labels and validates geometry and limits', async () => {
+  const { differentialPlan } = await import('../src/hardware.ts');
+  const args = [' /USB/D+ ', '/USB/D-', 'F.Cu', '0.2', '.25', '0'];
+  const plan = differentialPlan(...args);
+  assert.deepEqual(plan.routePair, { nets: ['/USB/D+', '/USB/D-'], layer: 'F.Cu', width: 0.2, gap: 0.25 });
+  assert.deepEqual(plan.constraints.matchGroups, [{ nets: plan.routePair.nets, maxDeltaMm: 0 }]);
+  for (const [index, value] of [[0,' '], [1,'/USB/D+'], [2,'In1.Cu'], [3,'-1'], [4,'0'], [4,'Infinity'], [5,'']]) {
+    assert.equal(differentialPlan(...args.map((a,i) => i===index ? value : a)), undefined);
+  }
+});

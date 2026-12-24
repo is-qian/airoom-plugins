@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { assemblyLabel, type AssemblyChange, type AssemblyFlag } from '../assembly';
-import { placementPlan, type HardwareTarget } from '../hardware';
+import { differentialPlan, placementPlan, type HardwareTarget } from '../hardware';
 import type { Lang } from '../i18n';
+import { RoutingReview, type Pair, type Routing, type Signal } from './RoutingReview';
 import { Plot } from './HardwarePlot';
 
 type Check = { errors: number; warnings: number; excluded: number; total: number; rows: string[][]; schematic_parity_checked: boolean };
@@ -16,7 +17,8 @@ type Placement = {engine?:string; dry_run?:boolean; moves:number; fixed:number; 
 export type Preview = {
   status?:string;
   intent?:{matched:boolean;expected:number;total:number;issues:unknown[][]};
-  pcb?:{assemblyChanged:number;assemblyChanges:AssemblyChange[];layers:number;footprints:number;segments:number;arcs:number;vias:number;zones:number;filled:number;lengthMm:Record<string,number>;checks:number;total:number;issues:unknown[][];moves:unknown[][];moved:number};
+  routing?:Routing; pair?:Pair;
+  pcb?:{signals?:Signal[];assemblyChanged:number;assemblyChanges:AssemblyChange[];layers:number;footprints:number;segments:number;arcs:number;vias:number;zones:number;filled:number;lengthMm:Record<string,number>;checks:number;total:number;issues:unknown[][];moves:unknown[][];moved:number};
 
   proposal?: string; project?: string; changed?: string[]; omitted?: string[];
   operations?: { planning?:Findings; audit?:Findings; board?:{results?:Placement[]} }; erc?: Check; drc?: Check; netlist?: Delta; bom?: Delta;
@@ -30,6 +32,31 @@ type Props = {
 };
 const btn = 'rounded border border-slate-700 hover:bg-slate-800 px-2 py-1.5 cursor-pointer disabled:opacity-50';
 const pretty = (data: unknown) => JSON.stringify(data, null, 2);
+
+function PairForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => void }) {
+  const [values, set] = useState(['', '', '', '', '']);
+  const [layer, side] = useState('F.Cu');
+  const plan = differentialPlan(values[0], values[1], layer, values[2], values[3], values[4]);
+  const labels = zh ? ['正端网络', '负端网络', '线宽 mm', '边间距 mm', '最大长度差 mm']
+    : ['Positive net', 'Negative net', 'Width mm', 'Edge gap mm', 'Max skew mm'];
+  const input = 'block w-full bg-slate-950 p-1.5 rounded';
+  return <details className="rounded border border-slate-700 p-2">
+    <summary className="cursor-pointer text-teal-200">{zh?'差分对布线':'Route differential pair'}</summary>
+    <p className="text-slate-400 my-2">{zh?'填写完整网络名。两端焊盘须对齐，每个网络仅两个焊盘且未布线。根据叠层和板厂规则填写尺寸。':
+      'Use exact net names. Align two unrouted pads per net. Use dimensions from your stackup and fab rules.'}</p>
+    <div className="grid grid-cols-2 gap-2">
+      {labels.map((label,i) => <label key={label} className="min-w-0">{label}
+        <input className={input} value={values[i]} onChange={e=>set(values.map((v,k)=>i===k ? e.target.value : v))}/>
+      </label>)}
+      <label>{zh?'铜层':'Layer'}<select className={input} value={layer} onChange={e=>side(e.target.value)}>
+        <option>F.Cu</option><option>B.Cu</option>
+      </select></label>
+    </div>
+    <button className={btn+' mt-2'} disabled={!plan} onClick={()=>plan && prepare(plan)}>
+      {zh?'填入差分对计划':'Prepare pair plan'}
+    </button>
+  </details>;
+}
 
 export function NativeEditor({lang, path, revision, initial, available, query, onSaved, canInsert, onInsert}: Props) {
   const zh = lang === 'zh-CN';
@@ -100,6 +127,9 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
             <button className={btn} onClick={()=>void run(async()=>{
               edit(pretty(await query({action:'native_example',index:2}))); keep(false);
             })}>{zh?'安装孔与选装件示例':'Mounting holes and DNP example'}</button>
+            <button className={btn} onClick={()=>void run(async()=>{
+              edit(pretty(await query({action:'native_example',index:3}))); keep(false);
+            })}>{zh?'差分对测试板':'Differential pair coupon'}</button>
             {path && <button className={btn} onClick={()=>{edit(pretty({audit:true})); keep(false)}}>{zh?'审查当前图纸':'Audit current design'}</button>}
             {path && <button className={btn} onClick={()=>{
               edit(pretty({board:[{import_netlist:{dry_run:true,match_mode:'uuid'}}]})); keep(false);
@@ -117,11 +147,12 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
             </div>
             <button className={btn+' mt-2'} disabled={!placement} onClick={()=>{edit(pretty(placement));keep(false)}}>{zh?'填入布局预演计划':'Prepare placement dry run'}</button>
           </details>}
+          {path && <PairForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <p className="text-slate-400">{zh?'默认按 UUID 匹配。旧工程标识不一致时，先核对位号唯一性。预演后确认对应关系，再将 dry_run 改为 false 生成修改提案。':'Default matching uses UUIDs. Verify unique references before using them for legacy files. Review the dry run before setting dry_run to false to stage edits.'}</p>}
           <details>
             <summary className="cursor-pointer text-slate-400">{zh?'操作格式与示例':'Operations and examples'}</summary>
             <p className="my-1">{zh?'新建用 create，已有工程按 schematic、board 数组顺序执行。普通操作用毫米，分块图用 1.27 mm 网格。':'Use create for a new project. Supply schematic and board arrays in order. Ordinary operations use mm, blocks use a 1.27 mm grid.'}</p>
-            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
+            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','routePair','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
               <button className={btn+' text-xs mr-1 mt-1'} key={op} onClick={()=>void run(async()=>setHelp(await query<object>({action:'native',plan:{describe:op}})))}>{op}</button>)}
             {help && <pre className="text-xs max-h-64 overflow-auto whitespace-pre-wrap break-all">{pretty(help)}</pre>}
           </details>
@@ -156,7 +187,8 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
   const layout=operations?.board?.results?.find(r=>r?.engine==='bp-placement');
   const detail=(row:unknown[])=>row.map(v=>v===null?(zh?'无法核实':'unknown'):typeof v==='number'?+v.toFixed(4):Array.isArray(v)?JSON.stringify(v):String(v)).join(' · ');
   return <>
-          {preview.status==='blocked' && <p role="alert" className="text-rose-300">{zh?'预检或约束未通过，未生成可批准的版本。':'Preflight or constraints failed. Nothing staged.'}</p>}
+          {preview.status==='blocked' && <p role="alert" className="text-rose-300">{zh?'预检、布线或约束未通过，未生成可批准的版本。':'Preflight, routing or constraints failed. Nothing staged.'}</p>}
+          <RoutingReview zh={zh} pair={preview.pair} routing={preview.routing} signals={pcb?.signals}/>
           {([['planning',operations?.planning],['audit',operations?.audit]] as const).map(([key,c])=>{
             if(!c || (key==='audit' && !c.sheets && !c.skipped?.length)) return null;
             const n=Object.values(c.counts).reduce((a,b)=>a+b,0);
@@ -229,7 +261,7 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
           </details>
           <div className="flex flex-wrap gap-1">
             <button className={btn} onClick={reset}>{preview.proposal?(zh?'拒绝并返回':'Reject and return'):(zh?'返回编辑':'Back to editor')}</button>
-            {onInsert && <button className={btn} onClick={()=>onInsert(pretty({status:preview.status,intent,pcb,planning:operations?.planning,audit:operations?.audit,layout,erc:preview.erc,drc:preview.drc,operations:!pcb&&!operations?.planning?operations:undefined}).slice(0,6000))}>{zh?'插入报告摘要':'Insert report excerpt'}</button>}
+            {onInsert && <button className={btn} onClick={()=>onInsert(pretty({status:preview.status,routing:preview.routing,pair:preview.pair,intent,pcb,planning:operations?.planning,audit:operations?.audit,layout,erc:preview.erc,drc:preview.drc,operations:!pcb&&!operations?.planning?operations:undefined}).slice(0,6000))}>{zh?'插入报告摘要':'Insert report excerpt'}</button>}
             {preview.proposal && <button className={btn+' bg-teal-900 text-teal-100'} onClick={save}>{zh?'批准并另存草稿':'Approve and save draft'}</button>}
           </div>
   </>;
