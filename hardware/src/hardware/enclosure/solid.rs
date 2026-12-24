@@ -2,6 +2,8 @@ use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::{BTreeMap, HashSet};
 
+use super::sketch::{self, Dimension};
+
 type Point = [f64; 3];
 
 #[derive(Deserialize)]
@@ -41,12 +43,16 @@ enum Feature {
     Extrude {
         at: Point,
         points: Vec<[f64; 2]>,
+        #[serde(default)]
+        dimensions: Vec<Dimension>,
         height: f64,
         op: Op,
     },
     Revolve {
         at: Point,
         points: Vec<[f64; 2]>,
+        #[serde(default)]
+        dimensions: Vec<Dimension>,
         op: Op,
     },
     Fillet {
@@ -121,17 +127,21 @@ impl Part {
                     "solid.cylinder",
                     json!({"base":at,"diameter":diameter,"height":height,"operation":op}),
                 ),
-                Feature::Extrude { at, points, op, .. } | Feature::Revolve { at, points, op }
-                    if check(at, op) =>
-                {
+                Feature::Extrude {
+                    at,
+                    points,
+                    dimensions,
+                    op,
+                    ..
+                }
+                | Feature::Revolve {
+                    at,
+                    points,
+                    dimensions,
+                    op,
+                } if check(at, op) => {
                     let lathe = matches!(f, Feature::Revolve { .. });
-                    if !(3..=64).contains(&points.len())
-                        || points
-                            .iter()
-                            .any(|[x, y]| x.abs() > 1000. || y.abs() > 1000. || (lathe && *x < 0.))
-                    {
-                        return Err(err());
-                    }
+                    sketch::check(points, dimensions, lathe)?;
                     let y = if lathe { [0, 0, 1] } else { [0, 1, 0] };
                     steps.push(json!({"command":"sketch.create","params":{"plane":{"origin":at,"x_dir":[1,0,0],"y_dir":y}}}));
                     steps.push(
@@ -452,4 +462,33 @@ mod tests {
             assert!(r.get("proposal").is_none());
         }
     }
+
+    #[test]
+    fn solid_dimensions_and_simple_contours() {
+        let mut plan = example();
+        let f = &mut plan["parts"][0]["features"][0];
+        f["dimensions"] = json!([{"edge":1,"dx":36,"dy":0},{"edge":5,"dy":-20}]);
+        assert!(compile(&plan).is_ok());
+        for bad in [
+            json!([{"edge":1,"dx":35}]),
+            json!([{"edge":0,"dy":0}]),
+            json!([{"edge":6,"dx":0}]),
+            json!([{"edge":1,"dx":36},{"edge":1,"dy":0}]),
+            json!([{"edge":1}]),
+        ] {
+            plan["parts"][0]["features"][0]["dimensions"] = bad;
+            assert!(compile(&plan).is_err());
+        }
+        plan["parts"][0]["features"][0]["dimensions"] = json!([]);
+        for p in [
+            json!([[0, 0], [2, 2], [0, 2], [3, 0]]),
+            json!([[0, 0], [1, 0], [1, 0], [0, 1]]),
+            json!([[0, 0], [3, 0], [2, 0], [1, 1]]),
+            json!([[0, 0], [1, 0], [2, 0]]),
+        ] {
+            plan["parts"][0]["features"][0]["points"] = p;
+            assert!(compile(&plan).is_err());
+        }
+    }
+
 }

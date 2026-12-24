@@ -5,6 +5,7 @@ use std::{fs, process::Stdio, time::Duration};
 mod board;
 mod geometry;
 mod profile;
+mod sketch;
 pub(in crate::hardware) mod solid;
 use board::Board;
 use geometry::Plan;
