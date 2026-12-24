@@ -8,7 +8,9 @@ description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装
 
 - 明确外观意图、固定尺寸、可调尺寸、材料、工艺和装配顺序。把未提供的公差、打印收缩、刀具半径和紧固件空间列为待确认项。
 - 用 hardware_query 的 solid_example 获取底板与阶梯销示例。用 solid 提交 plan，检查通过后给用户完整的 plan JSON，供粘贴到「SolidCraft · 零件与装配」。不代为保存，不传原生指令或文件路径作为特征。
-- plan 含 clearance 和按父级在前排序的 parts。每件指定 name、相对父级原点的 at、可选 parent、绕局部 Z 的 turn 角度和 features。首个建实体的 op 为 new，其后为 join 或 cut。支持 box、cylinder、extrude、revolve、fillet、chamfer。旋转截面坐标为半径和高度，拉伸草图在 XY 面。尺寸用 mm，角度用度。
+- plan 含 clearance 和按父级在前排序的 parts。每件指定 name、相对父级原点的 at、可选 parent、绕局部 Z 的 turn 角度和 features。首个建实体的 op 为 new，其后为 join 或 cut。支持 box、cylinder、extrude、revolve、fillet、chamfer、offset_face。旋转截面坐标为半径和高度，拉伸草图在 XY 面。尺寸用 mm，角度用度。
+- offset_face 用面板选得的原生 face 和带符号的 distance，正值向外。保留 fillet 和 chamfer 的 edges 及已有 targets。几何更改导致选边失效时，请用户在特征树重新选边，不猜名称、不移除校验字段。修改后重查装配。
+- 已知材料时填写 parts[].material，例如 Aluminum、Steel 或 PLA。报告 massProperties 的 missing、质量 massG、重心 centerMm 和绕重心惯量 inertiaGmm2，单位 g、mm 和 g·mm²。未指定材料时不假定密度。说明估算限于初始位姿的均质计划零件，联查板卡、外壳、打印填充等不计入。
 - 拉伸或旋转轮廓可用 dimensions 锁定有向边分量，例如 [{"edge":1,"dx":36,"dy":0}]。从 1 编号，末边闭合到首点。更新 points 并核对差值，旋转截面半径不得为负。
 - 子件可用 mate 替换 at 和 turn，例如 {"axes":[3,1],"plane":"bottom","distance":0,"angle":45}。axes 按父件和子件顺序引用圆柱或旋转特征，从 1 编号，省略表示 XY 原点对齐。bottom 或 top 对齐同侧 Z 边界，above 或 below 使子件位于父件上方或下方。distance 沿父件 +Z，angle 绕 Z。复核 relative 和全局 pose。
 - 明确要求平面贴合且允许零间隙时，使用 above 或 below、零 distance 和 contact:true，核实 contactArea 和 no_contact。不可只凭包围盒对齐宣称接触。交互 STL 与爆炸图仅辅助观察，不作为配合或运动依据。

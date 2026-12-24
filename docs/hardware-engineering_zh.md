@@ -54,7 +54,7 @@
 
 ### SolidCraft 零件、装配与运动检查
 
-在硬件面板展开「SolidCraft · 零件与装配」。无需 PCB 即可载入底板与阶梯销示例。调整最小间隙和相对位置，在 JSON 中修改特征，点击「重建并检查装配」。轴测、正视和底视均来自 STEP 快照。快照不可用时仍可查阅数值。要检查整板，先选工程，再勾选联查。需要本地 SolidCraft CLI 与 Open CASCADE 运行时，联查另需配套 KiCad。
+在硬件面板展开「SolidCraft · 零件与装配」。无需 PCB 即可载入底板与阶梯销示例。调整最小间隙和相对位置，在特征树或 JSON 中修改特征，点击「重建并检查装配」。轴测、正视和底视均来自 STEP 快照。快照不可用时仍可查阅数值。要检查整板，先选工程，再勾选联查。需要本地 SolidCraft CLI 与 Open CASCADE 运行时，联查另需配套 KiCad。
 
 调用 `hardware_query` 的 `solid_example` 获取完整示例。以下是最小的独立检查请求。
 
@@ -88,6 +88,7 @@
 | cylinder | at 为底面圆心，diameter 为直径，height 沿 +Z |
 | extrude | at 为草图原点，points 为 XY 轮廓，height 沿 +Z |
 | revolve | at 为轴原点，points 为半径和高度，绕局部 Z 整周旋转 |
+| offset_face | face 为原生面名，distance 为有符号偏移量，不传 op |
 | fillet | edges 为 1–16 个边上三维点，radius 为圆角半径，不传 op |
 | chamfer | edges 同上，distance 为等距倒角尺寸，不传 op |
 
@@ -96,6 +97,26 @@
 员工调用仅返回报告。面板可以取消，或批准另存至新的 `hw-solid-*` 目录。联查时批准前复核源版本。自制件交付局部坐标下的 `partN.sc`、重建脚本、STEP 和 STL，`assembly.json` 保存计划，`assembly.step` 保存已定位的机械实体，`review.json` 保存检查结果、变换及文件摘要。联查用的 PCBA、底壳和上盖仅供检查和预览，不打包分发。后续载入计划重建时须重新选择联查工程。
 
 验收时用示例将 Pin 的 X 从 12 改为 12.15 和 13。最小间隙设为 0.1，应依次得到通过、间隙不足、实体干涉。恢复到 12 并批准，校验交付文件摘要。联查示例和过期审批可在插件仓库运行 `cargo test -p airoom-plugin-hardware --lib solid_ -- --ignored`，需要上述运行时和同目录的原生编辑程序。
+
+#### 用特征树修改零件
+
+展开「特征树 · 选面选边与材料」，按零件展开特征。数字代表建模顺序，＋ 表示加料，− 表示切除。点选特征可编辑局部原点、尺寸、高度、直径、半径或偏移距离。轮廓点仍在草图编辑器中修改。只能移除末项，首个特征和装配约束引用的轴基准受保护。紧固件几何只读。
+
+1. 载入底板与阶梯销示例。选 Plate，点「重建零件并选面或选边」。拖动旋转，滚轮缩放。视图显示该零件全部特征重建后的局部实体。
+2. 在「偏移面」中点底板顶面，核对所选面高亮和原生名称。填 0.5 mm，点「添加到特征树」。也可以从下拉列表选择。正值向外，负值向内，偏移量绝对值为 0.01–1000 mm。
+3. 再次重建零件，选「边倒角」，点靠近观察者的上侧直边，输入 0.5 mm 并添加。圆角使用同样的操作。每次添加一项，可以撤销或重做。
+4. 点「重建并检查装配」。应得到 4.5 mm 厚的底板，销与孔的最小间隙仍为 0.2 mm。检查结果和快照后再决定是否另存。
+
+本地面板的 `solid_topology` 只在临时目录运行，读取 SolidCraft 原生面、边及三角网格，不生成审批提案。快照上限 2 MiB，超出时可继续改特征参数。几何变化后需重新选取。选面保存原生名称，选边同时记录局部点和对应的 `targets` 边名。接缝和重名边不可选。重建时原生引擎回报的边名须一致，选点距该边不得超过 0.00001 mm。更改孔径后，旧孔沿倒角可能失效，应撤销或移除该项后重新选边。早期仅传 edges 的计划仍使用原有点选规则。命名不能保证任意改模后仍符合设计意图，需复核实际几何。
+
+#### 材料与质量属性
+
+在特征树中逐件指定材料，或设置 `parts[].material`。使用 SolidCraft 内置名称 Steel、Stainless Steel、Aluminum、Brass、Copper、Titanium、Cast Iron、ABS Plastic、PLA、Nylon、Polycarbonate、Oak 或 Glass。材料写入原生模型。对上述示例选择 Aluminum 底板和 Steel 阶梯销，初始位姿下合计约 11.4872 g。选择「交互 3D」查看黄色重心标记，拉开爆炸图或切换至其他运动位置后标记隐藏。
+
+- 沿用 [Backplane 交付复核原则](https://github.com/BackplaneWorks/Backplane/blob/5670bc1dc2b1358d3552ac81504619eb2f25bbbe/deploy/skills/mechanical-cad/references/delivery.md)，以最终装配 STEP 回读的实体为准。按实测体积和原生材料密度计算质量，与 SolidCraft 原生质量的相对差异要求不超过 0.1%。
+- `massProperties.parts` 列出已指定材料的零件、密度 densityGcm3、质量 massG、重心 centerMm 和惯量张量 inertiaGmm2。坐标和轴向均为装配初始坐标系，惯量以对应重心为原点。总重心按质量加权，合成惯量按平行轴定理换算到装配重心，单位 g·mm²。
+- 全部省略材料时不生成质量报告。仅指定部分时，missing 列出缺项，不显示总质量、总重心或总惯量。质量属性随 review.json 保存。仅统计计划内均质实体，不计联查 PCBA、外壳、打印填充、表面处理和未建模结构。存在干涉时结果仅供诊断。材料库标称密度与简化紧固件模型不能替代实测。
+- 运行 `cargo test -p airoom-plugin-hardware --lib -- solid_named_topology solid_hole_resize solid_mass --ignored` 复查选面偏移、选边失效、材料缺项、旋转后惯量及平行轴换算。
 
 #### 图形化草图和尺寸
 
