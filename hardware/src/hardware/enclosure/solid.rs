@@ -25,6 +25,58 @@ struct Motion {
     angle: f64,
     travel: Point,
     steps: usize,
+    #[serde(default)]
+    adaptive: bool,
+    joint: Option<Joint>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+enum Joint {
+    Hinge { limits: [f64; 2] },
+    Slider { limits: [f64; 2] },
+}
+
+impl Motion {
+    fn check_joint(&self) -> Result<()> {
+        let (end, [lo, hi]) = match self.joint {
+            None => return Ok(()),
+            Some(Joint::Hinge { limits }) => {
+                if self.travel != [0.; 3] {
+                    return Err(invalid("A hinge requires zero translation"));
+                }
+                (self.angle, limits)
+            }
+            Some(Joint::Slider { limits }) => {
+                let length = self.axis.iter().map(|v| v * v).sum::<f64>().sqrt();
+                let direction = self.axis.map(|v| v / length);
+                let stroke = self
+                    .travel
+                    .iter()
+                    .zip(direction)
+                    .map(|(v, d)| v * d)
+                    .sum::<f64>();
+                if self.angle != 0.
+                    || self
+                        .travel
+                        .iter()
+                        .zip(direction)
+                        .any(|(v, d)| (v - stroke * d).abs() > 1e-9)
+                {
+                    return Err(invalid(
+                        "A slider requires zero rotation and travel along its axis",
+                    ));
+                }
+                (stroke, limits)
+            }
+        };
+        if lo >= hi || lo > 0. || hi < 0. || end < lo - 1e-9 || end > hi + 1e-9 {
+            return Err(invalid(
+                "Joint limits must include zero and the signed final angle or stroke",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -358,6 +410,7 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
         {
             return Err(invalid("Motion needs a free part, nonzero axis and displacement, 2–48 intervals, up to 360 degrees"));
         }
+        m.check_joint()?;
         let mut moving = HashSet::new();
         for part in &a.parts {
             if part.name == m.part
@@ -371,7 +424,11 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
         }
         let pairs = moving.len() * (a.parts.len() - moving.len() + usize::from(linked));
         if pairs == 0 || pairs * (m.steps + 1) > 240 {
-            return Err(invalid("Select stationary geometry and limit moving/fixed pair checks to 240 across all samples"));
+            return Err(invalid(if m.adaptive {
+                "Select stationary geometry and reduce initial samples to fit the 240 pair sweep budget"
+            } else {
+                "Select stationary geometry and limit moving/fixed pair checks to 240 across all samples"
+            }));
         }
     }
     Ok(scripts)
@@ -1042,5 +1099,80 @@ mod tests {
         p["motion"]["travel"] = json!([0, 0, 26]);
         let shifted = preview(p, true).await.unwrap();
         assert_eq!(shifted["motion"]["frames"][12]["status"], "gap");
+    }
+
+    #[test]
+    fn solid_joint_signed_limits_and_directions() {
+        let mut p = lever();
+        p["motion"]["joint"] = json!({"kind":"hinge","limits":[0,90]});
+        assert!(compile(&p).is_ok());
+        for limits in [json!([1, 90]), json!([-10, 89]), json!([90, 0])] {
+            p["motion"]["joint"]["limits"] = limits;
+            assert!(compile(&p).is_err());
+        }
+        p["motion"]["joint"]["limits"] = json!([-90, 90]);
+        p["motion"]["travel"] = json!([-3, -4, 0]);
+        assert!(compile(&p).is_err());
+        p["motion"]["joint"] = json!({"kind":"slider","limits":[-5,0]});
+        p["motion"]["axis"] = json!([6, 8, 0]);
+        assert!(compile(&p).is_err());
+        p["motion"]["angle"] = json!(0);
+        assert!(compile(&p).is_ok());
+        for travel in [json!([3, 4, 0]), json!([-3, -4, 0.01]), json!([-6, -8, 0])] {
+            p["motion"]["travel"] = travel;
+            assert!(compile(&p).is_err());
+        }
+        p["motion"]["joint"]["kind"] = json!("unknown");
+        assert!(compile(&p).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_sweep_detects_hidden_collision_and_blocks_incomplete_coverage() {
+        let ws = tempfile::tempdir().unwrap();
+        let preview = |plan: Value, agent| {
+            query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                agent,
+            )
+        };
+        let mut p = lever();
+        p["motion"]["steps"] = json!(2);
+        p["motion"]["joint"] = json!({"kind":"hinge","limits":[0,90]});
+        p["parts"][1]["at"] = json!([22, 7, 9]);
+        let coarse = preview(p.clone(), true).await.unwrap();
+        assert_eq!(coarse["status"], "clear");
+        assert!(coarse["motion"].get("sweep").is_none());
+        p["motion"]["adaptive"] = json!(true);
+        let hit = preview(p.clone(), false).await.unwrap();
+        assert!(hit.get("proposal").is_none());
+        assert_eq!(hit["motion"]["sweep"]["status"], "blocked");
+        let frames = hit["motion"]["frames"].as_array().unwrap();
+        assert!(frames
+            .windows(2)
+            .all(|w| w[0]["t"].as_f64() < w[1]["t"].as_f64()));
+        assert!(frames
+            .iter()
+            .any(|f| f["t"] == 0.25 && f["status"] == "overlap"));
+        p["parts"][1]["at"] = json!([30, 7, 30]);
+        let clear = preview(p, true).await.unwrap();
+        assert_eq!(clear["motion"]["sweep"]["covered"], 2);
+        assert!(clear["motion"]["sweep"]["marginBound"].as_f64().unwrap() > 0.);
+        assert_eq!(clear["status"], "clear");
+        let parallel = json!({"parts":[
+            {"name":"Slide","at":[0,0,0],"features":[{"kind":"box","op":"new","at":[0,0,0],"size":[1,1,1]}]},
+            {"name":"Rail","at":[0,1.1,0],"features":[{"kind":"box","op":"new","at":[0,0,0],"size":[20,1,1]}]}],
+            "clearance":0.1,"motion":{"part":"Slide","angle":0,"axis":[1,0,0],"pivot":[0,0,0],"travel":[16,0,0],
+              "steps":2,"joint":{"kind":"slider","limits":[0,16]},"adaptive":true}});
+        let incomplete = preview(parallel, false).await.unwrap();
+        assert_eq!(incomplete["motion"]["failed"], 0);
+        assert_eq!(incomplete["motion"]["sweep"]["checks"], 240);
+        assert_eq!(incomplete["motion"]["sweep"]["status"], "unresolved");
+        assert_eq!(
+            incomplete["motion"]["sweep"]["unresolved"][0]["reason"],
+            "budget"
+        );
+        assert!(incomplete.get("proposal").is_none());
     }
 }

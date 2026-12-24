@@ -1,4 +1,5 @@
 """Cross-check SolidCraft parts and assemble their STEP solids in the PCB frame."""
+from collections import deque
 from decimal import Decimal
 import itertools
 import json
@@ -220,9 +221,9 @@ def motion_check(m):
     fixed = [name for name in bodies if name not in moving]
     require(moving and fixed)
     axis = gp_Ax1(gp_Pnt(*m["pivot"]), gp_Dir(*m["axis"]))
-    frames = []
-    for step in range(m["steps"]+1):
-        t = step/m["steps"]
+    samples = {}
+
+    def sample(t):
         angle = m["angle"]*t
         rotation, shift = gp_Trsf(), gp_Trsf()
         rotation.SetRotation(axis, math.radians(angle))
@@ -234,11 +235,63 @@ def motion_check(m):
             for b in fixed:
                 checks.append(measure(a, b, body, bodies[b]))
         worst = min(checks, key=lambda row: (row["status"] != "overlap", row["gap"]-row["minimum"], -row["overlap"]))
-        frames.append(dict(worst, step=step, angle=angle, violations=sum(c["status"] != "clear" for c in checks)))
-    failed = [f for f in frames if f["violations"]]
+        samples[t] = dict(worst, t=t, angle=angle, violations=sum(c["status"] != "clear" for c in checks))
+
+    grid = [i/m["steps"] for i in range(m["steps"]+1)]
+    for t in grid:
+        sample(t)
+    result = dict(spec=m, moving=moving, fixed=fixed, sampled=True)
+    if m.get("adaptive"):
+        result["sweep"] = refine(m, moving, fixed, axis, grid, samples, sample)
+    frames = [dict(samples[t], step=i) for i, t in enumerate(sorted(samples))]
+    failed = sum(bool(f["violations"]) for f in frames)
     if failed:
-        report["issues"].append(f'Motion: {len(failed)} sampled poses failed')
-    return dict(spec=m, moving=moving, fixed=fixed, frames=frames, failed=len(failed), sampled=True)
+        report["issues"].append(f"Motion: {failed} sampled poses failed")
+    return dict(result, frames=frames, failed=failed)
+
+
+def refine(m, moving, fixed, axis, grid, samples, sample):
+    # Every point's path length is bounded by translation plus its outer arc.
+    radius = 0
+    normal = gp_Vec(axis.Direction())
+    for name in moving:
+        box = bounds(bodies[name])
+        for corner in itertools.product(*zip(box[:3], box[3:])):
+            r = gp_Vec(axis.Location(), gp_Pnt(*corner)).Crossed(normal).Magnitude()
+            radius = max(radius, r)
+    speed = math.hypot(*m["travel"]) + math.radians(abs(m["angle"])) * radius
+    pairs = len(moving)*len(fixed)
+    pending = deque((a, b, 0) for a, b in zip(grid, grid[1:]))
+    unresolved = []
+    covered = blocked = 0
+    lower = None
+    while pending:
+        a, b, depth = pending.popleft()
+        left, right = samples[a], samples[b]
+        span = speed*(b-a)
+        if left["violations"] or right["violations"]:
+            if (left["violations"] and right["violations"]) or span <= 0.01 or depth == 12 or (len(samples)+1)*pairs > 240:
+                blocked += 1
+                continue
+        else:
+            # Endpoint margins bound the minimum along the interval by the triangle inequality.
+            bound = (left["gap"]-left["minimum"] + right["gap"]-right["minimum"] - span)/2
+            if bound > 1e-5:
+                covered += 1
+                lower = bound if lower is None else min(lower, bound)
+                continue
+            if depth == 12 or (len(samples)+1)*pairs > 240:
+                unresolved.append(dict(start=a, end=b, reason="depth" if depth == 12 else "budget"))
+                continue
+        mid = (a+b)/2
+        sample(mid)
+        pending.extend(((a, mid, depth+1), (mid, b, depth+1)))
+    if unresolved:
+        report["issues"].append(f"Motion: {len(unresolved)} unresolved intervals")
+    state = "blocked" if blocked else "unresolved" if unresolved else "clear"
+    return dict(status=state, covered=covered, blocked=blocked, unresolved=sorted(unresolved, key=lambda r: r["start"]),
+                checks=len(samples)*pairs, added=len(samples)-len(grid), pathBound=speed,
+                marginBound=lower if state == "clear" else None)
 
 
 job = json.loads(Path("job.json").read_text())
