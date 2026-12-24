@@ -280,3 +280,13 @@ export function differentialPlan(positive: string, negative: string, layer: stri
     constraints: { matchGroups: [{ nets, maxDeltaMm: Number(delta) }] },
   };
 }
+
+export function tuningPlan(names: string, target: string, bends: string, reverse: string) {
+  const list = (s: string) => s.split(/[,，\n]/).map(v => v.trim()).filter(Boolean);
+  const nets = list(names);
+  const flip = list(reverse);
+  if (nets.length < 2 || nets.length > 8 || new Set(nets).size !== nets.length ||
+    nets.some(n => n.length > 128) || flip.some(n => !nets.includes(n)) || !/^[1-8]$/.test(bends) ||
+    (target && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(target) || Number(target) <= 0 || Number(target) > 10000))) return;
+  return { tuneGroup: { nets, bends: Number(bends), reverse: flip, ...(target ? { targetMm: Number(target) } : {}) } };
+}

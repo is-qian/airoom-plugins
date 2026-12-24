@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 type Point = [number, number];
 type Obstacle = {
   kind: string;
@@ -31,7 +33,22 @@ export type Pair = {
   width: number;
   gap: number;
   coupledMm: number;
-  lengthMm: number;
+  geometry?: {
+    segments: [number, string, Point, Point][];
+    vias: [number, Point, number, number][];
+  };
+  lengthsMm: number[];
+  layers: string[];
+  minGapMm: number;
+  turns: number;
+  viaPairs: number;
+  extraMm: number;
+  deltaMm: number;
+  verified: boolean;
+};
+export type Tuning = {
+  targetMm: number;
+  members: { net: string; beforeMm: number; afterMm: number }[];
   verified: boolean;
 };
 export type Signal =
@@ -53,10 +70,48 @@ export type Signal =
       firstVia?: Point;
     };
 
-export function RoutingReview({ zh, routing, pair, signals }: {
-  zh: boolean; routing?: Routing; pair?: Pair; signals?: Signal[];
+const colors = ['#5eead4', '#fbbf24'];
+
+function PairGeometry({ pair, zh }: {pair: Pair; zh: boolean}) {
+  const [layer, select] = useState('');
+  const data = pair.geometry;
+  if (!data?.segments.length) return null;
+  const points = data.segments.flatMap(([, , a, b]) => [a, b]);
+  const margin = Math.max(0.75, pair.width, ...data.vias.map(([, , size])=>size));
+  const bounds = [0, 1].map(k => {
+    const values = points.map(p => p[k]);
+    const start = Math.min(...values) - margin;
+    return [start, Math.max(...values) + margin - start];
+  });
+  const [[x, width], [y, height]] = bounds;
+  return <figure className="my-2">
+    <figcaption className="flex flex-wrap items-center gap-2 text-slate-300">
+      {zh ? '差分走线与通孔' : 'Pair tracks and through vias'}
+      <select className="bg-slate-950 p-1 rounded" value={layer} onChange={e=>select(e.target.value)}
+        aria-label={zh ? '差分路径铜层' : 'Pair trace layer'}>
+        <option value="">{zh ? '叠加各层' : 'All layers'}</option>
+        {[...new Set(pair.layers)].map(l=><option key={l}>{l}</option>)}
+      </select>
+    </figcaption>
+    <svg viewBox={[x, y, width, height].join(' ')} role="img" aria-label={pair.nets.join(' / ')}
+      className="w-full rounded bg-slate-950 mt-1" style={{height: Math.max(92, Math.min(250, 420*height/width))}}>
+      {data.segments.map(([i,l,a,b],k) => (!layer || layer===l) &&
+        <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={colors[i]} strokeWidth={pair.width} strokeLinecap="round">
+          <title>{pair.nets[i]} · {l}</title>
+        </line>)}
+      {data.vias.map(([i,[x,y],size,drill],k)=><g key={k}>
+        <title>{pair.nets[i]} · Ø{size} / Ø{drill} mm</title>
+        <circle cx={x} cy={y} r={size/2} fill={colors[i]} />
+        <circle cx={x} cy={y} r={drill/2} fill="#020617" />
+      </g>)}
+    </svg>
+  </figure>;
+}
+
+export function RoutingReview({ zh, routing, pair, tuning, signals }: {
+  zh: boolean; routing?: Routing; pair?: Pair; tuning?: Tuning; signals?: Signal[];
 }) {
-  if (!routing && !pair && !signals?.length) return null;
+  if (!routing && !pair && !tuning && !signals?.length) return null;
   const t = (cn: string, en: string) => zh ? cn : en;
   const fmt = (v: number | null) => v == null ? t('无法核实', 'unknown') : Number(v.toFixed(4));
   const point = (p: Point) => '(' + p.map(fmt).join(', ') + ') mm';
@@ -76,11 +131,23 @@ export function RoutingReview({ zh, routing, pair, signals }: {
     </section>}
     {pair && <section className="rounded border border-slate-700 p-2">
       <strong className={pair.verified ? 'text-teal-200' : 'text-rose-300'}>
-        {t('差分对', 'Differential pair')} · {pair.nets.join(' / ')} · {pair.layer}
+        {t('差分对', 'Differential pair')} · {pair.nets.join(' / ')} · {pair.layers.join(' → ')}
       </strong>
       <p>{t('线宽', 'Width')} {fmt(pair.width)} mm · {t('边间距', 'Edge gap')} {fmt(pair.gap)} mm</p>
-      <p>{t('平行段', 'Parallel run')} {fmt(pair.coupledMm)} mm · {t('每根总长', 'Each trace')} {fmt(pair.lengthMm)} mm</p>
+      <p>{t('主干中心线', 'Trunk centerline')} {fmt(pair.coupledMm)} mm · {t('最小边间距', 'Min gap')} {fmt(pair.minGapMm)} mm</p>
+      <p>{t('转弯', 'Turns')} {pair.turns} · {t('成对过孔', 'Via pairs')} {pair.viaPairs} · {t('同步加长', 'Added per trace')} {fmt(pair.extraMm)} mm</p>
+      <PairGeometry pair={pair} zh={zh}/>
+      {pair.nets.map((n,i)=><p key={n} style={{color: colors[i]}}>{n} · {fmt(pair.lengthsMm[i])} mm</p>)}
+      <p>ΔL {fmt(pair.deltaMm)} mm</p>
       <p>{pair.verified ? t('已回读几何并通过整板 DRC，未验证阻抗。', 'Geometry read back and board DRC clean. Impedance unverified.')
+        : t('整板检查未通过，请查看 DRC。', 'Board checks failed. See DRC.')}</p>
+    </section>}
+    {tuning && <section className="rounded border border-slate-700 p-2">
+      <strong className={tuning.verified ? 'text-teal-200' : 'text-rose-300'}>
+        {t('等长目标', 'Target length')} · {fmt(tuning.targetMm)} mm
+      </strong>
+      {tuning.members.map(m=><p key={m.net}>{m.net} · {fmt(m.beforeMm)} → {fmt(m.afterMm)} mm</p>)}
+      <p>{tuning.verified ? t('线长已回读，整板 DRC 通过。', 'Lengths read back and board DRC clean.')
         : t('整板检查未通过，请查看 DRC。', 'Board checks failed. See DRC.')}</p>
     </section>}
     {!!signals?.length && <section className="space-y-2">

@@ -277,3 +277,13 @@ test('differential plan retains exact net labels and validates geometry and limi
     assert.equal(differentialPlan(...args.map((a,i) => i===index ? value : a)), undefined);
   }
 });
+
+test('group tuning preserves exact names and rejects ambiguous directions and limits', async () => {
+  const { tuningPlan } = await import('../src/hardware.ts');
+  assert.deepEqual(tuningPlan(' /A,B 1，C', '', '2', 'B 1'),
+    { tuneGroup: { nets: ['/A','B 1','C'], bends: 2, reverse: ['B 1'] } });
+  assert.equal(tuningPlan('A,B','23.5','8','').tuneGroup.targetMm,23.5);
+  for (const args of [['A,A','','2',''], ['A,B','','9',''], ['A,B','-1','2',''], ['A,B','','1','C'], ['A','','1','']]) {
+    assert.equal(tuningPlan(...args),undefined);
+  }
+});

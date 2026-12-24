@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { assemblyLabel, type AssemblyChange, type AssemblyFlag } from '../assembly';
-import { differentialPlan, placementPlan, type HardwareTarget } from '../hardware';
+import { differentialPlan, placementPlan, tuningPlan, type HardwareTarget } from '../hardware';
 import type { Lang } from '../i18n';
-import { RoutingReview, type Pair, type Routing, type Signal } from './RoutingReview';
+import { RoutingReview, type Pair, type Routing, type Tuning, type Signal } from './RoutingReview';
 import { Plot } from './HardwarePlot';
 
 type Check = { errors: number; warnings: number; excluded: number; total: number; rows: string[][]; schematic_parity_checked: boolean };
@@ -17,7 +17,7 @@ type Placement = {engine?:string; dry_run?:boolean; moves:number; fixed:number; 
 export type Preview = {
   status?:string;
   intent?:{matched:boolean;expected:number;total:number;issues:unknown[][]};
-  routing?:Routing; pair?:Pair;
+  routing?:Routing; pair?:Pair; tuning?:Tuning;
   pcb?:{signals?:Signal[];assemblyChanged:number;assemblyChanges:AssemblyChange[];layers:number;footprints:number;segments:number;arcs:number;vias:number;zones:number;filled:number;lengthMm:Record<string,number>;checks:number;total:number;issues:unknown[][];moves:unknown[][];moved:number};
 
   proposal?: string; project?: string; changed?: string[]; omitted?: string[];
@@ -42,8 +42,8 @@ function PairForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => voi
   const input = 'block w-full bg-slate-950 p-1.5 rounded';
   return <details className="rounded border border-slate-700 p-2">
     <summary className="cursor-pointer text-teal-200">{zh?'差分对布线':'Route differential pair'}</summary>
-    <p className="text-slate-400 my-2">{zh?'填写完整网络名。两端焊盘须对齐，每个网络仅两个焊盘且未布线。根据叠层和板厂规则填写尺寸。':
-      'Use exact net names. Align two unrouted pads per net. Use dimensions from your stackup and fab rules.'}</p>
+    <p className="text-slate-400 my-2">{zh?'填写完整网络名。每网两个未布线焊盘。支持平行错位和垂直转向。可在计划中添加 guide 换层点和 tune 同步调长。':
+      'Use exact net names. Use two unrouted pads per net in parallel or perpendicular rows. Edit guide and tune in the plan for vias and paired lengthening.'}</p>
     <div className="grid grid-cols-2 gap-2">
       {labels.map((label,i) => <label key={label} className="min-w-0">{label}
         <input className={input} value={values[i]} onChange={e=>set(values.map((v,k)=>i===k ? e.target.value : v))}/>
@@ -54,6 +54,27 @@ function PairForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => voi
     </div>
     <button className={btn+' mt-2'} disabled={!plan} onClick={()=>plan && prepare(plan)}>
       {zh?'填入差分对计划':'Prepare pair plan'}
+    </button>
+  </details>;
+}
+
+function TuningForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => void }) {
+  const [fields, set] = useState(['', '', '1', '']);
+  const plan = tuningPlan(fields[0], fields[1], fields[2], fields[3]);
+  const labels = zh ? ['网络名（逗号分隔）', '目标 mm（留空取最长）', '弯折组数 1–8', '反向网络（可选）']
+    : ['Nets (comma separated)', 'Target mm (blank for longest)', 'Bends 1–8', 'Reverse nets (optional)'];
+  return <details className="rounded border border-slate-700 p-2">
+    <summary className="cursor-pointer text-teal-200">{zh?'多网络蛇形等长':'Tune net lengths'}</summary>
+    <p className="text-slate-400 my-2">{zh?'在已保存板上选择 2–8 条独立的双焊盘网络。只加长直线段。差分对请用同步调长。':
+      'Use 2–8 independent two-pad nets on a saved board. Only extends straight segments. Use paired tuning for differential traces.'}</p>
+    <div className="grid grid-cols-2 gap-2">
+      {labels.map((label, i) => <label key={i} className="min-w-0">{label}
+        <input className="block w-full bg-slate-950 p-1.5 rounded" value={fields[i]}
+          onChange={e=>set(fields.map((v,k)=>i===k ? e.target.value : v))}/>
+      </label>)}
+    </div>
+    <button className={btn+' mt-2'} disabled={!plan} onClick={()=>plan && prepare(plan)}>
+      {zh?'填入等长计划':'Prepare tuning plan'}
     </button>
   </details>;
 }
@@ -130,6 +151,9 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
             <button className={btn} onClick={()=>void run(async()=>{
               edit(pretty(await query({action:'native_example',index:3}))); keep(false);
             })}>{zh?'差分对测试板':'Differential pair coupon'}</button>
+            <button className={btn} onClick={()=>void run(async()=>{
+              edit(pretty(await query({action:'native_example',index:4}))); keep(false);
+            })}>{zh?'换层与调长测试板':'Via and tuning coupon'}</button>
             {path && <button className={btn} onClick={()=>{edit(pretty({audit:true})); keep(false)}}>{zh?'审查当前图纸':'Audit current design'}</button>}
             {path && <button className={btn} onClick={()=>{
               edit(pretty({board:[{import_netlist:{dry_run:true,match_mode:'uuid'}}]})); keep(false);
@@ -147,12 +171,13 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
             </div>
             <button className={btn+' mt-2'} disabled={!placement} onClick={()=>{edit(pretty(placement));keep(false)}}>{zh?'填入布局预演计划':'Prepare placement dry run'}</button>
           </details>}
+          {path && <TuningForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <PairForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <p className="text-slate-400">{zh?'默认按 UUID 匹配。旧工程标识不一致时，先核对位号唯一性。预演后确认对应关系，再将 dry_run 改为 false 生成修改提案。':'Default matching uses UUIDs. Verify unique references before using them for legacy files. Review the dry run before setting dry_run to false to stage edits.'}</p>}
           <details>
             <summary className="cursor-pointer text-slate-400">{zh?'操作格式与示例':'Operations and examples'}</summary>
             <p className="my-1">{zh?'新建用 create，已有工程按 schematic、board 数组顺序执行。普通操作用毫米，分块图用 1.27 mm 网格。':'Use create for a new project. Supply schematic and board arrays in order. Ordinary operations use mm, blocks use a 1.27 mm grid.'}</p>
-            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','routePair','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
+            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','routePair','tuneGroup','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
               <button className={btn+' text-xs mr-1 mt-1'} key={op} onClick={()=>void run(async()=>setHelp(await query<object>({action:'native',plan:{describe:op}})))}>{op}</button>)}
             {help && <pre className="text-xs max-h-64 overflow-auto whitespace-pre-wrap break-all">{pretty(help)}</pre>}
           </details>
@@ -188,7 +213,7 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
   const detail=(row:unknown[])=>row.map(v=>v===null?(zh?'无法核实':'unknown'):typeof v==='number'?+v.toFixed(4):Array.isArray(v)?JSON.stringify(v):String(v)).join(' · ');
   return <>
           {preview.status==='blocked' && <p role="alert" className="text-rose-300">{zh?'预检、布线或约束未通过，未生成可批准的版本。':'Preflight, routing or constraints failed. Nothing staged.'}</p>}
-          <RoutingReview zh={zh} pair={preview.pair} routing={preview.routing} signals={pcb?.signals}/>
+          <RoutingReview zh={zh} pair={preview.pair} tuning={preview.tuning} routing={preview.routing} signals={pcb?.signals}/>
           {([['planning',operations?.planning],['audit',operations?.audit]] as const).map(([key,c])=>{
             if(!c || (key==='audit' && !c.sheets && !c.skipped?.length)) return null;
             const n=Object.values(c.counts).reduce((a,b)=>a+b,0);
