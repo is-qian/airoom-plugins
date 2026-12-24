@@ -29,7 +29,7 @@
 | 9 贴装与批次 | 已存批次还比对同名 Gerber 归一化内容和钻孔数。分别核对 BOM 和贴装排除项，检查 placement.csv 位号、面、坐标及可用的 Rot 列 | 未做图层可视叠加或核实贴片机角度约定、极性、每个钻孔几何 |
 | 10 BOM 修改 | 单批最多 32 个位号，更改原理图及 PCB 的 Value | 不自动更改 MPN、封装或 DNP |
 | 11 库存 | 按本地历史快照和单板数量检查库存、生命周期 | 无实时询价、替代料或下单 |
-| 12 工艺 | 工程可指定来源、日期、最小线宽和孔径 | 不改写用户的 KiCad 规则文件 |
+| 12 工艺 | 工程可指定来源、日期、最小线宽和孔径，可叠加[板厂预设](#板厂预设) | 不改写用户的 KiCad 规则文件 |
 | 13 问题定位 | 报告包含标识、可用坐标及可识别的位号入口 | 无位号的几何问题仍须人工定位 |
 | 14 联动 | 简图按唯一位号切换原理图与 PCB | 不支持任意层次实例的 UUID 联动 |
 | 15 批注 | SVG 选区、图页、版本发送至聊天草稿 | 暂无持久批注图层 |
@@ -79,6 +79,32 @@
   "stock":{"P1":{"available":0,"lifecycle":"obsolete"}}
 }
 ```
+
+### 板厂预设
+
+选择 PCB 后，在「板厂预设」选择供应商，面板会打开「工艺与物料」。默认仅保留原工程规则。切换工程或重开面板后重新选择。选择只用于本次查看和预览导出，保留原有 `*.factory.json`、KiCad 规则和库存快照。插件不会发起订单。
+
+`hardware_query` 的 `production` 支持传入 `plan`。先用 `inspect` 获取版本，再以相同路径和版本发起查询。用户预览生产包的 `export` 接受相同的 `plan`，员工不可调用导出。
+
+```json
+{"action":"production","path":"design/Board.kicad_pro","revision":"<revision>","plan":{"preset":"jlcpcb1oz"}}
+```
+
+2026-12-24 核对的规则取自 [JLCPCB 工艺表](https://jlcpcb.com/capabilities/pcb-capabilities)、[PCBWay 标准工艺表](https://www.pcbway.com/capabilities.html)及其[槽孔说明](https://www.pcbway.com/pcb_prototype/Plated_through_slots.html)。下表给出插件使用的筛选下限，单位为 mm。实际参数以板厂确认的叠层、工艺和订单为准。
+
+| 预设 | 线宽及同层异网直线间距 | 钻孔 | 过孔单边孔环 | 金属化焊盘单边孔环 | 金属化槽宽 | 非金属化槽宽 |
+|---|---|---|---|---|---|---|
+| `jlcpcb1oz` 双层 | 0.10 | 0.15 | 0.05 | 0.18 | 0.50 | 1.00 |
+| `jlcpcb1oz` 多层 | 0.09 | 0.15 | 0.05 | 0.15 | 0.35 | 1.00 |
+| `pcbway1oz` | 0.10 | 0.15 | 0.15 | 0.15 | 0.50 | 0.80 |
+
+只覆盖偶数层 FR-4、各铜层标称 0.035 mm、常规通孔工艺。JLCPCB 预设另查过孔外径 0.25 mm 与非金属化圆孔 0.50 mm。金属化槽以及 PCBWay 非金属化槽按长宽比至少 2 检查。孔环限中心钻孔和常见规则焊盘形状。检查线宽包含弧线，间距只比较同层不同网络的直线段铜边。焊盘及铺铜间距、同网间距、孔距、板边、阻焊桥、拼板和特殊工艺需另行复核。
+
+- 查看 `factory.limits`、`observed`、`source`、`asOf`、`findings` 和 `incomplete`。超限及未完成明细写入 `rows`，最多保留 1000 条，超出记入 `factory.omitted`。缺少叠层、特殊孔型、走线圆弧间距或超过 400 万次间距候选比较均不能判为通过。
+- 指定预设时，工程 DFM 或板厂检查有问题会设置 `factory.exportBlocked` 并阻止该预设下的生产包提案。库存、贴装、ERC、DRC 和铜层反查仍按原流程处理。未指定预设时沿用原流程。批准另存前再次核对预设名称，另存后在 `review.json` 和 `production.json` 中可查看同一份规则摘要。
+- 复验时可用 `native_example` 的第 5 号 BGA 样板。4 个过孔外径 0.55 mm、钻孔 0.30 mm，单边孔环 0.125 mm。PCBWay 预设应报告 4 项超限并阻止导出，JLCPCB 预设应允许继续其他检查。
+
+### 安装与验证
 
 Linux x86_64 可运行 [可选安装脚本](../scripts/install-hardware-linux.sh)。需提前准备标准 KiCad CLI、Rust、curl、tar 和 uv。脚本将固定摘要的 Backplane KiCad 10.99.0-bp.17.3、SolidCraft 0.67.0 及独立 Python 环境安装到用户应用数据目录。编辑、铜层反查和硬件 MCP 三个辅助程序随硬件插件安装到同一目录。当前验证的常规导出版本是 KiCad 9.0.8。其他平台需另行适配可选引擎。普通项目不依赖这些引擎。
 
