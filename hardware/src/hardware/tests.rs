@@ -1457,3 +1457,40 @@ async fn routing_pair_geometry_approval_and_failure_diagnostics() {
     assert!(bad.get("proposal").is_none());
     assert_eq!(fs::read_dir(root).unwrap().count(), 0);
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn pair_layers_tuning_and_corner_skew() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let native = |plan| query(root, request(json!({"action":"native","plan":plan})), false);
+    let via = native(native::example(4).unwrap()).await.unwrap();
+    assert_eq!(via["pair"]["verified"], true);
+    assert_eq!(via["pcb"]["vias"], 4);
+    assert_eq!(via["pair"]["turns"], 8);
+    let geometry = &via["pair"]["geometry"];
+    assert_eq!(geometry["vias"].as_array().unwrap().len(), 4);
+    assert!(geometry["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s[1] == "In1.Cu"));
+    assert_eq!(via["pair"]["layers"], json!(["F.Cu", "In1.Cu", "F.Cu"]));
+    assert!(via["pair"]["minGapMm"].as_f64().unwrap() > 0.249998);
+    assert!(via["pcb"]["signals"][0]["skewPs"].as_f64().unwrap() < 0.001);
+    assert!(via["proposal"].is_string());
+    query(
+        root,
+        request(json!({"action":"discard","proposal":via["proposal"]})),
+        false,
+    )
+    .await
+    .unwrap();
+    let mut plan = native::example(3).unwrap();
+    plan["board"][2] = json!({"move":"R2","rot":0,"to":[130,124]});
+    let skew = native(plan).await.unwrap();
+    assert_eq!(skew["status"], "blocked");
+    assert_eq!(skew["drc"]["total"], 0);
+    assert!(skew["pair"]["deltaMm"].as_f64().unwrap() > 0.74);
+    assert!(skew.get("proposal").is_none());
+}

@@ -5,9 +5,21 @@ pub(super) fn example(index: usize) -> Result<Value> {
     let mut plan: Value = serde_json::from_str(match index {
         0 | 2 => include_str!("native-example.json"),
         1 => include_str!("native-planning.json"),
-        3 => include_str!("native-pair.json"),
+        3 | 4 => include_str!("native-pair.json"),
         _ => return Err(invalid("Unknown native example")),
     })?;
+    if index == 4 {
+        plan["create"]["name"] = json!("PairViaCoupon");
+        plan["board"][2]["to"] = json!([137, 120]);
+        plan["routePair"]["guide"] = json!([
+            {"at":[113,115],"via":{"to":"In1.Cu","size":0.6,"drill":0.3}},
+            {"at":[119,115]}, {"at":[124,120]},
+            {"at":[132,120],"via":{"to":"F.Cu","size":0.6,"drill":0.3}}
+        ]);
+        plan["routePair"]["tune"] = json!({"extra":1.2,"bends":2});
+        plan["constraints"]["matchGroups"][0]["timing"] =
+            json!({"psPerMm":{"F.Cu":6,"In1.Cu":7},"viaPs":5,"maxSkewPs":1});
+    }
     if index == 2 {
         plan["create"]["name"] = json!("AssemblyDemo");
         plan["schematic"]
@@ -189,7 +201,7 @@ pub(super) async fn run(
     if plan.get("describe").is_some() {
         if plan["describe"] == "routePair" {
             return Ok(
-                json!({"routePair":example(3)?["routePair"],"scope":"After board operations. Two aligned pad pairs with no prior routes. Straight outer-layer trunk and 45 degree fanouts. Width and edge gap in mm. Requires clean board DRC and parity."}),
+                json!({"routePair":example(4)?["routePair"],"scope":"Two unrouted pads per net. Omit guide for parallel or perpendicular rows. Up to 32 guide points in board mm, turns up to 45 degrees. Paired through vias on straight runs only. Optional tune adds signed extra mm to both traces. Width and edge gap in mm. Requires clean board DRC and parity."}),
             );
         }
         let mut help = execute(dir, "", plan).await?;
@@ -387,17 +399,22 @@ pub(super) async fn run(
         result["nets"] = nets["nets"].clone();
         result["erc"] = erc;
     }
+    if d.board.is_none() && pair_plan.is_some() {
+        return Err(invalid("Missing saved board for routing verification"));
+    }
     if d.board.is_some() {
         result["pcb"] = intent::board(&d, original.as_ref(), plan.get("constraints"))?;
         result["drc"] = report(&d, Action::Drc).await?;
-        if let Some(generated) = pair_plan {
+        let clean = result["drc"]["total"] == 0
+            && result["drc"]["schematic_parity_checked"] == true
+            && result["drc"]["skippedLibraries"] == 0;
+        if let Some(mut generated) = pair_plan {
             generated.verify(&d)?;
+            if agent {
+                generated.report.as_object_mut().unwrap().remove("geometry");
+            }
             result["pair"] = generated.report;
-            result["pair"]["verified"] = json!(
-                result["drc"]["total"] == 0
-                    && result["drc"]["schematic_parity_checked"] == true
-                    && result["drc"]["skippedLibraries"] == 0
-            );
+            result["pair"]["verified"] = json!(clean);
         }
     }
     if plan["board"]

@@ -60,6 +60,8 @@ pub(super) fn failures(engine: &Value) -> Option<Value> {
     (count > 0).then(|| json!({"count":count,"failures":rows}))
 }
 
+mod path;
+
 type Point = [f64; 2];
 const EPS: f64 = 0.000002;
 
@@ -70,6 +72,9 @@ pub(super) struct Pair {
     width: f64,
     gap: f64,
     layer: String,
+    #[serde(default)]
+    guide: Vec<path::Station>,
+    tune: Option<path::Tune>,
 }
 
 pub(super) struct PairPlan {
@@ -80,23 +85,44 @@ impl PairPlan {
     pub fn operations(&self) -> Value {
         json!({"board":[{"add":self.tracks}]})
     }
-    pub fn verify(&self, d: &Design) -> Result<()> {
+    pub fn verify(&mut self, d: &Design) -> Result<()> {
         let pcb = Node::parse(&d.files[d.board.as_ref().ok_or_else(sexpr::bad)?])?;
-        let mut actual: Vec<_> = pcb
-            .all("segment")
-            .filter(|s| {
-                self.report["nets"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|n| n == s.field("net"))
-            })
-            .collect();
+        let included = |s: &&Node| {
+            self.report["nets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n == s.field("net"))
+        };
+        let mut actual: Vec<_> = pcb.all("segment").filter(included).collect();
+        let mut vias: Vec<_> = pcb.all("via").filter(included).collect();
+        if pcb.all("arc").any(|n| included(&n)) {
+            return Err(invalid("Unexpected differential arc"));
+        }
+        let (lines, holes) = (actual.clone(), vias.clone());
         for item in &self.tracks {
             let t = &item["track"];
             let close = |p: Point, q: &Value| {
                 (0..2).all(|j| q[j].as_f64().is_some_and(|v| (v - p[j]).abs() < EPS))
             };
+            if let Some(v) = item.get("via") {
+                let idx = vias
+                    .iter()
+                    .position(|s| {
+                        v["net"] == s.field("net")
+                            && s.xy("at").is_ok_and(|p| close(p, &v["at"]))
+                            && s.get("layers")
+                                .is_some_and(|l| l.val(1) == "F.Cu" && l.val(2) == "B.Cu")
+                            && ["size", "drill"].iter().all(|k| {
+                                s.field(k)
+                                    .parse::<f64>()
+                                    .is_ok_and(|x| (x - v[*k].as_f64().unwrap()).abs() < EPS)
+                            })
+                    })
+                    .ok_or_else(|| invalid("KiCad via readback differs from proposed pair"))?;
+                vias.swap_remove(idx);
+                continue;
+            }
             let idx = actual
                 .iter()
                 .position(|s| {
@@ -114,10 +140,10 @@ impl PairPlan {
                 .ok_or_else(|| invalid("KiCad pair readback differs from the proposed geometry"))?;
             actual.swap_remove(idx);
         }
-        if !actual.is_empty() {
+        if !actual.is_empty() || !vias.is_empty() {
             return Err(invalid("Unexpected additional differential traces"));
         }
-        Ok(())
+        path::measure(&mut self.report, &lines, &holes)
     }
 }
 
@@ -161,69 +187,17 @@ impl Pair {
         for fp in pcb.all("footprint") {
             for pad in fp.all("pad") {
                 let Some(i) = index(pad) else { continue };
-                if !pad
-                    .get("layers")
-                    .is_some_and(|l| l.values.iter().any(|v| *v == self.layer || *v == "*.Cu"))
-                {
-                    return Err(invalid("Pair pad is not available on this layer"));
-                }
+                let layers = &pad.get("layers").ok_or_else(sexpr::bad)?.values;
                 let [x, y] = fp.xy("at")?;
                 let [u, v] = pad.xy("at")?;
                 let (s, c) = fp.rotation()?.sin_cos();
-                pads[i].push([x + u * c + v * s, y - u * s + v * c]);
+                pads[i].push(([x + u * c + v * s, y - u * s + v * c], layers.as_slice()));
             }
         }
         if pads.iter().any(|p| p.len() != 2) {
             return Err(invalid("Pair needs exactly two pads per net"));
         }
-        // Try each routing axis. A pair must keep polarity at both ends.
-        for axis in [0, 1] {
-            let cross = 1 - axis;
-            for p in &mut pads {
-                p.sort_by(|a, b| a[axis].total_cmp(&b[axis]));
-            }
-            if (0..2).any(|end| (pads[0][end][axis] - pads[1][end][axis]).abs() > EPS) {
-                continue;
-            }
-            let mid = |k: usize| (pads[0][k][cross] + pads[1][k][cross]) / 2.;
-            let pitch = |k: usize| pads[0][k][cross] - pads[1][k][cross];
-            let sep = self.width + self.gap;
-            if (mid(0) - mid(1)).abs() > EPS
-                || pitch(0) * pitch(1) <= 0.
-                || (0..2).any(|k| pitch(k).abs() + EPS < sep)
-            {
-                continue;
-            }
-            let span = pads[0][1][axis] - pads[0][0][axis];
-            let fan = |k| ((pitch(k).abs() - sep) / 2.).max(0.);
-            let coupled = span - fan(0) - fan(1);
-            if coupled < EPS {
-                continue;
-            }
-            let mut tracks = vec![];
-            for (i, ends) in pads.iter().enumerate() {
-                let mut points = vec![ends[0]];
-                for (k, &end) in ends.iter().enumerate() {
-                    if fan(k) < EPS {
-                        continue;
-                    }
-                    let mut point = end;
-                    point[axis] += if k == 0 { fan(k) } else { -fan(k) };
-                    point[cross] = mid(k) + (point[cross] - mid(k)).signum() * sep / 2.;
-                    points.push(point)
-                }
-                points.push(ends[1]);
-                for p in points.windows(2) {
-                    tracks.push(json!({"track":{"net":self.nets[i],"layer":self.layer,"width":self.width,"from":p[0],"to":p[1]}}));
-                }
-            }
-            let uncoupled = (fan(0) + fan(1)) * 2f64.sqrt();
-            return Ok(PairPlan {
-                tracks,
-                report: json!({"nets":self.nets,"layer":self.layer,"width":self.width,"gap":self.gap,"coupledMm":coupled,"fanoutMm":uncoupled,"lengthMm":coupled+uncoupled}),
-            });
-        }
-        Err(invalid("Pair needs aligned horizontal or vertical pad rows, equal polarity and room for symmetric 45 degree escapes"))
+        self.generate(&pcb, pads)
     }
 }
 
