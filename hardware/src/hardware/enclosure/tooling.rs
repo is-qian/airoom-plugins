@@ -214,9 +214,9 @@ impl Process {
             Self::Cnc { .. } => {
                 let status = if first["thin_walls_checked"] != true
                     || first["shadows_checked"] != true
-                    || !first["bodies_checked"]
+                    || first["bodies_checked"]
                         .as_array()
-                        .is_some_and(|a| a.len() == 1)
+                        .is_none_or(|a| a.len() != 1)
                 {
                     "unverified"
                 } else if first["summary"]["total_issues"] == 0
@@ -240,9 +240,9 @@ impl Process {
                 let status = if !result[1]["warning"].is_null()
                     || !same(&flat["thickness"])
                     || !same(&flat["flat_size_mm"][2])
-                    || !flat["blank_size_mm"]
+                    || flat["blank_size_mm"]
                         .as_array()
-                        .is_some_and(|s| s.len() == 2)
+                        .is_none_or(|s| s.len() != 2)
                 {
                     "unverified"
                 } else if (actual - thickness).abs() > 1e-6
