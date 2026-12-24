@@ -19,13 +19,14 @@ function outline(lines: [XY, XY][]) {
   if (distance(path[0], path[path.length - 1]) < 0.001) return path.slice(0, -1);
 }
 
-export function boardModel(source: string) {
+export function boardModel(source: string, focus='') {
   if (source.length > maxDesignBytes) throw Error('Oversized PCB');
   const blocks: Block[] = [];
   const edges: [XY, XY][] = [];
   const holes: [number, number, number][] = [];
   const bounds: XY[] = [];
   const centers: XY[] = [];
+  let highlighted = false;
   let thickness = 1.6, bodies = 0, skipped = 0;
   let polygon: XY[] | undefined;
   function box(kind: Block['kind'], [x, y]: XY, z: number, w: number, h: number, depth: number, rotation = 0) {
@@ -113,8 +114,10 @@ export function boardModel(source: string) {
     const ref = item.children.find(f => f.tag === 'property' && f.values[0] === 'Reference')?.values[1] ?? '';
     const height = /^J/.test(ref) ? 5 : /^[UDQ]/.test(ref) ? 1.6 : 0.9;
     const scale = points === pads ? 0.68 : 1;
-    box(/^D/.test(ref) ? 'led' : /^C/.test(ref) ? 'capacitor' : 'body',toBoard((left+right)/2,(top+bottom)/2),
+    const before=blocks.length;
+    box(focus && ref===focus ? 'selected' : /^D/.test(ref) ? 'led' : /^C/.test(ref) ? 'capacitor' : 'body',toBoard((left+right)/2,(top+bottom)/2),
       back ? -height-0.06 : thickness+0.06, Math.max(0.3,(right-left)*scale), Math.max(0.3,(bottom-top)*scale),height,turn);
+    if (focus && ref===focus && blocks.length>before) highlighted=true;
     bodies++;
   }
   if (!bounds.length && !centers.length) throw Error('No PCB geometry');
@@ -127,5 +130,5 @@ export function boardModel(source: string) {
   const shape = outline(edges) ?? polygon;
   blocks.unshift({ kind: 'pcb', at:[x-margin,y-margin,0], size:[width,height,thickness],
     polygon: shape && shape.length >= 3 ? shape : undefined, holes });
-  return { blocks, width, height, bodies, skipped, approximate: !shape };
+  return { blocks, width, height, bodies, skipped, highlighted, approximate: !shape };
 }

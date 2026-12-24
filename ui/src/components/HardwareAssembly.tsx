@@ -6,7 +6,7 @@ import { Expand, Minimize } from 'lucide-react';
 import { getT } from '../i18n';
 
 type Vec = [number, number, number];
-const colors = { sweep: 0xf97316, led: 0xfaf0c4, capacitor: 0xc28e54, pcb: 0x008267, body: 0x374151, tray: 0x748da6, lid: 0xa0bacc, pad: 0xfbbf50, pin: 0xc8d3de, trace: 0x54c19d };
+const colors = { selected: 0xff3575, sweep: 0xf97316, led: 0xfaf0c4, capacitor: 0xc28e54, pcb: 0x008267, body: 0x374151, tray: 0x748da6, lid: 0xa0bacc, pad: 0xfbbf50, pin: 0xc8d3de, trace: 0x54c19d };
 export type Block = { kind: keyof typeof colors; at: Vec; size: Vec; rotation?: number; polygon?: [number, number][]; windows?: [number, number, number, number][]; holes?: [number, number, number][] };
 
 export default function HardwareAssembly({ blocks, lang }: { blocks: Block[]; lang: string }) {
