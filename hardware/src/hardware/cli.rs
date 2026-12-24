@@ -78,6 +78,24 @@ pub(super) fn for_design(d: &Design, root: &Path) -> Result<Command> {
     Ok(cmd)
 }
 pub async fn run(design: &Design, action: Action, idx: usize) -> Result<Value> {
+    execute_report(design, action, idx, None).await
+}
+pub(super) async fn plot_reference(design: &Design, reference: &str) -> Result<Value> {
+    if reference.len() > 128
+        || !reference
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    {
+        return Err(invalid("Unsupported reference for plotted sheet lookup"));
+    }
+    execute_report(design, Action::Schematic, 0, Some(reference)).await
+}
+async fn execute_report(
+    design: &Design,
+    action: Action,
+    mut idx: usize,
+    reference: Option<&str>,
+) -> Result<Value> {
     if !design.issues.is_empty() {
         return Err(invalid("Incomplete sheet hierarchy"));
     }
@@ -179,6 +197,22 @@ pub async fn run(design: &Design, action: Action, idx: usize) -> Result<Value> {
             .iter()
             .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
             .collect();
+        if let Some(r) = reference {
+            let needle = format!(">{r}</text>");
+            let mut found = None;
+            let mut bytes = 0;
+            for (i, file) in files.iter().enumerate() {
+                let text = project::read(file)?;
+                bytes += text.len();
+                if bytes > 64 * 1024 * 1024 {
+                    return Err(invalid("SVG lookup exceeds 64 MiB"));
+                }
+                if text.contains(&needle) && found.replace(i).is_some() {
+                    return Err(invalid("Reference printed on multiple SVG pages"));
+                }
+            }
+            idx = found.ok_or_else(|| invalid("No printed reference in SVG. Use map view"))?;
+        }
         output = files
             .get(idx)
             .ok_or_else(|| invalid("No such SVG page"))?
@@ -196,7 +230,21 @@ pub async fn run(design: &Design, action: Action, idx: usize) -> Result<Value> {
             r["skippedLibraries"] = json!(skipped);
             Ok(r)
         }
-        _ if text.contains("<svg") => Ok(json!({"svg":text,"names":names})),
+        _ if text.contains("<svg") => {
+            use sha2::{Digest, Sha256};
+            // KiCad embeds the export timestamp in the title.
+            let mut digest = Sha256::new();
+            for line in text
+                .lines()
+                .filter(|s| !s.starts_with("<title>SVG Image created as "))
+            {
+                digest.update(line.as_bytes());
+                digest.update(b"\n");
+            }
+            Ok(
+                json!({"svg":text,"names":names,"index":idx,"drawing":format!("{:x}",digest.finalize())}),
+            )
+        }
         _ => Err(invalid("Invalid SVG output")),
     }
 }

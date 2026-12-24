@@ -69,3 +69,63 @@ pub fn identify(result: &mut Value, path: &str, room: Option<&str>, version: Opt
     result["path"] = json!(path);
     result["version"] = json!(version);
 }
+
+pub(super) fn probe(design: &Design, reference: &str) -> Result<Value> {
+    let mut rows = Vec::new();
+    let mut files = std::collections::BTreeSet::new();
+    let mut ambiguous = false;
+    for (index, path) in design.board.iter().map(|p| (0, p.as_path())).chain(
+        design
+            .pages
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| Some((i + 1, Path::new(p["path"].as_str()?)))),
+    ) {
+        if !files.insert(path) {
+            continue;
+        }
+        let doc = sexpr::Node::parse(&design.files[path])?;
+        let board = index == 0;
+        for item in doc.all(if board { "footprint" } else { "symbol" }) {
+            let legacy = item
+                .all("fp_text")
+                .find(|n| n.val(1) == "reference")
+                .map(|n| n.val(2))
+                .unwrap_or("");
+            let r = match item.prop("Reference") {
+                "" => legacy,
+                v => v,
+            };
+            if r != reference {
+                continue;
+            }
+            let [x, y] = item.xy("at")?;
+            if !board
+                && design
+                    .pages
+                    .iter()
+                    .filter(|p| p["path"] == path.to_string_lossy().as_ref())
+                    .count()
+                    > 1
+            {
+                ambiguous = true;
+            }
+            rows.push(json!([
+                reference,
+                if board { "pcb" } else { "schematic" },
+                index.to_string(),
+                path,
+                x.to_string(),
+                y.to_string(),
+                item.prop("Value"),
+                item.field("layer")
+            ]));
+        }
+    }
+    let pcb = rows.iter().filter(|r| r[1] == "pcb").count();
+    let sheets = rows.len() - pcb;
+    Ok(
+        json!({"columns":["Ref","View","Index","File","X mm","Y mm","Value","Layer"],
+        "rows":rows,"pcb":pcb,"symbols":sheets,"sharedSheet":ambiguous,"incomplete":!design.issues.is_empty()}),
+    )
+}

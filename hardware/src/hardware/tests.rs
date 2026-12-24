@@ -37,6 +37,14 @@ async fn grouped_design_repeated_pages_and_stale_revision() {
         query(&root, source(), false).await.unwrap()["source"],
         "(kicad_sch)"
     );
+    fs::write(
+        root.join("child.kicad_sch"),
+        r#"(kicad_sch (symbol (property "Reference" "U2") (at 1 2)))"#,
+    )
+    .unwrap();
+    let repeated = Design::open(&root, path).unwrap();
+    let probe = review::probe(&repeated, "U2").unwrap();
+    assert_eq!(probe["sharedSheet"], true);
     fs::remove_file(root.join("child.kicad_sch")).unwrap();
     assert!(query(&root, source(), false)
         .await
@@ -1381,4 +1389,22 @@ async fn bom_batch_rechecks_staged_project() {
     let after = Design::open(root, edit["project"].as_str().unwrap()).unwrap();
     bom_edit::plan(&after, &batch, true).unwrap();
     assert_eq!(base.revision, Design::open(root, path).unwrap().revision);
+}
+
+#[tokio::test]
+async fn exact_cross_probe_and_private_notes() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("A.kicad_sch"),r#"(kicad_sch (symbol (at 20 10) (property "Reference" "R1"))(symbol (at 40 20)(property "Reference" "R10")))"#).unwrap();
+    fs::write(
+        root.join("A.kicad_pcb"),
+        r#"(kicad_pcb (footprint "R" (transform (translate 30 40)) (property "Reference" "R1")))"#,
+    )
+    .unwrap();
+    let req = |r| request(json!({"action":"cross_probe","path":"A.kicad_sch","plan":{"ref":r}}));
+    let found = query(root, req("R1"), true).await.unwrap();
+    assert_eq!(found["matches"], 2);
+    assert_eq!(found["rows"][0][4], "30");
+    assert_eq!(found["rows"][1][5], "10");
+    assert_eq!(query(root, req("R"), true).await.unwrap()["matches"], 0);
 }
