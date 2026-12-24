@@ -1706,3 +1706,43 @@ async fn alternate_layer_routes_under_surface_pad_only() {
     assert!(run(plan).await.is_err());
     assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad, kedit and gerber workers"]
+async fn factory_export_uses_the_selected_rules_and_preserves_the_source() {
+    let ws = tempfile::tempdir().unwrap();
+    let run = |v| query(ws.path(), request(v), false);
+    let design = run(json!({"action":"native","plan":native::example(5).unwrap()}))
+        .await
+        .unwrap();
+    run(json!({"action":"publish","proposal":design["proposal"]}))
+        .await
+        .unwrap();
+    let path = &design["project"];
+    let inspect = json!({"action":"inspect","path":path});
+    let rev = run(inspect.clone()).await.unwrap()["revision"].clone();
+    let mut req =
+        json!({"action":"production","plan":{"preset":"pcbway1oz"},"path":path,"revision":rev});
+    let report = query(ws.path(), request(req.clone()), true).await.unwrap();
+    assert_eq!(report["factory"]["findings"], 4);
+    assert_eq!(report["matches"], 4);
+    req["action"] = json!("export");
+    assert!(run(req.clone())
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("Factory"));
+    req["plan"]["preset"] = json!("jlcpcb1oz");
+    assert!(query(ws.path(), request(req.clone()), true).await.is_err());
+    let package = run(req).await.unwrap();
+    assert_eq!(package["factory"]["status"], "clear");
+    run(json!({"action":"publish","proposal":package["proposal"]}))
+        .await
+        .unwrap();
+    let folder = ws.path().join(package["folder"].as_str().unwrap());
+    for name in ["production.json", "review.json"] {
+        let file: Value = serde_json::from_slice(&fs::read(folder.join(name)).unwrap()).unwrap();
+        assert_eq!(file["factory"], package["factory"]);
+    }
+    assert_eq!(run(inspect).await.unwrap()["revision"], rev);
+}

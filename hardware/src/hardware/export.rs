@@ -7,6 +7,7 @@ pub(super) async fn prepare(
     room: Option<&str>,
     path: String,
     mut d: Design,
+    plan: Option<&Value>,
 ) -> Result<Value> {
     let pcb = d.board.as_ref().ok_or_else(|| invalid("PCB required"))?;
     let sch = d
@@ -91,7 +92,10 @@ pub(super) async fn prepare(
     // Recheck the fresh export even if the project has an older placement file.
     d.files
         .insert(pcb.with_file_name("placement.csv"), placement);
-    let checks = production::run(&d)?;
+    let checks = dfm::run(&d, plan)?;
+    if plan.is_some() && checks["factory"]["exportBlocked"] != false {
+        return Err(invalid("Factory or project process checks failed or incomplete. Review production with the same preset."));
+    }
     if checks["checks"][0][1] != "clear" || checks["placementRotation"] != true {
         return Err(invalid(
             "Check placement references, coordinates, rotation and sides",
@@ -137,6 +141,9 @@ pub(super) async fn prepare(
     };
     let mut report = json!({"schemaVersion":1,"checks":checks["checks"],"version":version,"artifacts":artifacts,"folder":folder,"source":path,"revision":d.revision,"status":"draft","manufacturing":"not_verified","step":"board_only","components":refs.len(),"layers":copper["layers"],"pads":copper["pads"],"copper":copper["status"]});
     report["assembly"] = summary;
+    if checks.get("factory").is_some() {
+        report["factory"] = checks["factory"].clone();
+    }
     files.insert("review.json".into(), serde_json::to_vec_pretty(&report)?);
     if snapshot(root.clone(), path.clone()).await?.revision != d.revision {
         return Err(invalid("Source changed during export"));
