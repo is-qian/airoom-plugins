@@ -75,3 +75,38 @@ SQLite 只缓存随附库文件标识和相对路径。目录变动触发事务�
 cargo test --locked -p airoom-plugin-hardware --lib bom_batch_rechecks_staged_project -- --ignored
 cargo test --locked -p airoom-plugin-hardware --lib archived_drawings_require_both_outputs -- --ignored
 ```
+
+## 手册审查、位号联动和图纸批注
+
+在硬件面板的联动输入框输入完整位号，例如 `U2`。点击「原理图定位」「PCB 定位」查看简图，或用「原图高亮」「板图高亮」在 KiCad 导出图上标出器件原点。还可查看估算的 3D 实体、对应 BOM 行和器件资料。清空筛选或点击功能页签可回到全图或完整列表。
+
+- 原理图导出文件与源文件的页序可能不同。程序匹配导出图上可见的完整位号。重复图页、多个单元或缺少唯一位置时不自动选中。SVG 位号检索仅接受英文字母、数字、点、下划线和连字符。若位号未印出，改用简图。图上标记依据 KiCad 默认毫米坐标与 SVG viewBox，3D 仅高亮封装估算体。
+- 点击「器件审查」，在器件卡片中选择「手册审查」。面板展示原厂引脚、图纸引脚、焊盘和网络。未找到网络记录、仅一个端点的电源输入、引脚或焊盘冲突会标为待排查。单端点可能是有意留空，多个端点也无法证明电气正确。
+- 仅检索已填写型号且摘要通过的本地 PDF，候选型号不参与。按英文关键词给出工作条件、绝对最大额定值、引脚、典型应用和封装各自首次命中的 PDF 页与文本。缺缓存时在资料卡下载。找不到资料时仍可核对网络。手册命中行可能是标题或索引，需对照原页核实表格及脚注。
+- 「插入 AI 审查请求」将版本、位号、手册来源、摘要及页码线索写入聊天草稿。用户决定是否发送。员工应分别记录程序检查结果和工程判断。面板不自动判定电气适用性。
+
+### 记录与复核问题
+
+在原理图、PCB 正面或背面选择「圈选批注」，拖选区域，填写说明和风险等级，再点击「记录问题」。器件审查和含可识别位号的 ERC、DRC、综合检查行也可记录问题。展开「图纸批注与问题」可定位、插入聊天、标为已解决、重新打开或确认删除。切换图纸前请保存草稿。
+
+- 本地 SQLite 按工作目录、房间和工程相对路径隔离。Linux 默认文件为 `~/.local/share/dev.airoom.desktop/hardware/reviews.sqlite`，可通过 XDG_DATA_HOME 指定测试目录。内容保存在本机，未加密，未写入 KiCad 工程或生产包。每个范围最多 300 条，每条说明上限 1000 字符。
+- 仅相同工程版本可定位。圈选框使用整张导出图左上角为原点的 X、Y、宽、高百分比，还须匹配视图、页序、图名及图纸摘要。摘要忽略 KiCad 自动写入的导出时间标题。版本变化时保留旧问题并停止叠加。另存工程使用新的独立列表。
+- 解决、重开、删除均检查问题版本，并发冲突时刷新列表再复核。解决状态由记录者维护，不影响 ERC、DRC 或生产审批。
+
+### 接口
+
+员工通过 `hardware_query` 调用下列只读操作。建议先用 `inspect` 取得完整 revision，再附带 path、revision、plan.ref。按 offset 翻页，每次至多 40 行。输入的位号区分大小写且需要完整匹配。query 可进一步筛选结果行。
+
+| action | 返回结果 |
+|---|---|
+| cross_probe | rows 按位号、视图、简图索引、文件、X、Y、值、层排列。坐标单位为毫米，索引 0 为 PCB，原理图从 1 开始。pcb、symbols、sharedSheet、incomplete 用于判定是否能唯一定位 |
+| component_review | 仅限在装器件。rows 逐引脚列出符号、焊盘、原厂名、比对状态、原理图网络、引脚类型和端点状态。attention 是待排查引脚数，pinCount 和 vendorMatched 为未分页总数。pdfStatus、pdf、excerpts 为资料状态、来源与页码线索 |
+
+面板专用的 `annotations` 必须附带 path 和当前 revision。不传 plan 时列出 items。创建时传 `op=create`、text、severity（high、normal 或 low）和 anchor。按位号记录用 `{ "ref": "U1" }`，区域记录用 view、index、page、drawing 和 box 四元数组。更新或删除传 `op=update` 或 `op=delete`，附 id 和 version，更新另传 resolved 布尔值。员工工具无批注读写权限。
+
+### 复验
+
+1. 在多页工程副本中检索 U2，确认原理图和 PCB 指向同一器件。输入不存在的位号应提示找不到，不能回退到相似位号。
+2. 对已缓存 ST 引脚表及手册的 STM32G431RBT6 检查 64 个引脚，核对第 2 页员工查询从 offset 40 开始。清空隔离测试环境中的缓存后应显示资料不可用，不能判为匹配。
+3. 圈选图纸并记录问题，重启插件后打开原工程和房间，确认位置相同。修改工程副本并刷新，旧批注不应覆盖新图。切换房间应看不到原列表。
+4. 在插件仓库执行 `cargo test --locked --workspace`、`npm --prefix ui test` 和 `npm --prefix ui run build`。
