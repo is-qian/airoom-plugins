@@ -13,7 +13,7 @@
 
 支持新版 airoom 扩展中心和 Linux x86_64 服务端。打开右侧 **扩展**，选择安装。也可以保留下载包原名，点击 **从插件包安装或升级**。只有经过受信任发布密钥签名的包才能安装。插件以当前账户权限运行，界面与宿主共享 React 环境。只安装信任的插件。
 
-主机按账户共享安装。升级或禁用前先保存终端和硬件草稿。升级保留原启用状态。卸载保留工程、员工和外部运行时。硬件运行时可单独执行 `bash scripts/install-hardware-linux.sh` 安装，详见[硬件配置](docs/hardware-audit_zh.md)和[原生编辑](docs/kicad-native_zh.md)。
+主机按账户共享安装。升级或禁用前先保存终端和硬件草稿。升级保留原启用状态。卸载保留工程、员工和外部运行时。硬件运行时可单独执行 `bash scripts/install-hardware-linux.sh` 安装，详见[硬件配置](docs/hardware-audit_zh.md)、[原生编辑](docs/kicad-native_zh.md)和[器件库、工程导入与 BOM 编辑](docs/component-library_zh.md)。
 
 ## 独立构建
 

@@ -1,5 +1,7 @@
 # 硬件设计与验证
 
+[器件资料、原厂手册与引脚核对](component-library_zh.md)
+
 [本轮实施计划、进度和验收](hardware-engineering_zh.md) · [基础使用及工程格式](kicad-integration_zh.md) · [员工交稿约定](../hardware/skills/hardware-design.md) · [结构参数](../hardware/skills/mechanical-design.md)
 
 普通聊天和右侧硬件面板共用 [Rust 硬件服务](../hardware/src/hardware/mod.rs)。工程定位依赖当前工作树与相对路径。版本为输入文件摘要。检查结果的 contextId 关联路径、房间、版本和工具版本，调用方仍需核对项目、工作树和操作类型。保留原生 KiCad 文件交付、人工审核和新目录保存。没有新增 ZIP 扫描、面板员工管理和 BMAD 阶段。
@@ -24,7 +26,7 @@
 | 6 工程约束 | production 核对最小线宽、钻孔和指定网络直线段总长 | electrical 估算微带阻抗、参考铜区覆盖、串联压降和结温。弧线和过孔未计入长度，无场求解 |
 | 7 仿真 | simulate 用定制 KiCad 和 ngspice 执行独立或网表电路的直流选优、瞬态分析 | 仅内置受限模型。需要逐项核对参数 |
 | 8 生产反查 | fabrication 重导铜层和钻孔，batch 读取 PCB 同级 fab 目录，与重新导出的原理图网表比对 | 需要 X2 焊盘属性和完整铜层，检查开路、短路、遗漏及未确定项。未执行 Lean 证明 |
-| 9 贴装与批次 | 已存批次还比对同名 Gerber 归一化内容和钻孔数。核对 placement.csv 位号、面及坐标 | 未做图层可视叠加或核实贴装角度、极性、每个钻孔几何 |
+| 9 贴装与批次 | 已存批次还比对同名 Gerber 归一化内容和钻孔数。分别核对 BOM 和贴装排除项，检查 placement.csv 位号、面、坐标及可用的 Rot 列 | 未做图层可视叠加或核实贴片机角度约定、极性、每个钻孔几何 |
 | 10 BOM 修改 | 单批最多 32 个位号，更改原理图及 PCB 的 Value | 不自动更改 MPN、封装或 DNP |
 | 11 库存 | 按本地历史快照和单板数量检查库存、生命周期 | 无实时询价、替代料或下单 |
 | 12 工艺 | 工程可指定来源、日期、最小线宽和孔径 | 不改写用户的 KiCad 规则文件 |
