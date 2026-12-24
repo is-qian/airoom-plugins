@@ -34,7 +34,7 @@ function validMotion(m:Motion) {
   return typeof m?.part==='string' && Number.isFinite(m.angle) && Number.isInteger(m.steps)
     && [m.pivot,m.axis,m.travel].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite));
 }
-export type Piece = {tilt?:[number,number];process?:Process;name:string; parent?:string; features:{kind:string}[]} &
+export type Piece = {material?:string;tilt?:[number,number];process?:Process;name:string; parent?:string; features:{kind:string}[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
 export type Plan = {enclosure?:Record<string,unknown>;motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
 
@@ -64,7 +64,7 @@ export function solidPlan(text:string):Plan|undefined {
     if ((p?.motion!==undefined&&!validMotion(p.motion)) || (p?.drawings!==undefined&&typeof p.drawings!=='boolean') || !Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
         (p.clearance!==undefined && !Number.isFinite(p.clearance))) return;
     for(const part of p.parts) {
-      if(typeof part?.name!=='string' || (part.tilt!==undefined && (part.mate || !Array.isArray(part.tilt) || part.tilt.length!==2 || !part.tilt.every(Number.isFinite))) || (part.process!==undefined && !validProcess(part.process)) || (part.mate!==undefined
+      if(typeof part?.name!=='string' || (part.material!==undefined&&typeof part.material!=='string') || (part.tilt!==undefined && (part.mate || !Array.isArray(part.tilt) || part.tilt.length!==2 || !part.tilt.every(Number.isFinite))) || (part.process!==undefined && !validProcess(part.process)) || (part.mate!==undefined
           ? (!validMate(part.mate) || !part.parent || part.at!==undefined || part.turn!==undefined)
           : (!Array.isArray(part.at) || part.at.length!==3 || !part.at.every(Number.isFinite) ||
             (part.turn!==undefined && !Number.isFinite(part.turn)))) ||

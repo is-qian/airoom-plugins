@@ -3,10 +3,12 @@ import {Processes,ProcessReview,type Inspection} from './SolidProcesses';
 import {Mates,SolidSketch} from './SolidSketch';
 import {SolidHardware} from './SolidHardware';
 import {Placement, MotionReview} from './SolidMotion';
+import {MassReview,SolidFeatures,type Mass} from './SolidFeatures';
 import {SolidViewer} from './SolidViewer';
 import {type Plan,type MotionReport,worstFrame,newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
+  massProperties?:Mass;
   motion?:MotionReport;
   process?:Inspection[];
   drawings?:{file:string;part:string;dimensions:number;findings:{kind:string;count:number}[]}[];
@@ -131,6 +133,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
                   if(j===3)p.turn=n;else p.at[j]=n;write(plan)}}/>)}
             </div>)}
           </div>
+          <SolidFeatures {...{plan,zh,write,query}}/>
           <Placement {...{plan,write,zh}}/>
           <Processes {...{plan,write,zh}}/>
           <Mates {...{plan,write,zh}}/>
@@ -152,7 +155,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         </div>
         {views.length>1 && <div className="flex flex-wrap gap-1">{views.map(k=>
           <button key={k} aria-pressed={k===current} className={button+(k===current?' bg-teal-900 text-teal-100':'')} onClick={()=>select(k)}>{angles[k]}</button>)}</div>}
-        {current==='orbit' && report.meshes?<SolidViewer fixedMeshes={report.fixedMeshes} motion={report.motion} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='orbit' && report.meshes?<SolidViewer massCenter={report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={report.motion} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
         {current==='orbit' && report.board && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
         {report.motion && <MotionReview motion={report.motion} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
         {report.parts.map((p,i)=><div key={p.file} className="flex justify-between flex-wrap gap-1">
@@ -160,6 +163,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           <span>{p.bounds.slice(3).map((v,i)=>fmt(v-p.bounds[i])).join(' × ')} mm · {fmt(p.volume)} mm³</span>
           {plan?.parts[i]?.mate && p.relative && <span className="w-full text-teal-300">{zh?'相对位置':'Relative pose'} · {p.relative.at.map(fmt).join(', ')} mm · {fmt(p.relative.turn)}°</span>}
         </div>)}
+        {report.massProperties&&<MassReview zh={zh} mass={report.massProperties}/>}
         {report.hardware && <div className="rounded border border-slate-700 p-2">
           <strong>{zh?'紧固件清单':'Fastener BOM'}</strong>
           {report.hardware.map(h=><div key={h.occurrences[0]} className="flex justify-between gap-2 py-1">

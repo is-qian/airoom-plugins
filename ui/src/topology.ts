@@ -1,0 +1,42 @@
+import type {Plan} from './solid';
+
+type Point=[number,number,number];
+export type Topology={
+  positions:Point[];
+  faces:{name:string;surface:{type:string};triangles:Point[]}[];
+  edges:{name:string;curve:{type:string};path:number[];bounds:{between?:number[]}}[];
+};
+export type Operation='offset_face'|'fillet'|'chamfer';
+
+export const materials:Record<string,string>={
+  Aluminum:'铝',Steel:'钢','Stainless Steel':'不锈钢',Brass:'黄铜',Copper:'铜',Titanium:'钛',
+  'Cast Iron':'铸铁','ABS Plastic':'ABS 塑料',PLA:'PLA',Nylon:'尼龙',Polycarbonate:'聚碳酸酯',Oak:'橡木',Glass:'玻璃'
+};
+
+export function topologyPlan(p:Plan['parts'][number]) {
+  return {parts:[{name:p.name,at:[0,0,0],features:p.features}]};
+}
+
+export function removable(plan:Plan,part:number,index:number){
+  const p=plan.parts[part];
+  return index>0 && index===p.features.length-1 && p.mate?.axes?.[1]!==index+1 &&
+    !plan.parts.some(child=>child.parent===p.name && child.mate?.axes?.[0]===index+1);
+}
+
+export function selectedFeature(data:Topology,op:Operation,index:number,value:number){
+  if(!Number.isFinite(value)||Math.abs(value)>1000||Math.abs(value)<.01)return;
+  if(op==='offset_face'){
+    const face=data.faces[index]?.name;
+    if(!face?.startsWith('F')||data.faces.filter(f=>f.name===face).length!==1)return;
+    return {kind:op,face,distance:value};
+  }
+  const edge=data.edges[index];
+  if(value<0||!edge?.name?.startsWith('F')||data.edges.filter(e=>e.name===edge.name).length!==1)return;
+  const {path,bounds,curve}=edge;
+  if(bounds?.between?.length!==2||bounds.between[0]===bounds.between[1]||path.length<2)return;
+  // A chord midpoint on a curved edge can snap to a neighbouring feature.
+  const a=data.positions[path[0]],b=data.positions[path[path.length-1]];
+  const point=curve.type==='line'?a.map((x,k)=>(x+b[k])/2):path.length>2?data.positions[path[Math.floor(path.length/2)]]:undefined;
+  if(!point?.every(n=>Number.isFinite(n)&&Math.abs(n)<=1000))return;
+  return {kind:op,edges:[point],targets:[edge.name],...(op==='fillet'?{radius:value}:{distance:value})};
+}
