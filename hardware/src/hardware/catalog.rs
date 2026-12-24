@@ -229,6 +229,7 @@ pub fn search(mut rows: Vec<Value>, query: &str) -> Result<Value> {
     let term = query.trim().to_lowercase();
     let db = library_index::Index::open()?;
     let matches = if term.chars().count() >= 2 {
+        components::documents::search(&term, &mut rows);
         db.search(&term, &mut rows)?
     } else {
         0

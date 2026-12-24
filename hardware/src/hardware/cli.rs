@@ -121,7 +121,7 @@ pub async fn run(design: &Design, action: Action, idx: usize) -> Result<Value> {
         Action::Bom => {
             cmd.args(["sch", "export", "bom"]);
         }
-        Action::Netlist => {
+        Action::Netlist | Action::Components | Action::ComponentPins => {
             cmd.args(["sch", "export", "netlist", "--format", "kicadxml"]);
         }
         Action::Erc | Action::Drc => {
@@ -180,6 +180,9 @@ pub async fn run(design: &Design, action: Action, idx: usize) -> Result<Value> {
     match action {
         Action::Bom => report::bom(&text),
         Action::Netlist => report::netlist(&text),
+        Action::Components | Action::ComponentPins => {
+            Ok(json!({"xml":text,"skippedLibraries":skipped}))
+        }
         Action::Erc | Action::Drc => {
             let mut r = report::parse_check(&text, !board, design.pages.len(), parity)?;
             r["skippedLibraries"] = json!(skipped);

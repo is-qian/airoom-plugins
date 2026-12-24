@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PartTools } from './PartTools';
-import type { LibraryStats } from '../componentReport';
+import { ComponentLibrary } from './ComponentLibrary';
+import type { LibraryStats, PartsReport } from '../componentReport';
 import { Plot } from './HardwarePlot';
 import { NativeEditor } from './NativeEditor';
 import { HardwareDelivery } from './HardwareDelivery';
@@ -32,7 +33,7 @@ type Project = {
   native?:boolean;hasBatch?:boolean; batchRevision?:string; blueprint?: boolean; revision: string; board?: string; schematic?: string; issues: string[];
   pages: { path: string; name: string }[];
 };
-type Report = {
+type Report = Partial<PartsReport> & {
   indexStats?:LibraryStats;
   tables?:string[][];
   placementRotation?:boolean;
@@ -49,7 +50,7 @@ type Report = {
 };
 type Drawing = { svg: string; names: string[] };
 type View = { model: ReturnType<typeof boardModel> } | { design: Design; path: string } | Drawing | Report;
-type Action = 'electrical' | 'route' | 'batch' | 'production' | 'models' | 'review' | 'ipc' | 'simulate' | 'library' | 'fabrication' | 'evidence' | 'enclosure' | 'assembly' | 'versions' | 'source' | 'front' | 'back' | 'schematic' | 'bom' | 'netlist' | 'erc' | 'drc';
+type Action = 'components' | 'electrical' | 'route' | 'batch' | 'production' | 'models' | 'review' | 'ipc' | 'simulate' | 'library' | 'fabrication' | 'evidence' | 'enclosure' | 'assembly' | 'versions' | 'source' | 'front' | 'back' | 'schematic' | 'bom' | 'netlist' | 'erc' | 'drc';
 const button = 'inline-flex items-center justify-center gap-1 p-1.5 rounded border border-slate-700 hover:bg-slate-800 cursor-pointer';
 const select = 'min-w-0 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5';
 
@@ -312,7 +313,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     ['front', t.hwFront, !!project?.board], ['back', t.hwBack, !!project?.board],
     ['assembly', 'PCBA 3D', !!project?.board], ['enclosure', t.hwEnclosure, !!project?.board && !project.issues.length], ['versions', t.hwVersions, !project?.issues.length],
     ['bom', 'BOM', !!project?.schematic], ['netlist', t.hwNets, !!project?.schematic],
-    ['library',zh?'器件库':'Libraries',true], ['evidence',zh?'器件核对':'Pin audit',!!project?.schematic],
+    ['components',zh?'器件资料':'Part data',!!project?.schematic], ['library',zh?'器件库':'Libraries',true], ['evidence',zh?'器件核对':'Pin audit',!!project?.schematic],
     ['route',zh?'局部改线':'Route',!!project?.board && !!project?.schematic],
     ['electrical',zh?'电气估算':'Electrical',!!project?.board],
     ['production',zh?'工艺与物料':'Process & parts',!!project?.board],
@@ -434,7 +435,10 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     {view && 'rows' in view && view.indexStats && <p className="text-slate-400">
       {view.indexStats.persistent?'SQLite':zh?'内存索引':'In-memory'} · {zh?'符号':'Symbols'} {view.indexStats.symbol} · {zh?'封装':'Footprints'} {view.indexStats.footprint} · STEP {view.indexStats.step}
     </p>}
-    {!stale && action!=='route' && view && 'rows' in view && <Rows lang={lang} report={view} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
+    {!stale && action==='components' && view && 'rows' in view && view.summary && project &&
+      <ComponentLibrary key={path+project.revision} report={view as PartsReport} {...{zh,path,query}} revision={project.revision}
+        locate={r=>void locate(r,!!project.board)} insert={canInsert?line=>onInsert([path,project.revision.slice(0,10),title,line].join(' · ')):undefined}/>}
+    {!stale && action!=='route' && action!=='components' && view && 'rows' in view && <Rows lang={lang} report={view} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
       row => onInsert([path, project?.revision.slice(0, 10), title, row].join(' · ')) : undefined} />}
     {!path && !busy && !view && <p className="text-slate-400">{scan?.projects.length ? t.hwSearchHint : t.hwHint}</p>}
   </div>;

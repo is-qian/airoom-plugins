@@ -1276,6 +1276,17 @@ async fn native_assembly_exclusions_round_trip() {
     proposal::finish(root, None, preview["proposal"].as_str().unwrap(), true).unwrap();
     let path = preview["project"].as_str().unwrap();
     let d = Design::open(root, path).unwrap();
+    let parts = query(
+        root,
+        request(json!({"action":"components","path":path,"revision":d.revision})),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(parts["summary"]["total"], 1);
+    assert_eq!(parts["summary"]["boardOnly"].as_array().unwrap().len(), 4);
+    assert_eq!(parts["summary"]["excluded"], json!(["R1"]));
+    assert_eq!(parts["rows"][0][0], "R2");
     let inspect = json!({"action":"native","path":path,"revision":d.revision,
         "plan":{"board":[{"find":{"kind":"footprint","board_only":true}}]}});
     let result = query(root, request(inspect), true).await.unwrap();

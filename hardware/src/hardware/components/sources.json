@@ -1,0 +1,144 @@
+[
+  {
+    "mpn": "STM32G431RBT6",
+    "vendor": "STMicroelectronics",
+    "url": "https://www.st.com/resource/en/datasheet/stm32g431rb.pdf",
+    "kind": "pdf",
+    "sha256": "c2e903e3de4b05c0b5d77e5bfda037ce65e8652c41f7a4fe092f6893c870f6e9"
+  },
+  {
+    "mpn": "AP2112K-3.3TRG1",
+    "vendor": "Diodes",
+    "url": "https://www.diodes.com/datasheet/download/AP2112.pdf",
+    "kind": "pdf",
+    "sha256": "ef8d376f2ec356e29172eb9e053819a0ebdcc576dba7fc9ab0505c568427920f"
+  },
+  {
+    "mpn": "SN65HVD230DR",
+    "vendor": "TI",
+    "url": "https://www.ti.com/lit/ds/symlink/sn65hvd230.pdf",
+    "kind": "pdf",
+    "sha256": "ff70d3f018b8d939fb3dfd8ffb4de17dd59ed405e5e8bf1af8dd5b6e0d34e862"
+  },
+  {
+    "mpn": "MAX3485ESA+",
+    "vendor": "Analog Devices",
+    "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/max3483-max3491.pdf",
+    "kind": "pdf"
+  },
+  {
+    "mpn": "USB4125-GF-A",
+    "vendor": "GCT",
+    "url": "https://gct.co/files/drawings/usb4125.pdf",
+    "kind": "pdf",
+    "sha256": "ea33e0b40545e545bf698cbac3bb1c0f5a3fc7ca6b5b7fda83a63134d4affaa7"
+  },
+  {
+    "mpn": "LTST-C190KGKT",
+    "vendor": "Lite-On",
+    "url": "https://optoelectronics.liteon.com/upload/download/DS22-2000-074/LTST-C190KGKT.PDF",
+    "kind": "pdf"
+  },
+  {
+    "mpn": "PTS647SN38SMTR2LFS",
+    "vendor": "C&K",
+    "url": "https://www.littelfuse.com/assetdocs/littelfuse-c-k-tactile-pts647-series-datasheet?assetguid=388b4cb1-17cb-4994-a99c-db3735b2dfee",
+    "kind": "pdf"
+  },
+  {
+    "mpn": "ASE-8.000MHZ-L-C-T",
+    "vendor": "Abracon",
+    "url": "https://abracon.com/Oscillators/ASEseries.pdf",
+    "kind": "pdf",
+    "sha256": "5f5a3070e85cac34ace32dc6dfbec8066f5b09e63e19ca7084fb208296e261f1",
+    "ratings": "8 MHz · 3.135–3.465 V · CMOS · 3.2 × 2.5 mm",
+    "evidence": "https://abracon.com/Oscillators/ASEseries.pdf#page=1"
+  },
+  {
+    "mpn": "STM32G431RBT6",
+    "vendor": "STMicroelectronics",
+    "url": "https://raw.githubusercontent.com/STMicroelectronics/STM32_open_pin_data/45c04599e2e0a788c5ed9b6218dc5a28a36041f7/mcu/STM32G431R(6-8-B)Tx.xml",
+    "kind": "pinout",
+    "sha256": "142170789cd2776632f3a07bedce182883cab4789b6109710ff3ea633f319c4f"
+  },
+  {
+    "mpn": "RC0603FR-0710KL",
+    "url": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-0710KL",
+    "vendor": "Yageo",
+    "kind": "pdf",
+    "sha256": "532ca502b313656bbcead821e116a8ff839a36f1847cc78e9c7df8a8652f04e3",
+    "ratings": "10 kΩ · ±1% · 0.1 W @ 70 °C · 0603",
+    "evidence": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-0710KL#page=1"
+  },
+  {
+    "mpn": "RC0603FR-075K1L",
+    "url": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-075K1L",
+    "vendor": "Yageo",
+    "kind": "pdf",
+    "sha256": "a6c512ad9d205cc872242f1b98ad935ee8ad3e16d4eef7406f9ad3019daffe47",
+    "ratings": "5.1 kΩ · ±1% · 0.1 W @ 70 °C · 0603",
+    "evidence": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-075K1L#page=1"
+  },
+  {
+    "mpn": "RC0603FR-07120RL",
+    "url": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-07120RL",
+    "vendor": "Yageo",
+    "kind": "pdf",
+    "sha256": "84150a00d6aa335c6dfe2da5ef767f8f820d85efca2aae08a1a0852ec8d6f3a8",
+    "ratings": "120 Ω · ±1% · 0.1 W @ 70 °C · 0603",
+    "evidence": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-07120RL#page=1"
+  },
+  {
+    "mpn": "RC0603FR-071KL",
+    "url": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-071KL",
+    "vendor": "Yageo",
+    "kind": "pdf",
+    "sha256": "f0d926eb75937bef54dfadce522ec2615522355022f5ad51b4cb3bcd2b9eb842",
+    "ratings": "1 kΩ · ±1% · 0.1 W @ 70 °C · 0603",
+    "evidence": "https://www.yageogroup.com/component-documentation/download/specsheet/RC0603FR-071KL#page=1"
+  },
+  {
+    "mpn": "61300311121",
+    "url": "https://www.we-online.com/components/products/datasheet/61300311121.pdf",
+    "vendor": "Würth Elektronik",
+    "kind": "pdf"
+  },
+  {
+    "mpn": "61300511121",
+    "url": "https://www.we-online.com/components/products/datasheet/61300511121.pdf",
+    "vendor": "Würth Elektronik",
+    "kind": "pdf"
+  },
+  {
+    "mpn": "GRM188R71C104KA01D",
+    "url": "https://pim.murata.com/en-us/pim/details/?partNum=GRM188R71C104KA01D",
+    "vendor": "Murata",
+    "kind": "link",
+    "ratings": "100 nF · ±10% · 16 V · X7R · 0603",
+    "evidence": "https://www.mouser.com/catalog/specsheets/murata_grm188r71c104ka01.pdf"
+  },
+  {
+    "mpn": "GRM188R71C103KA01D",
+    "url": "https://pim.murata.com/en-us/pim/details/?partNum=GRM188R71C103KA01D",
+    "vendor": "Murata",
+    "kind": "link",
+    "ratings": "10 nF · ±10% · 16 V · X7R · 0603",
+    "evidence": "https://www.digikey.com/en/products/detail/murata-electronics/GRM188R71C103KA01D/587158"
+  },
+  {
+    "mpn": "GRM188R61C105KA12D",
+    "url": "https://pim.murata.com/en-us/pim/details/?partNum=GRM188R61C105KA12D",
+    "vendor": "Murata",
+    "kind": "link",
+    "ratings": "1 µF · ±10% · 16 V · X5R · 0603",
+    "evidence": "https://www.digikey.com/en/products/detail/murata-electronics/GRM188R61C105KA12D/5027564"
+  },
+  {
+    "mpn": "GRM188R61A475KE15D",
+    "url": "https://pim.murata.com/en-us/pim/details/?partNum=GRM188R61A475KE15D",
+    "vendor": "Murata",
+    "kind": "link",
+    "ratings": "4.7 µF · ±10% · 10 V · X5R · 0603",
+    "evidence": "https://www.digikey.com/en/products/detail/murata-electronics/GRM188R61A475KE15D/5027562"
+  }
+]

@@ -1,0 +1,68 @@
+[
+  {
+    "value": "10k",
+    "symbol": "Device:R",
+    "footprint": "Resistor_SMD:R_0603_1608Metric",
+    "mpn": "RC0603FR-0710KL"
+  },
+  {
+    "value": "5.1k",
+    "symbol": "Device:R",
+    "footprint": "Resistor_SMD:R_0603_1608Metric",
+    "mpn": "RC0603FR-075K1L"
+  },
+  {
+    "value": "120",
+    "symbol": "Device:R",
+    "footprint": "Resistor_SMD:R_0603_1608Metric",
+    "mpn": "RC0603FR-07120RL"
+  },
+  {
+    "value": "1k",
+    "symbol": "Device:R",
+    "footprint": "Resistor_SMD:R_0603_1608Metric",
+    "mpn": "RC0603FR-071KL"
+  },
+  {
+    "value": "Conn_01x03",
+    "symbol": "Connector_Generic:Conn_01x03",
+    "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical",
+    "mpn": "61300311121"
+  },
+  {
+    "value": "Conn_01x05",
+    "symbol": "Connector_Generic:Conn_01x05",
+    "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x05_P2.54mm_Vertical",
+    "mpn": "61300511121"
+  },
+  {
+    "value": "100n",
+    "symbol": "Device:C",
+    "footprint": "Capacitor_SMD:C_0603_1608Metric",
+    "mpn": "GRM188R71C104KA01D"
+  },
+  {
+    "value": "10n",
+    "symbol": "Device:C",
+    "footprint": "Capacitor_SMD:C_0603_1608Metric",
+    "mpn": "GRM188R71C103KA01D"
+  },
+  {
+    "value": "1u",
+    "symbol": "Device:C",
+    "footprint": "Capacitor_SMD:C_0603_1608Metric",
+    "mpn": "GRM188R61C105KA12D"
+  },
+  {
+    "value": "4.7u",
+    "symbol": "Device:C",
+    "footprint": "Capacitor_SMD:C_0603_1608Metric",
+    "mpn": "GRM188R61A475KE15D"
+  },
+  {
+    "value": "8 MHz CMOS",
+    "symbol": "Oscillator:ASE-xxxMHz",
+    "footprint": "Oscillator:Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm",
+    "mpn": "ASE-8.000MHZ-L-C-T"
+  }
+]
