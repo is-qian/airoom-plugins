@@ -6,6 +6,7 @@ pub(super) fn example(index: usize) -> Result<Value> {
         0 | 2 => include_str!("native-example.json"),
         1 => include_str!("native-planning.json"),
         3 | 4 => include_str!("native-pair.json"),
+        5 => return routing::Escape::example(),
         _ => return Err(invalid("Unknown native example")),
     })?;
     if index == 4 {
@@ -198,7 +199,12 @@ pub(super) async fn run(
             "Use tuneGroup alone on a saved board, optionally with constraints and expect",
         ));
     }
-    if plan.get("routePair").is_some()
+    if plan.get("routePair").is_some() && plan.get("escapeBga").is_some() {
+        return Err(invalid(
+            "Use only one of escapeBga or routePair per preview",
+        ));
+    }
+    if (plan.get("routePair").is_some() || plan.get("escapeBga").is_some())
         && (["describe", "audit", "pins", "plan_check"]
             .iter()
             .any(|k| plan.get(*k).is_some())
@@ -207,9 +213,14 @@ pub(super) async fn run(
                     .any(|op| op["dry_run"] == true || op["import_netlist"]["dry_run"] == true)
             }))
     {
-        return Err(invalid("Do not mix routePair with read-only previews"));
+        return Err(invalid("Do not mix routing with read-only previews"));
     }
     if plan.get("describe").is_some() {
+        if plan["describe"] == "escapeBga" {
+            return Ok(
+                json!({"escapeBga":example(5)?["escapeBga"],"scope":"Select 1–16 distinct circular BGA pads on a square grid. Two unrouted pads per net. Through via at a half-pitch diagonal, then route on a different copper layer to the other pad. Dimensions in mm. Review the whole board DRC."}),
+            );
+        }
         if plan["describe"] == "tuneGroup" {
             return Ok(
                 json!({"tuneGroup":{"nets":["/D0","/D1","/D2"],"bends":2,"reverse":["/D1"]},"scope":"Saved board only. Lengthen 2–8 two-pad nets to longest or targetMm, 1–8 bends. Optional segments maps net name to segment UUID. reverse flips the first bend. No differential coupling control."}),
@@ -227,7 +238,8 @@ pub(super) async fn run(
             help["signalScope"]=json!("Illustrative values only. Two-pad net delay totals need user psPerMm for all layers and viaPs when vias are present. Return paths check saved fill under segment centrelines and nearby through vias. No field solver.");
         }
         if plan["describe"] == true {
-            help["routePair"] = example(3)?["routePair"].clone()
+            help["routePair"] = example(3)?["routePair"].clone();
+            help["escapeBga"] = example(5)?["escapeBga"].clone()
         }
         return Ok(help);
     }
@@ -295,11 +307,22 @@ pub(super) async fn run(
         .remove("routePair")
         .map(serde_json::from_value::<routing::Pair>)
         .transpose()?;
+    let escape = first
+        .as_object_mut()
+        .unwrap()
+        .remove("escapeBga")
+        .map(serde_json::from_value::<routing::Escape>)
+        .transpose()?;
+    let route_key = if escape.is_some() { "escape" } else { "pair" };
     let mut engine = execute(dir, &file, &first).await?;
     let failures = routing::failures(&engine);
-    let mut pair_plan = None;
-    if let Some(pair) = pair.filter(|_| engine["blocked"] != true && failures.is_none()) {
-        let generated = pair.plan(&Design::open(&input, &file)?)?;
+    let mut routed = None;
+    if (pair.is_some() || escape.is_some()) && engine["blocked"] != true && failures.is_none() {
+        let board = Design::open(&input, &file)?;
+        let generated = match escape {
+            Some(spec) => spec.plan(&board)?,
+            None => pair.ok_or_else(sexpr::bad)?.plan(&board)?,
+        };
         // The previous worker leaves its socket behind in this private tempdir.
         let socket = dir.join("board.sock");
         if socket.exists() {
@@ -307,10 +330,10 @@ pub(super) async fn run(
         }
         let pass = execute(dir, &file, &generated.operations()).await?;
         if !pass["board"]["saved"].is_string() {
-            return Err(invalid("KiCad did not save the pair"));
+            return Err(invalid("KiCad did not save the route"));
         }
-        engine["pair"] = pass["board"].clone();
-        pair_plan = Some(generated);
+        engine[route_key] = pass["board"].clone();
+        routed = Some(generated);
     }
     let mut result = json!({"operations":engine,"status":"preview","revision":req.revision});
     if let Some(old) = &original {
@@ -331,7 +354,7 @@ pub(super) async fn run(
         return Ok(result);
     }
     let inspection = original.is_some()
-        && pair_plan.is_none()
+        && routed.is_none()
         && tuning.is_none()
         && engine["board"]["stackupEdit"]["changed"] != true
         && !["board", "schematic"].iter().any(|k| {
@@ -423,7 +446,7 @@ pub(super) async fn run(
         result["nets"] = nets["nets"].clone();
         result["erc"] = erc;
     }
-    if d.board.is_none() && (pair_plan.is_some() || tuning.is_some()) {
+    if d.board.is_none() && (routed.is_some() || tuning.is_some()) {
         return Err(invalid("Missing saved board for routing verification"));
     }
     if d.board.is_some() {
@@ -436,13 +459,13 @@ pub(super) async fn run(
             result["tuning"] = batch.verify(&d)?;
             result["tuning"]["verified"] = json!(clean);
         }
-        if let Some(mut generated) = pair_plan {
+        if let Some(mut generated) = routed {
             generated.verify(&d)?;
             if agent {
                 generated.report.as_object_mut().unwrap().remove("geometry");
             }
-            result["pair"] = generated.report;
-            result["pair"]["verified"] = json!(clean);
+            result[route_key] = generated.report;
+            result[route_key]["verified"] = json!(clean);
         }
     }
     if plan["board"]
@@ -489,7 +512,7 @@ pub(super) async fn run(
         .is_some_and(|rows| !rows.is_empty())
         && result["drc"]["errors"] != 0;
     let blocked = signal_errors
-        || result["pair"]["verified"] == false
+        || result[route_key]["verified"] == false
         || result["tuning"]["verified"] == false
         || result["intent"]["matched"] == false
         || result["pcb"]["total"].as_u64().unwrap_or_default() > 0;

@@ -79,7 +79,7 @@ fn tune(path: &mut Vec<Station>, t: &Tune, pitch: f64) -> Result<()> {
 
 type Pad<'a> = (Point, &'a [&'a str]);
 impl Pair {
-    pub(super) fn generate(&self, pcb: &Node, mut pads: [Vec<Pad>; 2]) -> Result<PairPlan> {
+    pub(super) fn generate(&self, pcb: &Node, mut pads: [Vec<Pad>; 2]) -> Result<RoutePlan> {
         if self.guide.len() > 32
             || self
                 .guide
@@ -272,7 +272,7 @@ impl Pair {
             tracks.extend(holes);
         }
 
-        Ok(PairPlan {
+        Ok(RoutePlan {
             tracks,
             report: json!({"nets":self.nets,"layer":self.layer,"layers":layers,"width":self.width,"gap":self.gap,
             "coupledMm":coupled,"fanoutMm":(fan[0]+fan[1])*2f64.sqrt(),
@@ -365,7 +365,7 @@ pub(super) fn measure(report: &mut Value, lines: &[&Node], vias: &[&Node]) -> Re
 mod tests {
     use super::*;
 
-    fn generate(options: Value, angle: bool) -> Result<PairPlan> {
+    fn generate(options: Value, angle: bool) -> Result<RoutePlan> {
         let mut spec = json!({"nets":["P","N"],"layer":"F.Cu","width":0.2,"gap":0.25});
         spec.as_object_mut()
             .unwrap()

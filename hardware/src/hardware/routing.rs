@@ -60,11 +60,80 @@ pub(super) fn failures(engine: &Value) -> Option<Value> {
     (count > 0).then(|| json!({"count":count,"failures":rows}))
 }
 
+mod escape;
 mod path;
+pub(super) use escape::Escape;
 pub(super) use path::separation;
 
 type Point = [f64; 2];
 const EPS: f64 = 0.000002;
+
+#[derive(Clone, Copy)]
+struct Copper<'a> {
+    a: Point,
+    b: Point,
+    radius: f64,
+    layer: &'a str,
+}
+
+impl Copper<'_> {
+    fn conflicts(&self, other: &Self, clearance: f64) -> bool {
+        (self.layer == other.layer || self.layer == "*.Cu" || other.layer == "*.Cu")
+            && separation(self.a, self.b, other.a, other.b) + EPS
+                < self.radius + other.radius + clearance
+    }
+}
+
+fn diameter(n: &Node, key: &str) -> Result<f64> {
+    n.get(key).ok_or_else(sexpr::bad)?.num(1)
+}
+
+fn pad_copper<'a>(fp: &Node, pad: &'a Node) -> Result<Copper<'a>> {
+    let [x, y] = fp.xy("at")?;
+    let [u, v] = pad.xy("at")?;
+    let (s, c) = fp.rotation()?.sin_cos();
+    let a = [x + u * c + v * s, y - u * s + v * c];
+    let [w, h] = pad.xy("size")?;
+    let radius = if pad.val(3) == "circle" {
+        w.max(h)
+    } else {
+        w.hypot(h)
+    } / 2.;
+    let layer = pad
+        .get("layers")
+        .and_then(|l| l.values.iter().find(|k| k.ends_with(".Cu")))
+        .copied()
+        .unwrap_or("*.Cu");
+    Ok(Copper {
+        a,
+        b: a,
+        radius,
+        layer,
+    })
+}
+
+fn board_copper<'a>(pcb: &'a Node) -> Result<Vec<Copper<'a>>> {
+    let mut obstacles = vec![];
+    for item in &pcb.children {
+        let c = match item.tag() {
+            "segment" => Copper {
+                a: item.xy("start")?,
+                b: item.xy("end")?,
+                radius: diameter(item, "width")? / 2.,
+                layer: item.field("layer"),
+            },
+            "via" => Copper {
+                a: item.xy("at")?,
+                b: item.xy("at")?,
+                radius: diameter(item, "size")? / 2.,
+                layer: "*.Cu",
+            },
+            _ => continue,
+        };
+        obstacles.push(c);
+    }
+    Ok(obstacles)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,11 +147,11 @@ pub(super) struct Pair {
     tune: Option<path::Tune>,
 }
 
-pub(super) struct PairPlan {
+pub(super) struct RoutePlan {
     tracks: Vec<Value>,
     pub report: Value,
 }
-impl PairPlan {
+impl RoutePlan {
     pub fn operations(&self) -> Value {
         json!({"board":[{"add":self.tracks}]})
     }
@@ -98,7 +167,7 @@ impl PairPlan {
         let mut actual: Vec<_> = pcb.all("segment").filter(included).collect();
         let mut vias: Vec<_> = pcb.all("via").filter(included).collect();
         if pcb.all("arc").any(|n| included(&n)) {
-            return Err(invalid("Unexpected differential arc"));
+            return Err(invalid("Unexpected arc on routed net"));
         }
         let (lines, holes) = (actual.clone(), vias.clone());
         for item in &self.tracks {
@@ -120,7 +189,7 @@ impl PairPlan {
                                     .is_ok_and(|x| (x - v[*k].as_f64().unwrap()).abs() < EPS)
                             })
                     })
-                    .ok_or_else(|| invalid("KiCad via readback differs from proposed pair"))?;
+                    .ok_or_else(|| invalid("KiCad via readback differs from proposed route"))?;
                 vias.swap_remove(idx);
                 continue;
             }
@@ -138,18 +207,24 @@ impl PairPlan {
                         && ((close(a, &t["from"]) && close(b, &t["to"]))
                             || (close(b, &t["from"]) && close(a, &t["to"])))
                 })
-                .ok_or_else(|| invalid("KiCad pair readback differs from the proposed geometry"))?;
+                .ok_or_else(|| {
+                    invalid("KiCad route readback differs from the proposed geometry")
+                })?;
             actual.swap_remove(idx);
         }
         if !actual.is_empty() || !vias.is_empty() {
-            return Err(invalid("Unexpected additional differential traces"));
+            return Err(invalid("Unexpected additional traces on routed nets"));
         }
-        path::measure(&mut self.report, &lines, &holes)
+        if self.report.get("balls").is_some() {
+            escape::measure(&mut self.report, &pcb, &lines, &holes)
+        } else {
+            path::measure(&mut self.report, &lines, &holes)
+        }
     }
 }
 
 impl Pair {
-    pub fn plan(&self, d: &Design) -> Result<PairPlan> {
+    pub fn plan(&self, d: &Design) -> Result<RoutePlan> {
         let pcb = Node::parse(
             &d.files[d
                 .board

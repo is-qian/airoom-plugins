@@ -1533,3 +1533,45 @@ async fn tune_saved_group_and_reject_crossing() {
     assert!(run(req).await.is_err());
     assert_eq!(run(inspect).await.unwrap()["revision"], revision);
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn bga_escape_readback_and_drc_gate() {
+    let ws = tempfile::tempdir().unwrap();
+    let run = |plan| {
+        query(
+            ws.path(),
+            request(json!({"action":"native","plan":plan})),
+            false,
+        )
+    };
+    let mut plan = native::example(5).unwrap();
+    let preview = run(plan.clone()).await.unwrap();
+    assert_eq!(preview["escape"]["verified"], true);
+    assert_eq!(preview["escape"]["viaCount"], 4);
+    assert_eq!(
+        preview["escape"]["geometry"]["pads"]
+            .as_array()
+            .unwrap()
+            .len(),
+        100
+    );
+    assert_eq!(preview["pcb"]["segments"], 8);
+    assert_eq!(preview["erc"]["total"], 0);
+    assert_eq!(preview["intent"]["matched"], true);
+    assert!(preview["proposal"].is_string());
+    query(
+        ws.path(),
+        request(json!({"action":"discard","proposal":preview["proposal"]})),
+        false,
+    )
+    .await
+    .unwrap();
+    plan["escapeBga"]["via"]["drill"] = json!(0.2);
+    let bad = run(plan).await.unwrap();
+    assert_eq!(bad["status"], "blocked");
+    assert_eq!(bad["escape"]["verified"], false);
+    assert!(bad["drc"]["errors"].as_u64().unwrap() > 0);
+    assert!(bad.get("proposal").is_none());
+    assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 0);
+}
