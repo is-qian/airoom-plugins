@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from 'react';
 import { CircuitBoard, CornerDownLeft, FileUp, X } from 'lucide-react';
 import { inspectDesign, maxDesignBytes, type Design, type Part } from '../hardware';
 import { exampleBoard } from '../hardwareExample';
+import { api } from '../api';
 import { getT, type Lang } from '../i18n';
 
 interface Props {
@@ -129,14 +130,25 @@ export function HardwarePanel({ target, completed, messages, lang, onInsert, can
   const [model, showModel] = useState<ReturnType<typeof boardModel>>();
   const [error, setError] = useState('');
 
-  async function open(input?: File) {
+  async function pickLocal() {
+    if (!api.pickHardwareFile) return file.current?.click();
+    const id = ++request.current;
+    try {
+      const selected = await api.pickHardwareFile(workspaceId, roomId);
+      if (selected && request.current === id) await open(selected);
+    } catch (err) {
+      if (request.current === id) setError(err === 'too_large' ? t.hwTooBig : t.hwError);
+    }
+  }
+
+  async function open(input?: File | { name: string; source: string }) {
     const id = ++request.current;
     setError('');
     setPreview(undefined);
     showModel(undefined);
-    if (input && input.size > maxDesignBytes) return setError(t.hwTooBig);
+    if (input && 'size' in input && input.size > maxDesignBytes) return setError(t.hwTooBig);
     try {
-      const source = input ? await input.text() : exampleBoard;
+      const source = !input ? exampleBoard : 'source' in input ? input.source : await input.text();
       if (request.current === id) setPreview({ name: input?.name ?? t.hwSample, design: inspectDesign(source), source });
     } catch {
       if (request.current === id) setError(t.hwError);
@@ -159,7 +171,7 @@ export function HardwarePanel({ target, completed, messages, lang, onInsert, can
         renderMap={(design, name,focus,jump) => <Inspector key={name+focus} {...{ lang, design, name, onInsert, canInsert, focus, jump }} />} />}
       {!preview && <div className="border-t border-slate-800 pt-2 text-slate-400">{t.hwLocal}</div>}
       <div className="flex gap-2 flex-wrap">
-        <button type="button" onClick={() => file.current?.click()}
+        <button type="button" onClick={() => void pickLocal()}
           className="flex gap-1.5 items-center justify-center flex-1 bg-teal-700 rounded-md py-2 px-2 cursor-pointer hover:bg-teal-600 text-white">
           <FileUp size={14} />{t.hwOpen}
         </button>
