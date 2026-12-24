@@ -5,10 +5,11 @@ use std::{fs, process::Stdio, time::Duration};
 mod board;
 mod geometry;
 mod profile;
+pub(in crate::hardware) mod solid;
 use board::Board;
 use geometry::Plan;
 
-fn worker() -> Option<PathBuf> {
+pub(super) fn worker() -> Option<PathBuf> {
     let exe = if cfg!(windows) {
         "Scripts/python.exe"
     } else {

@@ -1,0 +1,455 @@
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::collections::{BTreeMap, HashSet};
+
+type Point = [f64; 3];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Assembly {
+    parts: Vec<Part>,
+    #[serde(default)]
+    clearance: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    name: String,
+    #[serde(default)]
+    parent: Option<String>,
+    at: Point,
+    #[serde(default)]
+    turn: f64,
+    features: Vec<Feature>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Feature {
+    Box {
+        at: Point,
+        size: Point,
+        op: Op,
+    },
+    Cylinder {
+        at: Point,
+        diameter: f64,
+        height: f64,
+        op: Op,
+    },
+    Extrude {
+        at: Point,
+        points: Vec<[f64; 2]>,
+        height: f64,
+        op: Op,
+    },
+    Revolve {
+        at: Point,
+        points: Vec<[f64; 2]>,
+        op: Op,
+    },
+    Fillet {
+        edges: Vec<Point>,
+        radius: f64,
+    },
+    Chamfer {
+        edges: Vec<Point>,
+        distance: f64,
+    },
+}
+
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Op {
+    New,
+    Join,
+    Cut,
+}
+
+pub fn example() -> Value {
+    json!({"clearance":0.1,"parts":[
+        {"name":"Plate","at":[0,0,0],"features":[
+            {"kind":"extrude","op":"new","at":[0,0,0],"points":[[0,0],[36,0],[40,4],[40,20],[0,20]],"height":4},
+            {"kind":"fillet","edges":[[0,0,2]],"radius":2},
+            {"kind":"cylinder","op":"cut","at":[12,10,-1],"diameter":6.4,"height":6},
+            {"kind":"chamfer","edges":[[20,20,4]],"distance":0.6}]},
+        {"name":"Pin","parent":"Plate","at":[12,10,0],"features":[
+            {"kind":"revolve","op":"new","at":[0,0,0],"points":[[0,0],[3,0],[3,5],[5,5],[5,7],[0,7]]}]}]})
+}
+
+fn positive(n: f64) -> bool {
+    (0.01..=1000.).contains(&n)
+}
+fn valid(p: &Point) -> bool {
+    p.iter().all(|v| v.abs() <= 1000.)
+}
+
+impl Part {
+    fn script(&self) -> Result<Value> {
+        let mut steps = vec![];
+        for (i, f) in self.features.iter().enumerate() {
+            let err = || {
+                invalid(&format!(
+                    "Invalid dimensions or operation at {} feature {}",
+                    self.name,
+                    i + 1
+                ))
+            };
+            let check = |at: &Point, op: &Op| valid(at) && (*op == Op::New) == (i == 0);
+            let edge = |edges: &[Point], size: f64| {
+                i > 0
+                    && positive(size)
+                    && (1..=16).contains(&edges.len())
+                    && edges.iter().all(valid)
+            };
+            let (command, params) = match f {
+                Feature::Box {
+                    at,
+                    size: [x, y, z],
+                    op,
+                } if check(at, op) && [*x, *y, *z].into_iter().all(positive) => (
+                    "solid.box",
+                    json!({"corner":at,"length":x,"width":y,"height":z,"operation":op}),
+                ),
+                Feature::Cylinder {
+                    at,
+                    diameter,
+                    height,
+                    op,
+                } if check(at, op) && positive(*height) && positive(*diameter) => (
+                    "solid.cylinder",
+                    json!({"base":at,"diameter":diameter,"height":height,"operation":op}),
+                ),
+                Feature::Extrude { at, points, op, .. } | Feature::Revolve { at, points, op }
+                    if check(at, op) =>
+                {
+                    let lathe = matches!(f, Feature::Revolve { .. });
+                    if !(3..=64).contains(&points.len())
+                        || points
+                            .iter()
+                            .any(|[x, y]| x.abs() > 1000. || y.abs() > 1000. || (lathe && *x < 0.))
+                    {
+                        return Err(err());
+                    }
+                    let y = if lathe { [0, 0, 1] } else { [0, 1, 0] };
+                    steps.push(json!({"command":"sketch.create","params":{"plane":{"origin":at,"x_dir":[1,0,0],"y_dir":y}}}));
+                    steps.push(
+                        json!({"command":"sketch.line","params":{"points":points,"closed":true}}),
+                    );
+                    steps.push(json!({"command":"sketch.finish","params":{}}));
+                    match f {
+                        Feature::Extrude { height, .. } if positive(*height) => {
+                            ("solid.extrude", json!({"operation":op,"distance":height}))
+                        }
+                        Feature::Revolve { .. } => (
+                            "solid.revolve",
+                            json!({"operation":op,"axis":{"origin":at,"dir":[0,0,1]}}),
+                        ),
+                        _ => return Err(err()),
+                    }
+                }
+                Feature::Fillet { edges, radius } if edge(edges, *radius) => (
+                    "solid.fillet",
+                    json!({"edges":edges,"radius":radius,"tangent_chain":false}),
+                ),
+                Feature::Chamfer { edges, distance } if edge(edges, *distance) => (
+                    "solid.chamfer",
+                    json!({"edges":edges,"distance":distance,"tangent_chain":false}),
+                ),
+                _ => return Err(err()),
+            };
+            steps.push(json!({"command":command,"params":params}));
+        }
+        Ok(json!(steps))
+    }
+}
+
+fn compile(plan: &Value) -> Result<Vec<Value>> {
+    if plan.to_string().len() > 32768 {
+        return Err(invalid("Mechanical plan exceeds 32 KiB"));
+    }
+    let a: Assembly = serde_json::from_value(plan.clone())?;
+    if !(1..=8).contains(&a.parts.len()) || !(0.0..=20.).contains(&a.clearance) {
+        return Err(invalid("Use 1–8 parts and clearance 0–20 mm"));
+    }
+    let mut names = HashSet::new();
+    let mut scripts = vec![];
+    for p in &a.parts {
+        if !valid(&p.at)
+            || p.turn.abs() > 360.
+            || !(1..=24).contains(&p.features.len())
+            || !(1..=32).contains(&p.name.len())
+            || p.name == "PCBA"
+            || !p
+                .name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            || p.parent.as_ref().is_some_and(|s| !names.contains(s))
+            || !names.insert(p.name.clone())
+        {
+            return Err(invalid(
+                "Check unique part names, earlier parents, pose and 1–24 features",
+            ));
+        }
+        scripts.push(p.script()?);
+    }
+    Ok(scripts)
+}
+
+async fn invoke(exe: &Path, dir: &Path, args: &[&str], label: &str) -> Result<()> {
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.current_dir(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(Duration::from_secs(45), cmd.status())
+        .await
+        .map_err(|_| invalid(&format!("{label} timed out")))??;
+    if !status.success() {
+        return Err(invalid(&format!("{label} failed")));
+    }
+    Ok(())
+}
+
+fn artifact(dir: &Path, name: &str) -> Result<Vec<u8>> {
+    let p = dir.join(name);
+    let meta = fs::symlink_metadata(&p)?;
+    if !meta.is_file() || !(1..=16 * 1024 * 1024).contains(&meta.len()) {
+        return Err(invalid("Empty or oversize CAD artifact"));
+    }
+    Ok(fs::read(p)?)
+}
+
+pub async fn run(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> Result<Value> {
+    tokio::time::timeout(Duration::from_secs(110), build(root, room, req, agent))
+        .await
+        .map_err(|_| invalid("Assembly check timed out"))?
+}
+
+async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> Result<Value> {
+    let plan = req
+        .plan
+        .ok_or_else(|| invalid("Supply a solid plan or request solid_example"))?;
+    let scripts = compile(&plan)?;
+    let exe =
+        cli::runtime("sc-0.67/solidcraft-cli").ok_or_else(|| invalid("SolidCraft unavailable"))?;
+    let python = worker().ok_or_else(|| invalid("CAD runtime unavailable"))?;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let mut job = json!({"plan":plan});
+    let parent = match (req.path.is_empty(), req.revision) {
+        (true, None) => None,
+        (false, Some(rev)) => {
+            let d = snapshot(root.clone(), req.path.clone()).await?;
+            if d.revision != rev || !d.issues.is_empty() {
+                return Err(invalid("PCB changed or incomplete"));
+            }
+            let key = d.board.as_ref().ok_or_else(|| invalid("PCB required"))?;
+            let board = Board::parse(&d.files[key])?;
+            let refs = board
+                .parts
+                .iter()
+                .map(|p| p.reference.as_str())
+                .collect::<Vec<_>>();
+            job["coverage"] = models::pcba(dir, &d, board.origin, &refs).await?;
+            job["board"] = json!(board.size);
+            job["revision"] = json!(rev);
+            Some((req.path, rev))
+        }
+        _ => return Err(invalid("Supply PCB path and revision together")),
+    };
+    let mut paths = vec!["assembly.step".to_owned(), "assembly.json".to_owned()];
+    for (i, script) in scripts.iter().enumerate() {
+        let stem = format!("part{}", i + 1);
+        let input = format!("{stem}.json");
+        let sc = format!("{stem}.sc");
+        let step = format!("{stem}.step");
+        let stl = format!("{stem}.stl");
+        let data = format!("{stem}.summary");
+        fs::write(dir.join(&input), serde_json::to_vec_pretty(script)?)?;
+        invoke(
+            &exe,
+            dir,
+            &[
+                "run",
+                &input,
+                "--save",
+                &sc,
+                "--out",
+                &step,
+                "--out",
+                &stl,
+                "--param-check",
+                "strict",
+                "--quiet",
+            ],
+            &format!("SolidCraft {stem} features"),
+        )
+        .await?;
+        invoke(
+            &exe,
+            dir,
+            &["eval", &sc, "--quiet", "--json-out", &data],
+            &format!("SolidCraft {stem} readback"),
+        )
+        .await?;
+        paths.extend([input, sc, step, stl]);
+    }
+    fs::write(dir.join("job.json"), serde_json::to_vec(&job)?)?;
+    invoke(
+        &python,
+        dir,
+        &["-I", "-B", "-c", include_str!("assembly.py")],
+        "STEP geometry, coordinate frame or collision check",
+    )
+    .await?;
+    let mut report: Value = serde_json::from_str(&project::read(&dir.join("result.json"))?)?;
+    if let Some((path, rev)) = &parent {
+        if snapshot(root.clone(), path.clone()).await?.revision != *rev {
+            return Err(invalid("PCB changed during check"));
+        }
+        report["revision"] = json!(rev);
+        report["coverage"] = job["coverage"].clone();
+    }
+    let clear = report["issues"].as_array().is_some_and(Vec::is_empty);
+    report["status"] = json!(if clear { "clear" } else { "blocked" });
+    if agent {
+        return Ok(report);
+    }
+    let model = if parent.is_some() {
+        "preview.step"
+    } else {
+        "assembly.step"
+    };
+    for view in ["iso", "front", "bottom"] {
+        let output = format!("{view}.png");
+        if invoke(
+            &exe,
+            dir,
+            &[
+                "snapshot",
+                model,
+                "--view",
+                view,
+                "--out",
+                &output,
+                "--width",
+                "800",
+                "--height",
+                "480",
+                "--no-grid",
+                "--no-axes",
+                "--transparent",
+            ],
+            "Snapshot",
+        )
+        .await
+        .is_ok()
+        {
+            let png = artifact(dir, &output)?;
+            if png.len() < 512 * 1024 {
+                report["views"][view] = json!(STANDARD.encode(png))
+            }
+        }
+    }
+    if clear {
+        let mut files = BTreeMap::new();
+        let mut hashes = vec![];
+        fs::write(dir.join("assembly.json"), serde_json::to_vec_pretty(&plan)?)?;
+        let mut budget = 63 * 1024 * 1024usize;
+        for path in paths {
+            let bytes = artifact(dir, &path)?;
+            budget = budget
+                .checked_sub(bytes.len())
+                .ok_or_else(|| invalid("CAD package too large"))?;
+            hashes.push(json!({"path":path,"sha256":format!("{:x}",Sha256::digest(&bytes))}));
+            files.insert(PathBuf::from(path), bytes);
+        }
+        report["artifacts"] = json!(hashes);
+        let mut review = report.clone();
+        review.as_object_mut().unwrap().remove("views");
+        files.insert("review.json".into(), serde_json::to_vec_pretty(&review)?);
+        let folder = format!(
+            "hw-solid-{}-{}",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S"),
+            &uuid::Uuid::new_v4().to_string()[..8]
+        );
+        report["folder"] = json!(folder);
+        report["proposal"] = json!(proposal::stage(root, room, parent, folder, files)?);
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constrained_scripts_and_parent_order() {
+        let plan = example();
+        let scripts = compile(&plan).unwrap();
+        assert_eq!(scripts[0][3]["command"], "solid.extrude");
+        assert_eq!(scripts[1][3]["command"], "solid.revolve");
+        for (ptr, bad) in [
+            ("/parts/0/features/0/op", json!("join")),
+            ("/parts/0/features/0/points", json!([[0, 0], [2, 2]])),
+            ("/parts/0/features/1/radius", json!(-1)),
+            ("/parts/0/features/2/kind", json!("file.import")),
+            ("/parts/1/features/0/points/1/0", json!(-1)),
+            ("/parts/1/parent", json!("Pin")),
+            ("/parts/1/name", json!("Plate")),
+            ("/parts/0/at/1", json!(1001)),
+            ("/clearance", json!(-1)),
+        ] {
+            let mut v = plan.clone();
+            *v.pointer_mut(ptr).unwrap() = bad;
+            assert!(compile(&v).is_err(), "{ptr}");
+        }
+        let mut extra = plan;
+        extra["parts"][0]["features"][0]["file"] = json!("part.sc");
+        assert!(compile(&extra).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_assembly_preview_collision_and_approval() {
+        let ws = tempfile::tempdir().unwrap();
+        let root = ws.path();
+        let preview = |p: Value, agent| {
+            query(
+                root,
+                serde_json::from_value(json!({"action":"solid","plan":p})).unwrap(),
+                agent,
+            )
+        };
+        let mut plan = example();
+        plan["parts"][0]["turn"] = json!(90);
+        let ok = preview(plan.clone(), false).await.unwrap();
+        assert!((ok["checks"][0]["gap"].as_f64().unwrap() - 0.2).abs() < 1e-5);
+        assert!((ok["parts"][1]["bounds"][0].as_f64().unwrap() + 15.).abs() < 1e-5);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+        let publish = || {
+            serde_json::from_value(json!({"action":"publish","proposal":ok["proposal"]})).unwrap()
+        };
+        assert!(query(root, publish(), true).await.is_err());
+        query(root, publish(), false).await.unwrap();
+        let dest = root.join(ok["folder"].as_str().unwrap());
+        for row in ok["artifacts"].as_array().unwrap() {
+            let data = fs::read(dest.join(row["path"].as_str().unwrap())).unwrap();
+            assert_eq!(row["sha256"], format!("{:x}", Sha256::digest(data)));
+        }
+        for (x, expected, agent) in [
+            (12.15, "gap", true),
+            (13., "overlap", false),
+            (12., "clear", true),
+        ] {
+            plan["parts"][1]["at"][0] = json!(x);
+            let r = preview(plan.clone(), agent).await.unwrap();
+            assert_eq!(r["checks"][0]["status"], expected);
+            assert!(r.get("proposal").is_none());
+        }
+    }
+}
