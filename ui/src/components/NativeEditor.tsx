@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { assemblyLabel, type AssemblyChange, type AssemblyFlag } from '../assembly';
-import { escapePlan, localPlan, differentialPlan, placementPlan, tuningPlan, type HardwareTarget } from '../hardware';
+import { escapePlan, localBatch, differentialPlan, placementPlan, tuningPlan, type HardwareTarget } from '../hardware';
 import type { Lang } from '../i18n';
 import { RoutingReview, type Escape, type Local, type Pair, type Routing, type Tuning, type Signal } from './RoutingReview';
 import { Plot } from './HardwarePlot';
@@ -34,19 +34,25 @@ const btn = 'rounded border border-slate-700 hover:bg-slate-800 px-2 py-1.5 curs
 const pretty = (data: unknown) => JSON.stringify(data, null, 2);
 
 function LocalForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => void }) {
-  const [v, set] = useState(['','','','','']);
-  const plan = localPlan(v[0],v[1],v[2],v[3],v[4]);
+  const [rows, set] = useState([['','','','','']]);
+  const plan = localBatch(rows);
   const labels = zh ? ['移动位号','全部网络（逗号分隔）','半径 mm','步长 mm','焊盘筛选间距 mm']
     : ['Moving reference','All nets (comma separated)','Radius mm','Step mm','Pad screening gap mm'];
   return <details className="rounded border border-slate-700 p-2">
     <summary className="cursor-pointer text-teal-200">{zh?'局部布局优化与重布线':'Local placement and rerouting'}</summary>
-    <p className="my-2 text-slate-400">{zh?'单个表贴器件，1–8 条同层同线宽的独立双焊盘网络。半径不超过 10 mm 和 16 步。排除差分对和调长线。请在计划中补回原有约束。':
-      'One SMD part, 1–8 independent two-pad nets on one layer at one width. Limit radius to 10 mm and 16 steps. Exclude pairs and tuned nets. Restore design constraints in the plan.'}</p>
-    <div className="grid grid-cols-2 gap-2">
+    <p className="my-2 text-slate-400">{zh?'最多 16 个表贴器件、32 条网络。每件 1–8 条同层同线宽的独立双焊盘网络，器件之间不能共用网络。半径不超过 10 mm 和 16 步。排除差分对和调长线。请在计划中补回原有约束。':
+      'Up to 16 SMD parts and 32 distinct nets. Each part needs 1–8 independent two-pad nets on one layer at one width. Limit radius to 10 mm and 16 steps. Exclude pairs and tuned nets. Restore design constraints in the plan.'}</p>
+    {rows.map((v,row)=><div key={row} className="grid grid-cols-2 gap-2 border-t border-slate-700 py-2">
       {labels.map((label,i)=><label key={i} className="min-w-0">{label}
-        <input className="block w-full rounded bg-slate-950 p-1.5" value={v[i]} onChange={e=>set(v.map((x,j)=>i===j?e.target.value:x))}/>
+        <input className="block w-full rounded bg-slate-950 p-1.5" value={v[i]}
+          onChange={e=>set(rows.map((r,n)=>n===row?v.map((x,j)=>i===j?e.target.value:x):r))}/>
       </label>)}
-    </div>
+      {rows.length>1 && <button className={btn+' self-end'} onClick={()=>set(rows.filter((_,n)=>n!==row))}>{zh?'移除器件':'Remove part'}</button>}
+    </div>)}
+    <button className={btn+' mr-2'} disabled={rows.length===16}
+      onClick={()=>set([...rows,['','',...rows[rows.length-1].slice(2)]])}>
+      {zh?'添加移动器件':'Add moving part'}
+    </button>
     <button className={btn+' mt-2'} disabled={!plan} onClick={()=>plan && prepare(plan)}>
       {zh?'填入局部优化计划':'Prepare local plan'}
     </button>

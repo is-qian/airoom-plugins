@@ -336,3 +336,15 @@ test('process presets are explicit, and unmeasured minima stay distinct from zer
   assert.deepEqual(rows.map(r=>r.failed),[false,true,false,true,false]);
   assert.deepEqual(rows.map(r=>r.actual),['0.1','0','—','0.125','—']);
 });
+
+test('batch placement preserves order, single-plan compatibility and disjoint net limits', async () => {
+  const {localBatch, localPlan}=await import('../src/hardware.ts');
+  const rows=Array.from({length:16},(_,i)=>['R'+i,'/P'+i+',/N'+i,'4','.5','.25']);
+  assert.deepEqual(localBatch([rows[0]]),localPlan(...rows[0]));
+  assert.equal(localBatch(rows).optimizeLocal[15].ref,'R15');
+  assert.equal(localBatch([...rows,['R16','/extra','4','.5','.25']]),undefined);
+  for (const [r,n] of [['R0','/extra'],['R2','/P0'],['R2','*']])
+    assert.equal(localBatch([rows[0],[r,n,'4','.5','.25']]),undefined);
+  rows[0][1]+=',/extra';
+  assert.equal(localBatch(rows),undefined);
+});

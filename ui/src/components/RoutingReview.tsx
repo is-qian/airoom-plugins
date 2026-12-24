@@ -64,9 +64,10 @@ export type Tuning = {
   members: { net: string; beforeMm: number; afterMm: number }[];
   verified: boolean;
 };
-export type Local = Pick<Tuning, 'members' | 'verified'> & {
+type LocalMove = Pick<Tuning, 'members' | 'verified'> & {
   ref: string; from: Point; to: Point; candidates: number; layer: string; width: number; savedMm: number;
 };
+export type Local = LocalMove | {parts:LocalMove[]; verified:boolean; savedMm:number};
 export type Signal =
   | {
       members: { net: string; mm: number | null; ps: number | null; vias: number | null }[];
@@ -201,11 +202,14 @@ export function RoutingReview({ zh, routing, pair, escape, tuning, local, signal
         : t('整板检查未通过，请查看 DRC。', 'Board checks failed. See DRC.')}</p>
     </section>}
     {local && <section className="rounded border border-slate-700 p-2">
-      <strong className={local.verified?'text-teal-200':'text-rose-300'}>{t('局部重布线','Local rerouting')} · {local.ref}</strong>
-      <p>{point(local.from)} → {point(local.to)}</p>
-      <p>{t('候选位置','Candidates')} {local.candidates} · {local.layer} · {fmt(local.width)} mm</p>
-      {local.members.map(m=><p key={m.net}>{m.net} · {fmt(m.beforeMm)} → {fmt(m.afterMm)} mm</p>)}
-      <p>{t('总线长减少','Total length saved')} {fmt(local.savedMm)} mm</p>
+      <strong className={local.verified?'text-teal-200':'text-rose-300'}>{t('局部重布线','Local rerouting')} · {t('总线长减少','Total length saved')} {fmt(local.savedMm)} mm</strong>
+      <div className="max-h-96 overflow-auto">
+        {('parts' in local?local.parts:[local]).map(m=><div className="my-1 border-t border-slate-700 py-1" key={m.ref}>
+          <p className={m.verified?'text-teal-200':'text-rose-300'}>{m.ref} · {point(m.from)} → {point(m.to)}</p>
+          <p>{t('候选位置','Candidates')} {m.candidates} · {m.layer} · {fmt(m.width)} mm</p>
+          {m.members.map(n=><p key={n.net}>{n.net} · {fmt(n.beforeMm)} → {fmt(n.afterMm)} mm</p>)}
+        </div>)}
+      </div>
       <p>{local.verified?t('已回读器件和走线，整板 DRC 通过。','Placement and traces verified. Board DRC clean.'):
         t('线长未缩短或整板检查未通过。','No reduction or board checks failed.')}</p>
     </section>}

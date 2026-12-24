@@ -323,3 +323,19 @@ export function localPlan(reference: string, names: string, range: string, grid:
       step<0.05 || radius<step || radius>10 || radius>16*step || clearance<0.01 || clearance>5) return;
   return {optimizeLocal:{ref,nets,radius,step,clearance}};
 }
+
+export function localBatch(rows: string[][]) {
+  if (!rows.length || rows.length > 16) return;
+  const parts = [];
+  const nets = new Set<string>();
+  const refs = new Set<string>();
+  for (const [ref, names, radius, step, gap] of rows) {
+    const part = localPlan(ref, names, radius, step, gap)?.optimizeLocal;
+    if (!part || refs.has(part.ref) || part.nets.some(net=>nets.has(net))) return;
+    refs.add(part.ref);
+    part.nets.forEach(net=>nets.add(net));
+    if (nets.size > 32) return;
+    parts.push(part);
+  }
+  return {optimizeLocal:parts.length===1 ? parts[0] : parts};
+}
