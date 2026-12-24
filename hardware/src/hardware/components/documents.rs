@@ -141,18 +141,7 @@ pub(in crate::hardware) async fn run(req: &Request, agent: bool) -> Result<Value
     let data = source
         .cached()
         .ok_or_else(|| invalid("Download this PDF from the component panel first"))?;
-    let tmp = tempfile::tempdir()?;
-    let input = tmp.path().join("source.pdf");
-    let output = tmp.path().join("pages.txt");
-    fs::write(&input, data)?;
-    execute(
-        Command::new("pdftotext")
-            .args(["-layout", "-enc", "UTF-8"])
-            .arg(input)
-            .arg(&output),
-    )
-    .await?;
-    let text = project::read(&output)?;
+    let text = extract(data).await?;
     let term = req.query.trim().to_lowercase();
     if term.is_empty() {
         return Err(invalid("Supply a document search term"));
@@ -183,6 +172,21 @@ pub(in crate::hardware) async fn run(req: &Request, agent: bool) -> Result<Value
     Ok(
         json!({"source":source.describe(),"rows":rows,"matches":total,"offset":req.offset,"scope":"First matching line per PDF page. Verify tables visually."}),
     )
+}
+
+pub(super) async fn extract(data: Vec<u8>) -> Result<String> {
+    let tmp = tempfile::tempdir()?;
+    let input = tmp.path().join("source.pdf");
+    let output = tmp.path().join("pages.txt");
+    fs::write(&input, data)?;
+    execute(
+        Command::new("pdftotext")
+            .args(["-layout", "-enc", "UTF-8"])
+            .arg(input)
+            .arg(&output),
+    )
+    .await?;
+    project::read(&output)
 }
 
 #[cfg(test)]

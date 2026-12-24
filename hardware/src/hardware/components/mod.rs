@@ -1,6 +1,7 @@
 use super::*;
 use sexpr::Node;
 use std::collections::{BTreeMap, BTreeSet};
+pub(super) mod assessment;
 pub(super) mod documents;
 pub(super) mod lcsc;
 mod pinout;
@@ -117,13 +118,25 @@ fn identity(node: roxmltree::Node) -> String {
 
 pub(super) fn audit(d: &Design, xml: &str, pin_ref: Option<&str>) -> Result<Value> {
     let pcb = d.board.as_ref().map(|p| d.files[p].as_str());
-    scan(xml, pcb, pin_ref, &library_index::Index::open()?, Some(d))
+    scan(
+        xml,
+        pcb,
+        pin_ref.map(Selection::Pins),
+        &library_index::Index::open()?,
+        Some(d),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Selection<'a> {
+    Pins(&'a str),
+    Review(&'a str),
 }
 
 fn scan(
     xml: &str,
     pcb: Option<&str>,
-    pin_ref: Option<&str>,
+    selection: Option<Selection>,
     db: &library_index::Index,
     d: Option<&Design>,
 ) -> Result<Value> {
@@ -163,6 +176,7 @@ fn scan(
     }
     let mut rows = Vec::new();
     let mut refs = BTreeSet::new();
+    let mut selected = None;
     let mut mpns = BTreeSet::new();
     let mut sources = BTreeSet::new();
     let mut missing = BTreeMap::<_, Vec<_>>::new();
@@ -174,6 +188,11 @@ fn scan(
         let r = comp.attribute("ref").unwrap_or("");
         if r.is_empty() || r.contains('?') || !refs.insert(r) {
             return Err(invalid("Missing or duplicate schematic reference"));
+        }
+        if let Some(Selection::Pins(target) | Selection::Review(target)) = selection {
+            if target != r {
+                continue;
+            }
         }
         let field = |key: &str| {
             known(
@@ -269,8 +288,9 @@ fn scan(
                 proposal = ""
             }
         }
-        if pin_ref == Some(r) {
-            return pinout::compare(mpn, footprint, pins, &pads, wrong_fp);
+        if matches!(selection, Some(Selection::Pins(_))) {
+            selected = Some(pinout::compare(mpn, footprint, pins, &pads, wrong_fp)?);
+            continue;
         }
         if conflicts.last() == Some(&r) {
             proposal = "";
@@ -288,7 +308,7 @@ fn scan(
             }
             unindexed.push(r)
         }
-        rows.push(json!([
+        let row = json!([
             r,
             value,
             mpn,
@@ -301,10 +321,16 @@ fn scan(
             format!("{}/{}", pins.len(), pads.len()),
             source_sym,
             source_fp
-        ]));
+        ]);
+        if matches!(selection, Some(Selection::Review(_))) {
+            let comparison = pinout::compare(mpn, footprint, pins, &pads, wrong_fp)?;
+            selected = Some(assessment::assess(&doc, &row, &comparison)?);
+        } else {
+            rows.push(row);
+        }
     }
-    if pin_ref.is_some() {
-        return Err(invalid("Reference not in fitted BOM"));
+    if selection.is_some() {
+        return selected.ok_or_else(|| invalid("Reference not in fitted BOM"));
     }
     let docs = sources
         .iter()
@@ -362,7 +388,19 @@ mod tests {
             );
         }
         assert!(scan(&XML.replace("R2", "R1"), None, None, &db, None).is_err());
-        assert!(scan(XML, None, Some("R2"), &db, None).is_err());
+        assert!(scan(XML, None, Some(Selection::Pins("R2")), &db, None).is_err());
+        let summary = scan(XML, Some(BOARD), Some(Selection::Review("R1")), &db, None).unwrap();
+        assert_eq!(summary["candidate"], "RC0603FR-0710KL");
+        assert_eq!(summary["mpn"], "");
+        assert_eq!(summary["attention"], 2);
+        assert!(scan(
+            &XML.replace("R2", "R1"),
+            None,
+            Some(Selection::Review("R1")),
+            &db,
+            None
+        )
+        .is_err());
         assert!(candidate("Device:R", "10K", "Resistor_SMD:R_0603_1608Metric").is_none());
         assert!(candidate("Device:R", "10k", "Resistor_SMD:R_0805_2012Metric").is_none());
         for c in CANDIDATES.iter() {
