@@ -324,3 +324,15 @@ test('layer search validates destination and via clearance budget', async () => 
   assert.deepEqual(plan(['In1.Cu','.6','.3']).routePair.detour.via,{to:'In1.Cu',size:.6,drill:.3});
   for (const v of [['F.Cu','.6','.3'],['In1.Cu','.8','.3'],['In1.Cu','.2','.3']]) assert.equal(plan(v),undefined);
 });
+
+import { factoryMetrics, factoryPlan } from '../src/factory.ts';
+
+test('process presets are explicit, and unmeasured minima stay distinct from zero', () => {
+  assert.equal(factoryPlan(''), undefined);
+  assert.deepEqual(factoryPlan('pcbway1oz'), {preset:'pcbway1oz'});
+  const limits={trace:0.1,gap:0.1,drill:0.15,viaRing:0.15,pthRing:0.15};
+  const observed={gap:0,'via ring':0.125,trace:0.1-1e-15};
+  const rows=factoryMetrics({limits,observed},true);
+  assert.deepEqual(rows.map(r=>r.failed),[false,true,false,true,false]);
+  assert.deepEqual(rows.map(r=>r.actual),['0.1','0','—','0.125','—']);
+});

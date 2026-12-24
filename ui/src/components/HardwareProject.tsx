@@ -7,7 +7,8 @@ import { ProbeTools, type Destination } from './ProbeTools';
 import { marker, regionMatches, uniqueHit, type DrawingView, type Issue, type Probe, type SaveIssue } from '../designReview';
 import { Plot } from './HardwarePlot';
 import { NativeEditor } from './NativeEditor';
-import { HardwareDelivery } from './HardwareDelivery';
+import { factoryPlan, type Factory } from '../factory';
+import { HardwareDelivery, FactorySummary } from './HardwareDelivery';
 import type { Message } from '../types';
 import { RefreshCw } from 'lucide-react';
 import { api } from '../api';
@@ -37,6 +38,7 @@ type Project = {
   pages: { path: string; name: string }[];
 };
 type Report = Partial<PartsReport> & {
+  factory?:Factory;
   indexStats?:LibraryStats;
   tables?:string[][];
   placementRotation?:boolean;
@@ -72,9 +74,10 @@ function Rows({ lang, report, insert, locate, save }: { save?:SaveIssue; locate?
       <p className="text-amber-200">{zh?'已载入 STEP 模型':'STEP models included'} · {report.included}
         {zh?'。未关联模型的器件在此视图中缺失。':' · Parts without models are omitted.'}</p>
     </>}
+    {report.factory && <FactorySummary report={report.factory} zh={zh}/>}
     {report.checks && <div className="bg-slate-900 p-2 space-y-1 rounded">
       {report.checks.map(([name,key,count,pads,nets])=><div key={name} className="flex justify-between">
-        <strong>{name}</strong><span className={['matched','clear'].includes(key)?'text-teal-300':'text-amber-200'}>
+        <strong>{name==='DFM'?(zh?'工程 DFM':'Project DFM'):name}</strong><span className={['matched','clear'].includes(key)?'text-teal-300':'text-amber-200'}>
           {status(key)} {pads ? pads+' pads · '+nets+' nets' : count || ''}</span></div>)}
       <p className="text-slate-400">{report.checkedAt && new Date(report.checkedAt).toLocaleString(lang)}</p></div>}
     {report.delta && <details className="text-slate-300">
@@ -145,6 +148,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
   const [stale,outdated]=useState(false);
   const [scan, setScan] = useState<Scan>();
   const [path, choose] = useState('');
+  const [preset, setPreset] = useState('');
   const [project, inspect] = useState<Project>();
   const [action, selectTab] = useState<Action>('source');
   const [index, selectPage] = useState(0);
@@ -156,7 +160,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
 
   const issues=useIssues(JSON.stringify([workspaceId,roomId]),query,path,project?.revision);
 
-  async function load(refresh: boolean, file: string, tab: Action = 'source', page?: number, explicit = false, ref='', run=false, hit?:string[], issue?:Issue) {
+  async function load(refresh: boolean, file: string, tab: Action = 'source', page?: number, explicit = false, ref='', run=false, hit?:string[], issue?:Issue, factory=preset) {
     const id = ++sequence.current;
     wait(true);
     setFocus(ref);
@@ -174,6 +178,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
         setScan(result);
         const matched = matchProject(result.projects, file);
         if (explicit && file && !matched) {
+          setPreset('');
           choose('');
           fail(t.hwMissingDelivery + ' ' + file);
           return;
@@ -182,6 +187,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
         if (!matched) { tab = 'source'; page = undefined; }
       }
       if (refresh || path !== file || !info) {
+        if (file!==path) {factory="";setPreset("");}
         choose(file);
         inspect(undefined);
         if (!file) return;
@@ -196,7 +202,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       if((tab==='simulate'||tab==='electrical') && !run) return;
       const result = await query<Drawing | Report | { source: string; path: string }>({
         action: tab === 'enclosure' || tab === 'assembly' || tab === 'versions' ? 'source' : tab, path: file, revision: info.revision, index: idx,
-        query: tab==='library'?search:tab==='schematic'?ref:'', plan: tab==='simulate'?JSON.parse(circuit):tab==='electrical'?JSON.parse(profile):undefined,
+        query: tab==='library'?search:tab==='schematic'?ref:'', plan: tab==='simulate'?JSON.parse(circuit):tab==='electrical'?JSON.parse(profile):tab==='production'?factoryPlan(factory):undefined,
       });
       if (sequence.current !== id) return;
       if ('svg' in result) {
@@ -236,6 +242,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
   }
 
   useEffect(() => {
+    setPreset("");
     setAutoReview(false);
     previousReview.current=null;
     const recent = messages.slice(-20).reverse().find(m => m.sender_kind === 'agent');
@@ -389,6 +396,10 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       revision={project?.revision} available={!!scan.engines?.native}
       onSaved={file => void load(true, file)} />}
     {scan && <HardwareDelivery key={JSON.stringify([path,project?.revision,target?.proposal?.text])} {...{path,zh,query}} revision={project?.revision}
+      preset={preset} setPreset={project?.board && !project.issues.length && !stale ? next=>{
+        setPreset(next);
+        void load(false,path,'production',undefined,false,'',false,undefined,undefined,next);
+      }:undefined}
       archive={target?.proposal?.text} blueprint={project?.blueprint} insert={canInsert ? onInsert : undefined}
       enabled={!!(project?.board && project.schematic && !project.issues.length && !stale)} />}
     {!path && scan?.engines?.backplane && <form className="flex gap-1" onSubmit={e=>{e.preventDefault();void searchStandard()}}>

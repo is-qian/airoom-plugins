@@ -1,14 +1,41 @@
+import { factoryPlan, factoryMetrics, type Factory } from '../factory';
 import { useState } from 'react';
 import { assemblyGroups, type AssemblySummary } from '../assembly';
 
 type Delivery = {
+  factory?:Factory;
   assembly?: AssemblySummary;
   proposal: string; folder: string; layers: number; components: number; pads: number;
   checks:[string,string,number?][]; artifacts: {path: string; sha256: string}[];
 };
 const button='rounded border border-slate-700 hover:bg-slate-800 px-2 py-1.5 cursor-pointer disabled:opacity-50';
 
-export function HardwareDelivery({path,revision,zh,query,enabled,blueprint,archive,insert}:{
+export function FactorySummary({report:r,zh}:{report:Factory;zh:boolean}) {
+  return <section className="rounded-lg border border-slate-700 p-3 bg-slate-900 space-y-2">
+    <div className="flex flex-wrap justify-between gap-1">
+      <strong className="text-slate-100">{r.name} · FR-4 · 1 oz</strong>
+      <span className={r.exportBlocked?'text-amber-200':'text-teal-200'}>
+        {r.exportBlocked?(zh?'工艺检查阻止导出':'Process checks block export'):(zh?'所查项目未见超限':'Within checked limits')}
+      </span>
+    </div>
+    <p>{r.layers} Cu · {r.thickness} mm · {zh?'直线段':'Segments'} {r.segments} · {zh?'已查孔':'Holes checked'} {r.holes}</p>
+    <table className="w-full text-right">
+      <thead className="text-slate-400"><tr><th className="text-left">mm</th>
+        <th>{zh?'下限':'Limit'}</th><th>{zh?'实测最小值':'Minimum found'}</th></tr></thead>
+      <tbody>{factoryMetrics(r,zh).map(m=><tr key={m.label} className="border-t border-slate-800">
+        <td className="py-1 text-left">{m.label}</td><td>{m.min}</td>
+        <td className={m.failed?'font-bold text-rose-300':''}>{m.failed?'↓ ':''}{m.actual}</td>
+      </tr>)}</tbody>
+    </table>
+    <p>{zh?'超限':'Findings'} {r.findings} · {zh?'未完成':'Incomplete'} {r.incomplete} · {zh?'省略明细':'Omitted'} {r.omitted}</p>
+    <p className="text-slate-400">{zh?'仅核对同层异网直线间距。焊盘间距、铺铜、板边、孔距、阻焊和下单叠层须另查。横线表示没有测量结果。':
+      'Spacing covers same-layer straight tracks on different nets. Check pad gaps, pours, edges, hole spacing, mask and stack separately. Dashes mean no measurement.'}</p>
+    <details className="text-slate-400 break-all"><summary className="cursor-pointer">{zh?'工艺来源':'Process source'} · {r.asOf}</summary>{r.source}{r.slotSource && <p>{r.slotSource}</p>}</details>
+  </section>;
+}
+
+export function HardwareDelivery({preset,setPreset,path,revision,zh,query,enabled,blueprint,archive,insert}:{
+  preset:string; setPreset?:(preset:string)=>void;
   path:string; revision?:string; zh:boolean; enabled:boolean; blueprint?:boolean; archive?:string;
   query:<T>(request:Record<string,unknown>)=>Promise<T>; insert?:(text:string)=>void;
 }) {
@@ -24,19 +51,31 @@ export function HardwareDelivery({path,revision,zh,query,enabled,blueprint,archi
         const result=await query<{plan:unknown}>({action,path,revision});
         setText(JSON.stringify(result.plan,null,2));
       }else if(action==='export'){
-        setPack(await query<Delivery>({action,path,revision}));
+        setPack(await query<Delivery>({action,path,revision,plan:factoryPlan(preset)}));
       }else if(pack){
         await query({action,proposal:pack.proposal});
         if(action==='publish')setSaved(pack.folder);
       }
-    }catch(e){fail(String(e))}
+    }catch(e){
+      fail(zh && String(e).includes('Factory or project process checks failed')
+        ? '板厂或工程规则超限，或检查未完成。请在「工艺与物料」核对明细。' : String(e));
+    }
     finally{
       if(action==='publish'||action==='discard')setPack(undefined);
       wait(false);
     }
   }
-  if(!enabled && !blueprint && !archive && !pack)return null;
+  if(!setPreset && !enabled && !blueprint && !archive && !pack)return null;
   return <fieldset disabled={busy} className="space-y-2 min-w-0">
+    {setPreset && !pack && <label className="flex items-center gap-2">
+      <span className="shrink-0">{zh?'板厂预设':'Factory preset'}</span>
+      <select className="min-w-0 flex-1 rounded bg-slate-900 border border-slate-700 p-1.5"
+        value={preset} onChange={e=>{fail(''); setSaved(''); setPreset(e.target.value)}}>
+        <option value="">{zh?'不附加预设 · 保留工程规则':'Project rules only'}</option>
+        <option value="jlcpcb1oz">JLCPCB · FR-4 · 1 oz</option>
+        <option value="pcbway1oz">PCBWay · FR-4 · 1 oz</option>
+      </select>
+    </label>}
     {enabled && !pack && <button className={button} onClick={()=>void run('export')}>{zh?'检查并预览生产包':'Check and preview manufacturing package'}</button>}
     {blueprint && !text && <button className={button} onClick={()=>void run('blueprint')}>{zh?'查看旧版设计稿':'View archived plan'}</button>}
     {text && <details open className="rounded border border-slate-700 p-2">
@@ -47,6 +86,7 @@ export function HardwareDelivery({path,revision,zh,query,enabled,blueprint,archi
     </details>}
     {pack && <div className="rounded border border-slate-700 p-2 space-y-2">
       <strong className="text-teal-200">{zh?'生产包预览':'Package preview'} · {pack.layers} Cu · {pack.components} {zh?'网表器件':'netlist parts'} · {pack.pads} {zh?'焊盘':'pads'}</strong>
+      {pack.factory && <FactorySummary report={pack.factory} zh={zh}/>}
       {pack.assembly && <div className="space-y-1">
         <p>BOM · {pack.assembly.bomCount} · {zh?'贴装位号':'Placement refs'} · {pack.assembly.placementCount}</p>
         {assemblyGroups(pack.assembly,zh).map(({label,refs})=>
