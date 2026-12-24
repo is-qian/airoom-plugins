@@ -118,7 +118,7 @@ pub async fn run(root: PathBuf, d: Design, req: Request, agent: bool) -> Result<
         let dir = scratch.path();
         response["coverage"] = models::pcba(
             dir,
-            &d.files[key],
+            &d,
             facts.origin,
             &facts
                 .parts

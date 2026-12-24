@@ -211,6 +211,17 @@ pub(super) async fn run(
         }
         (req.path.clone(), Some(d))
     };
+    let mut resolved;
+    let plan = if let Some(d) = original.as_ref().filter(|_| plan["schematic"].is_array()) {
+        resolved = plan.clone();
+        components::project_lib::inherit(d, &mut resolved)?;
+        if resolved.to_string().len() > 98304 {
+            return Err(invalid("Expanded plan exceeds 96 KiB"));
+        }
+        &resolved
+    } else {
+        plan
+    };
     let engine = execute(dir, &file, plan).await?;
     let mut result = json!({"operations":engine,"status":"preview","revision":req.revision});
     if let Some(old) = &original {
@@ -443,6 +454,12 @@ pub(super) async fn run(
                 .to_owned(),
             text.as_bytes().to_vec(),
         );
+    }
+    for (key, bytes) in &d.steps {
+        let rel = key
+            .strip_prefix(base)
+            .map_err(|_| invalid("External model"))?;
+        files.insert(rel.to_owned(), bytes.clone());
     }
     let parent = original.map(|o| (file.clone(), o.revision));
     let record = json!({"project":project,"parent":if parent.is_some(){&file}else{&project},"baseRevision":req.revision.as_deref().unwrap_or(""),"revision":d.fingerprint(Path::new(&folder)),"created":chrono::Utc::now().to_rfc3339(),"note":if note.is_empty(){"Backplane · KiCad 10.99"}else{&note},"edit":null,"edits":edits});

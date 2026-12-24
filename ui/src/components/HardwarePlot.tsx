@@ -3,7 +3,7 @@ import { Expand, Minimize, Minus, Plus } from 'lucide-react';
 import { getT, type Lang } from '../i18n';
 
 const button = 'inline-flex items-center justify-center gap-1 p-1.5 rounded border border-slate-700 hover:bg-slate-800 cursor-pointer';
-export function Plot({ lang, svg, title, board, annotate }: { annotate?:(s:string)=>void; lang: Lang; svg: string; title: string; board: boolean }) {
+export function Plot({ fitHeight, lang, svg, title, board, annotate }: { fitHeight?:boolean; annotate?:(s:string)=>void; lang: Lang; svg: string; title: string; board: boolean }) {
   const t = getT(lang);
   const [scale, zoom] = useState(1);
   const [expanded, expand] = useState(false);
@@ -61,7 +61,7 @@ export function Plot({ lang, svg, title, board, annotate }: { annotate?:(s:strin
         }
         if (drag.current) e.currentTarget.scrollTo(drag.current.x - e.clientX, drag.current.y - e.clientY); }}>
       <div className="relative" ref={surface} style={{width:scale*100+'%',cursor:mark?'crosshair':undefined}}>
-        {src && <img draggable={false} src={src} alt={title} className="w-full h-auto" />}
+        {src && <img draggable={false} src={src} alt={title} className={fitHeight && scale===1 && !expanded ? "w-full h-60 object-contain" : "w-full h-auto"} />}
         {box && <div className="absolute border-2 border-rose-500 bg-rose-400/20 pointer-events-none"
           style={{left:box[0]+'%',top:box[1]+'%',width:box[2]+'%',height:box[3]+'%'}}/>}
       </div>

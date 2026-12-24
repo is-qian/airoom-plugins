@@ -224,6 +224,10 @@ pub(super) fn include_libraries(root: &Path, base: &Path, d: &mut Design) -> Res
                 }
             }
         } else if ext == Some("kicad_sym")
+            || entry
+                .file_name()
+                .to_str()
+                .is_some_and(components::lcsc::asset)
             || matches!(
                 entry.file_name().to_str(),
                 Some("fp-lib-table" | "sym-lib-table")
@@ -274,6 +278,12 @@ pub fn copy(root: &Path, path: &str, revision: &str, description: Option<String>
         let dest = tmp.path().join(relative);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, text)?;
+    }
+    for (key, bytes) in &d.steps {
+        let rel = key
+            .strip_prefix(base)
+            .map_err(|_| invalid("External model"))?;
+        fs::write(tmp.path().join(rel), bytes)?;
     }
     let file = Path::new(path).file_name().unwrap().to_str().unwrap();
     let project = format!("{folder}/{file}");

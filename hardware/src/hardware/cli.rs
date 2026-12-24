@@ -213,21 +213,7 @@ pub(super) fn stage(design: &Design, dir: &Path) -> Result<usize> {
             for lib in parsed.all("lib") {
                 let name = lib.field("name");
                 let uri = lib.field("uri");
-                let file = uri.strip_prefix("${KIPRJMOD}/").unwrap_or("");
-                let valid = |s: &str| {
-                    !s.is_empty()
-                        && s.chars()
-                            .all(|c| c.is_alphanumeric() || " ._+-".contains(c))
-                };
-                if lib.field("type") == "KiCad"
-                    && valid(name)
-                    && valid(file)
-                    && file.ends_with(&format!(".{ext}"))
-                    && design
-                        .files
-                        .keys()
-                        .any(|k| k.starts_with(path.with_file_name(file)))
-                {
+                if components::project_lib::registered(design, path, lib, ext).is_some() {
                     clean.push_str(&format!(
                         r#"(lib (name "{name}")(type "KiCad")(uri "{uri}")(options "")(descr ""))"#
                     ))
@@ -240,6 +226,9 @@ pub(super) fn stage(design: &Design, dir: &Path) -> Result<usize> {
         } else {
             fs::write(target, text)?
         }
+    }
+    for (key, bytes) in &design.steps {
+        fs::write(dir.join(key), bytes)?;
     }
     Ok(skipped)
 }

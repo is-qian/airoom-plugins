@@ -194,7 +194,34 @@ pub fn run(d: &Design, action: Action, query: &str) -> Result<Value> {
             library(text, &file.to_string_lossy(), &mut rows)?
         }
     }
-    search(rows, query)
+    let mut report = search(rows, query)?;
+    report["tables"] = tables(d)?["rows"].take();
+    Ok(report)
+}
+
+pub(super) fn tables(d: &Design) -> Result<Value> {
+    let mut rows = vec![];
+    let file = d
+        .schematic
+        .as_ref()
+        .or(d.board.as_ref())
+        .ok_or_else(sexpr::bad)?;
+    for (kind, ext) in [("sym", "kicad_sym"), ("fp", "pretty")] {
+        let key = file.with_file_name(format!("{kind}-lib-table"));
+        if let Some(text) = d.files.get(&key) {
+            let table = Node::parse(text)?;
+            for lib in table.all("lib") {
+                let path = components::project_lib::registered(d, &key, lib, ext);
+                rows.push(json!([
+                    kind,
+                    lib.field("name"),
+                    path.unwrap_or(""),
+                    if path.is_some() { "project" } else { "skipped" }
+                ]));
+            }
+        }
+    }
+    Ok(json!({"columns":["Kind","Library","File","Status"],"rows":rows}))
 }
 
 pub fn search(mut rows: Vec<Value>, query: &str) -> Result<Value> {

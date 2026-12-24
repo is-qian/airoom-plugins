@@ -170,6 +170,7 @@ fn children(text: &str) -> Result<Vec<(String, String)>> {
 
 pub struct Design {
     pub files: BTreeMap<PathBuf, String>,
+    pub steps: BTreeMap<PathBuf, Vec<u8>>,
     dependencies: BTreeMap<PathBuf, Vec<(String, String)>>,
     pub pages: Vec<Value>,
     pub board: Option<PathBuf>,
@@ -199,6 +200,19 @@ impl Design {
         }
         if !target.is_file() || !target.canonicalize()?.starts_with(root) {
             return Err(invalid("Invalid design path"));
+        }
+        if path.extension().is_some_and(|ext| ext == "step") {
+            let mut bytes = Vec::new();
+            fs::File::open(target)?
+                .take(MAX_FILE + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_FILE
+                || self.steps.values().map(Vec::len).sum::<usize>() + bytes.len() > 24 * 1024 * 1024
+            {
+                return Err(invalid("STEP exceeds 8 MiB per file or 24 MiB total"));
+            }
+            self.steps.insert(path.to_owned(), bytes);
+            return Ok(true);
         }
         let text = read(&target)?;
         if self.files.values().map(String::len).sum::<usize>() + text.len() > 32 * 1024 * 1024 {
@@ -247,6 +261,7 @@ impl Design {
         }
         let mut d = Self {
             files: BTreeMap::new(),
+            steps: BTreeMap::new(),
             dependencies: BTreeMap::new(),
             pages: vec![],
             board: None,
@@ -289,6 +304,11 @@ impl Design {
             hash.update(prefix.join(key).as_os_str().as_encoded_bytes());
             hash.update([0]);
             hash.update(Sha256::digest(value.as_bytes()));
+        }
+        for (key, bytes) in &self.steps {
+            hash.update(prefix.join(key).as_os_str().as_encoded_bytes());
+            hash.update([0]);
+            hash.update(Sha256::digest(bytes));
         }
         format!("{:x}", hash.finalize())
     }

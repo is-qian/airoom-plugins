@@ -78,6 +78,7 @@ pub(super) async fn prepare(
         return Err(invalid("Expected uniquely annotated components"));
     }
     let board = sexpr::Node::parse(&d.files[pcb])?;
+    components::project_lib::check_models(&d, &board)?;
     let assembly = Assembly::read(&board, &refs, &flags)?;
     let mut files = BTreeMap::<PathBuf, Vec<u8>>::new();
     let placement = project::read(&dir.join("placement.csv"))?;

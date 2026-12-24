@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { PartTools } from './PartTools';
 import type { LibraryStats } from '../componentReport';
 import { Plot } from './HardwarePlot';
 import { NativeEditor } from './NativeEditor';
@@ -33,6 +34,7 @@ type Project = {
 };
 type Report = {
   indexStats?:LibraryStats;
+  tables?:string[][];
   placementRotation?:boolean;
   waves?:Wave[]; scope?:string; ports?:string[];
   delta?: ReturnType<typeof compareFindings>;
@@ -336,6 +338,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       {project?.native ? 'Backplane KiCad 10.99' : scan.version ? 'KiCad CLI ' + scan.version : t.hwNoCli}
       <code>{project?.revision.slice(0, 10)}</code>
     </div>}
+    {scan && !stale && (!path || project) && <PartTools key={path+project?.revision} {...{lang,path,query}} revision={project?.revision} onSaved={file=>void load(true,file)}/>}
     {scan && <NativeEditor
       key={JSON.stringify([path,project?.revision])} {...{lang,query,path,canInsert,onInsert}}
       initial={target?.native && (!target.file || matchProject(scan.projects,target.file) === path) ? target.native : undefined}
@@ -424,6 +427,10 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     {!stale && action==='route' && view && 'rows' in view && project && <RouteEditor key={path+project.revision} rows={view.rows} zh={zh}
       query={plan=>query({action:"route",plan,path,revision:project.revision})} finish={(proposal,approve)=>query({action:approve?"publish":"discard",proposal})}
       onSave={file=>void load(true,file,'front',undefined,true)}/>}
+    {action==='library' && view && 'rows' in view && !!view.tables?.length && <details open className="rounded border border-slate-700 p-2">
+      <summary className="cursor-pointer">{zh?'工程库注册表':'Project library tables'}</summary>
+      {view.tables.map(([kind,name,file,status],i)=><p key={i} className="break-all">{kind} · {name} · {status==='project'?file:zh?'已跳过':'Skipped'}</p>)}
+    </details>}
     {view && 'rows' in view && view.indexStats && <p className="text-slate-400">
       {view.indexStats.persistent?'SQLite':zh?'内存索引':'In-memory'} · {zh?'符号':'Symbols'} {view.indexStats.symbol} · {zh?'封装':'Footprints'} {view.indexStats.footprint} · STEP {view.indexStats.step}
     </p>}

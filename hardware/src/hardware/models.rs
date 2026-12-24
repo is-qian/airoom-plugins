@@ -1,14 +1,31 @@
 use super::*;
 use std::{fs, process::Stdio, time::Duration};
 
-fn prepare(text: &str) -> Result<String> {
+fn prepare(text: &str, d: &Design, dir: &Path) -> Result<String> {
     let pcb = sexpr::Node::parse(text)?;
+    components::project_lib::check_models(d, &pcb)?;
     let mut result = text.to_owned();
     let base = cli::runtime("bp-17.3/share/kicad/3dmodels")
         .ok_or_else(|| invalid("Missing model library"))?;
     for f in pcb.all("footprint") {
         for m in f.all("model") {
             let raw = m.val(1);
+            if let Some(file) = raw
+                .strip_prefix("${KIPRJMOD}/")
+                .filter(|n| n.ends_with(".step") && components::lcsc::asset(n))
+            {
+                let key = d
+                    .board
+                    .as_ref()
+                    .ok_or_else(sexpr::bad)?
+                    .with_file_name(file);
+                let data = d
+                    .steps
+                    .get(&key)
+                    .ok_or_else(|| invalid("Missing project STEP file"))?;
+                fs::write(dir.join(file), data)?;
+                continue;
+            }
             let relative=["${KICAD10_3DMODEL_DIR}/","${KICAD9_3DMODEL_DIR}/","${KICAD8_3DMODEL_DIR}/","${KISYS3DMOD}/"]
                 .iter().find_map(|p|raw.strip_prefix(p))
                 .ok_or_else(||invalid("GLB requires standard KiCad model library references. Use PCBA 3D for envelopes."))?;
@@ -42,7 +59,10 @@ pub(super) async fn run(d: &Design, agent: bool) -> Result<Value> {
     let file = d.board.as_ref().ok_or_else(|| invalid("PCB required"))?;
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
-    fs::write(root.join("board.kicad_pcb"), prepare(&d.files[file])?)?;
+    fs::write(
+        root.join("board.kicad_pcb"),
+        prepare(&d.files[file], d, root)?,
+    )?;
     let mut cmd = tokio::process::Command::new(bin);
     cmd.current_dir(root)
         .env("KICAD_CONFIG_HOME", root.join("config"))
@@ -104,15 +124,21 @@ pub(super) async fn run(d: &Design, agent: bool) -> Result<Value> {
         if !bytes.starts_with(b"glTF") {
             return Err(invalid("Invalid GLB"));
         }
-        out["glb"] = json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes));
+        out["glb"] = json!(base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            &bytes
+        ));
     }
     Ok(out)
 }
 
-pub(super) async fn pcba(dir: &Path, text: &str, [x, y]: [f64; 2], refs: &[&str]) -> Result<Value> {
+pub(super) async fn pcba(dir: &Path, d: &Design, [x, y]: [f64; 2], refs: &[&str]) -> Result<Value> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
-    fs::write(root.join("board.kicad_pcb"), prepare(text)?)?;
+    fs::write(
+        root.join("board.kicad_pcb"),
+        prepare(&d.files[d.board.as_ref().ok_or_else(sexpr::bad)?], d, root)?,
+    )?;
     let mut cmd = tokio::process::Command::new(
         cli::runtime("bp-17.3/bin/kicad-cli").ok_or_else(|| invalid("Backplane KiCad missing"))?,
     );
