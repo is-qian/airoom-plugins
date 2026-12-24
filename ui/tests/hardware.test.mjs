@@ -287,3 +287,24 @@ test('group tuning preserves exact names and rejects ambiguous directions and li
     assert.equal(tuningPlan(...args),undefined);
   }
 });
+
+test('BGA escape keeps ball IDs and rejects invalid geometry or duplicate balls', async () => {
+  const { escapePlan } = await import('../src/hardware.ts');
+  const fields = [' U1 ', ' C5, H6，E3 F8', 'In1.Cu', '.16', '0.2', '.55', '0.3'];
+  assert.deepEqual(escapePlan(...fields), {escapeBga: {ref:'U1', balls:['C5','H6','E3','F8'],
+    layer:'In1.Cu',width:0.16,clearance:0.2,via:{size:0.55,drill:0.3}}});
+  for (const [i,v] of [[0,' '],[1,'C5 C5'],[1,''],[1,Array.from({length:17},(_,i)=>'B'+i).join(',')],
+    [2,'In0.Cu'],[3,'NaN'],[4,'0'],[5,'0.3'],[6,'-.3']]) {
+    assert.equal(escapePlan(...fields.map((a,j)=>i===j?v:a)),undefined);
+  }
+});
+
+test('pair obstacle search is optional and bounded by pitch and step count', async () => {
+  const { differentialPlan } = await import('../src/hardware.ts');
+  const plan = options => differentialPlan('P','N','F.Cu','.2','.25','.01',options);
+  assert.equal(plan().routePair.detour,undefined);
+  assert.deepEqual(plan(['.5','4','.3']).routePair.detour, {step:.5,maxOffset:4,clearance:.3});
+  for (const v of [['.4','4','.3'],['.5','17','.3'],['.5','1','0'],['NaN','4','.3']]) {
+    assert.equal(plan(v),undefined);
+  }
+});

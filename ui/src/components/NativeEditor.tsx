@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { assemblyLabel, type AssemblyChange, type AssemblyFlag } from '../assembly';
-import { differentialPlan, placementPlan, tuningPlan, type HardwareTarget } from '../hardware';
+import { escapePlan, differentialPlan, placementPlan, tuningPlan, type HardwareTarget } from '../hardware';
 import type { Lang } from '../i18n';
-import { RoutingReview, type Pair, type Routing, type Tuning, type Signal } from './RoutingReview';
+import { RoutingReview, type Escape, type Pair, type Routing, type Tuning, type Signal } from './RoutingReview';
 import { Plot } from './HardwarePlot';
 
 type Check = { errors: number; warnings: number; excluded: number; total: number; rows: string[][]; schematic_parity_checked: boolean };
@@ -17,7 +17,7 @@ type Placement = {engine?:string; dry_run?:boolean; moves:number; fixed:number; 
 export type Preview = {
   status?:string;
   intent?:{matched:boolean;expected:number;total:number;issues:unknown[][]};
-  routing?:Routing; pair?:Pair; tuning?:Tuning;
+  routing?:Routing; escape?:Escape; pair?:Pair; tuning?:Tuning;
   pcb?:{signals?:Signal[];assemblyChanged:number;assemblyChanges:AssemblyChange[];layers:number;footprints:number;segments:number;arcs:number;vias:number;zones:number;filled:number;lengthMm:Record<string,number>;checks:number;total:number;issues:unknown[][];moves:unknown[][];moved:number};
 
   proposal?: string; project?: string; changed?: string[]; omitted?: string[];
@@ -36,7 +36,9 @@ const pretty = (data: unknown) => JSON.stringify(data, null, 2);
 function PairForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => void }) {
   const [values, set] = useState(['', '', '', '', '']);
   const [layer, side] = useState('F.Cu');
-  const plan = differentialPlan(values[0], values[1], layer, values[2], values[3], values[4]);
+  const [search, enable] = useState(false);
+  const [options, update] = useState<[string,string,string]>(['','','']);
+  const plan = differentialPlan(values[0], values[1], layer, values[2], values[3], values[4], search ? options : undefined);
   const labels = zh ? ['正端网络', '负端网络', '线宽 mm', '边间距 mm', '最大长度差 mm']
     : ['Positive net', 'Negative net', 'Width mm', 'Edge gap mm', 'Max skew mm'];
   const input = 'block w-full bg-slate-950 p-1.5 rounded';
@@ -52,8 +54,42 @@ function PairForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => voi
         <option>F.Cu</option><option>B.Cu</option>
       </select></label>
     </div>
+    <label className="block my-2"><input type="checkbox" checked={search} onChange={e=>enable(e.target.checked)}/>
+      {zh?' 对齐焊盘单层自动避障':' Single-layer detour for aligned pads'}
+    </label>
+    {search && <>
+      <p className="text-slate-400">{zh?'步长至少为线宽加边间距。横向偏移限 1–32 步。请复查板边、禁布区、弧线和铜区。':
+        'Step ≥ width + gap. Allow 1–32 steps to either side. Review edges, keepouts, arcs and pours.'}</p>
+      <div className="grid grid-cols-2 gap-2">
+        {(zh?['步长 mm','最大偏移 mm','障碍间距 mm']:['Step mm','Max offset mm','Obstacle clearance mm']).map((label,i)=>
+          <label key={i} className="min-w-0">{label}
+            <input className={input} value={options[i]} onChange={e=>{const next=options.slice() as typeof options;next[i]=e.target.value;update(next)}}/>
+          </label>)}
+      </div>
+    </>}
     <button className={btn+' mt-2'} disabled={!plan} onClick={()=>plan && prepare(plan)}>
       {zh?'填入差分对计划':'Prepare pair plan'}
+    </button>
+  </details>;
+}
+
+function EscapeForm({ zh, prepare }: { zh: boolean; prepare: (plan: object) => void }) {
+  const [v, set] = useState(['', '', '', '', '', '', '']);
+  const plan = escapePlan(v[0],v[1],v[2],v[3],v[4],v[5],v[6]);
+  const labels = zh ? ['BGA 位号', '焊球编号', '逃逸铜层', '线宽 mm', '铜间距 mm', '孔盘直径 mm', '钻孔直径 mm']
+    : ['BGA reference', 'Ball IDs', 'Escape layer', 'Trace width mm', 'Copper clearance mm', 'Via diameter mm', 'Drill mm'];
+  return <details className="rounded border border-slate-700 p-2">
+    <summary className="cursor-pointer text-teal-200">{zh?'BGA 扇出与逃逸':'BGA fanout and escape'}</summary>
+    <p className="text-slate-400 my-2">{zh?'选 1–16 个圆形焊球，每网两个未布线焊盘。选择与焊球不同的铜层，按板厂规则填写尺寸。':
+      'Choose 1–16 circular balls, two unrouted pads per net. Use a different layer from the balls and supply fab dimensions.'}</p>
+    <div className="grid grid-cols-2 gap-2">
+      {labels.map((label,i)=><label key={i} className="min-w-0">{label}
+        <input className="block w-full bg-slate-950 p-1.5 rounded" placeholder={['U1','C5, H6','In1.Cu'][i]}
+          value={v[i]} onChange={e=>set(v.map((a,k)=>k===i?e.target.value:a))}/>
+      </label>)}
+    </div>
+    <button className={btn+' mt-2'} disabled={!plan} onClick={()=>plan && prepare(plan)}>
+      {zh?'填入扇出计划':'Prepare escape plan'}
     </button>
   </details>;
 }
@@ -154,6 +190,12 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
             <button className={btn} onClick={()=>void run(async()=>{
               edit(pretty(await query({action:'native_example',index:4}))); keep(false);
             })}>{zh?'换层与调长测试板':'Via and tuning coupon'}</button>
+            <button className={btn} onClick={()=>void run(async()=>{
+              edit(pretty(await query({action:'native_example',index:5}))); keep(false);
+            })}>{zh?'BGA 逃逸测试板':'BGA escape coupon'}</button>
+            <button className={btn} onClick={()=>void run(async()=>{
+              edit(pretty(await query({action:'native_example',index:6}))); keep(false);
+            })}>{zh?'差分避障测试板':'Pair detour coupon'}</button>
             {path && <button className={btn} onClick={()=>{edit(pretty({audit:true})); keep(false)}}>{zh?'审查当前图纸':'Audit current design'}</button>}
             {path && <button className={btn} onClick={()=>{
               edit(pretty({board:[{import_netlist:{dry_run:true,match_mode:'uuid'}}]})); keep(false);
@@ -171,13 +213,14 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
             </div>
             <button className={btn+' mt-2'} disabled={!placement} onClick={()=>{edit(pretty(placement));keep(false)}}>{zh?'填入布局预演计划':'Prepare placement dry run'}</button>
           </details>}
+          {path && <EscapeForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <TuningForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <PairForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <p className="text-slate-400">{zh?'默认按 UUID 匹配。旧工程标识不一致时，先核对位号唯一性。预演后确认对应关系，再将 dry_run 改为 false 生成修改提案。':'Default matching uses UUIDs. Verify unique references before using them for legacy files. Review the dry run before setting dry_run to false to stage edits.'}</p>}
           <details>
             <summary className="cursor-pointer text-slate-400">{zh?'操作格式与示例':'Operations and examples'}</summary>
             <p className="my-1">{zh?'新建用 create，已有工程按 schematic、board 数组顺序执行。普通操作用毫米，分块图用 1.27 mm 网格。':'Use create for a new project. Supply schematic and board arrays in order. Ordinary operations use mm, blocks use a 1.27 mm grid.'}</p>
-            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','routePair','tuneGroup','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
+            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','routePair','escapeBga','tuneGroup','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
               <button className={btn+' text-xs mr-1 mt-1'} key={op} onClick={()=>void run(async()=>setHelp(await query<object>({action:'native',plan:{describe:op}})))}>{op}</button>)}
             {help && <pre className="text-xs max-h-64 overflow-auto whitespace-pre-wrap break-all">{pretty(help)}</pre>}
           </details>
@@ -213,7 +256,7 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
   const detail=(row:unknown[])=>row.map(v=>v===null?(zh?'无法核实':'unknown'):typeof v==='number'?+v.toFixed(4):Array.isArray(v)?JSON.stringify(v):String(v)).join(' · ');
   return <>
           {preview.status==='blocked' && <p role="alert" className="text-rose-300">{zh?'预检、布线或约束未通过，未生成可批准的版本。':'Preflight, routing or constraints failed. Nothing staged.'}</p>}
-          <RoutingReview zh={zh} pair={preview.pair} tuning={preview.tuning} routing={preview.routing} signals={pcb?.signals}/>
+          <RoutingReview zh={zh} escape={preview.escape} pair={preview.pair} tuning={preview.tuning} routing={preview.routing} signals={pcb?.signals}/>
           {([['planning',operations?.planning],['audit',operations?.audit]] as const).map(([key,c])=>{
             if(!c || (key==='audit' && !c.sheets && !c.skipped?.length)) return null;
             const n=Object.values(c.counts).reduce((a,b)=>a+b,0);

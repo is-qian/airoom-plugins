@@ -36,7 +36,9 @@ export type Pair = {
   geometry?: {
     segments: [number, string, Point, Point][];
     vias: [number, Point, number, number][];
+    obstacles?: [Point, Point, number][];
   };
+  detour?: {step: number; maxOffset: number; clearance: number; observedMm: number | null} | null;
   lengthsMm: number[];
   layers: string[];
   minGapMm: number;
@@ -45,6 +47,17 @@ export type Pair = {
   extraMm: number;
   deltaMm: number;
   verified: boolean;
+};
+export type Escape = Pick<Pair, 'nets' | 'width' | 'lengthsMm' | 'layers' | 'verified'> & {
+  ref: string;
+  balls: string[];
+  targets: string[];
+  pitchMm: number;
+  viaCount: number;
+  viaSize: number;
+  drill: number;
+  clearance: number;
+  geometry?: NonNullable<Pair['geometry']> & { pads: [string, Point, number][] };
 };
 export type Tuning = {
   targetMm: number;
@@ -70,14 +83,19 @@ export type Signal =
       firstVia?: Point;
     };
 
-const colors = ['#5eead4', '#fbbf24'];
+const colors = ['#5eead4', '#fbbf24', '#93c5fd', '#fb7185', '#c4b5fd', '#a3e635', '#f0abfc', '#fdba74',
+  '#22d3ee', '#fde047', '#818cf8', '#f472b6', '#2dd4bf', '#bef264', '#e879f9', '#f97316'];
 
-function PairGeometry({ pair, zh }: {pair: Pair; zh: boolean}) {
+function RouteGeometry({ route, zh }: {route: Pair | Escape; zh: boolean}) {
+  const bga = 'balls' in route;
+  const pads = bga ? route.geometry?.pads : undefined;
+  const [zoom, focus] = useState(false);
   const [layer, select] = useState('');
-  const data = pair.geometry;
+  const data = route.geometry;
   if (!data?.segments.length) return null;
-  const points = data.segments.flatMap(([, , a, b]) => [a, b]);
-  const margin = Math.max(0.75, pair.width, ...data.vias.map(([, , size])=>size));
+  const points = zoom && pads?.length ? pads.map(([,p])=>p) :
+    [...data.segments.flatMap(([, , a, b]) => [a, b]), ...(pads?.map(([,p])=>p) ?? [])];
+  const margin = Math.max(0.75, route.width, ...data.vias.map(([, , size])=>size));
   const bounds = [0, 1].map(k => {
     const values = points.map(p => p[k]);
     const start = Math.min(...values) - margin;
@@ -86,21 +104,33 @@ function PairGeometry({ pair, zh }: {pair: Pair; zh: boolean}) {
   const [[x, width], [y, height]] = bounds;
   return <figure className="my-2">
     <figcaption className="flex flex-wrap items-center gap-2 text-slate-300">
-      {zh ? '差分走线与通孔' : 'Pair tracks and through vias'}
+      {bga ? (zh ? '焊球引出与通孔' : 'Breakout and vias') : (zh ? '差分走线与通孔' : 'Pair tracks and through vias')}
       <select className="bg-slate-950 p-1 rounded" value={layer} onChange={e=>select(e.target.value)}
-        aria-label={zh ? '差分路径铜层' : 'Pair trace layer'}>
+        aria-label={bga ? (zh ? '扇出路径铜层' : 'Escape trace layer') : (zh ? '差分路径铜层' : 'Pair trace layer')}>
         <option value="">{zh ? '叠加各层' : 'All layers'}</option>
-        {[...new Set(pair.layers)].map(l=><option key={l}>{l}</option>)}
+        {[...new Set(route.layers)].map(l=><option key={l}>{l}</option>)}
       </select>
+      {!!pads?.length && <button className="rounded border border-slate-700 px-2" onClick={()=>focus(!zoom)}>
+        {zoom ? (zh?'显示全程':'Full route') : (zh?'放大球阵':'Zoom to balls')}
+      </button>}
     </figcaption>
-    <svg viewBox={[x, y, width, height].join(' ')} role="img" aria-label={pair.nets.join(' / ')}
+    <svg viewBox={[x, y, width, height].join(' ')} role="img" aria-label={route.nets.join(' / ')}
       className="w-full rounded bg-slate-950 mt-1" style={{height: Math.max(92, Math.min(250, 420*height/width))}}>
+      {data.obstacles?.map(([[x,y],[u,v],r],i) => x===u && y===v ?
+        <circle key={i} cx={x} cy={y} r={r} fill="#9f4548"/> :
+        <line key={i} x1={x} y1={y} x2={u} y2={v} stroke="#9f4548" strokeWidth={2*r} strokeLinecap="round"/>)}
+      {bga && (!layer || layer===route.layers[0]) && pads?.map(([ball,[x,y],r])=>{
+        const i=route.balls.indexOf(ball);
+        return <circle key={ball} cx={x} cy={y} r={r} fill={colors[i] ?? '#475569'}>
+          <title>{route.ref}.{ball} {route.nets[i]}</title>
+        </circle>;
+      })}
       {data.segments.map(([i,l,a,b],k) => (!layer || layer===l) &&
-        <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={colors[i]} strokeWidth={pair.width} strokeLinecap="round">
-          <title>{pair.nets[i]} · {l}</title>
+        <line key={k} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={colors[i]} strokeWidth={route.width} strokeLinecap="round">
+          <title>{route.nets[i]} · {l}</title>
         </line>)}
       {data.vias.map(([i,[x,y],size,drill],k)=><g key={k}>
-        <title>{pair.nets[i]} · Ø{size} / Ø{drill} mm</title>
+        <title>{route.nets[i]} · Ø{size} / Ø{drill} mm</title>
         <circle cx={x} cy={y} r={size/2} fill={colors[i]} />
         <circle cx={x} cy={y} r={drill/2} fill="#020617" />
       </g>)}
@@ -108,10 +138,10 @@ function PairGeometry({ pair, zh }: {pair: Pair; zh: boolean}) {
   </figure>;
 }
 
-export function RoutingReview({ zh, routing, pair, tuning, signals }: {
-  zh: boolean; routing?: Routing; pair?: Pair; tuning?: Tuning; signals?: Signal[];
+export function RoutingReview({ zh, routing, pair, escape, tuning, signals }: {
+  zh: boolean; routing?: Routing; pair?: Pair; escape?: Escape; tuning?: Tuning; signals?: Signal[];
 }) {
-  if (!routing && !pair && !tuning && !signals?.length) return null;
+  if (!routing && !pair && !escape && !tuning && !signals?.length) return null;
   const t = (cn: string, en: string) => zh ? cn : en;
   const fmt = (v: number | null) => v == null ? t('无法核实', 'unknown') : Number(v.toFixed(4));
   const point = (p: Point) => '(' + p.map(fmt).join(', ') + ') mm';
@@ -136,10 +166,30 @@ export function RoutingReview({ zh, routing, pair, tuning, signals }: {
       <p>{t('线宽', 'Width')} {fmt(pair.width)} mm · {t('边间距', 'Edge gap')} {fmt(pair.gap)} mm</p>
       <p>{t('主干中心线', 'Trunk centerline')} {fmt(pair.coupledMm)} mm · {t('最小边间距', 'Min gap')} {fmt(pair.minGapMm)} mm</p>
       <p>{t('转弯', 'Turns')} {pair.turns} · {t('成对过孔', 'Via pairs')} {pair.viaPairs} · {t('同步加长', 'Added per trace')} {fmt(pair.extraMm)} mm</p>
-      <PairGeometry pair={pair} zh={zh}/>
+      {pair.detour && <>
+        <p>{t('单层避障', 'Single-layer detour')} · {t('步长', 'Step')} {fmt(pair.detour.step)} mm · {t('偏移上限','Max offset')} {fmt(pair.detour.maxOffset)} mm</p>
+        <p>{t('障碍间距要求','Required clearance')} {fmt(pair.detour.clearance)} mm
+          {pair.detour.observedMm != null && <> · {t('估算最小值','Est. minimum')} {fmt(pair.detour.observedMm)} mm</>}</p>
+        <p className="text-slate-400">{t('红色为邻近焊盘、孔和直线的估算边界。请另查板边、弧线、禁布区及铜区。',
+          'Red shows estimated bounds of nearby pads, holes and traces. Check edges, arcs, keepouts and pours separately.')}</p>
+      </>}
+      <RouteGeometry route={pair} zh={zh}/>
       {pair.nets.map((n,i)=><p key={n} style={{color: colors[i]}}>{n} · {fmt(pair.lengthsMm[i])} mm</p>)}
       <p>ΔL {fmt(pair.deltaMm)} mm</p>
       <p>{pair.verified ? t('已回读几何并通过整板 DRC，未验证阻抗。', 'Geometry read back and board DRC clean. Impedance unverified.')
+        : t('整板检查未通过，请查看 DRC。', 'Board checks failed. See DRC.')}</p>
+    </section>}
+    {escape && <section className="rounded border border-slate-700 p-2">
+      <strong className={escape.verified ? 'text-teal-200' : 'text-rose-300'}>
+        {t('BGA 扇出', 'BGA fanout')} · {escape.ref} · {escape.layers.join(' / ')}
+      </strong>
+      <p>{t('球距','Pitch')} {fmt(escape.pitchMm)} mm · {t('线宽','Width')} {fmt(escape.width)} mm · {t('设定间距','Requested clearance')} {fmt(escape.clearance)} mm</p>
+      <p>{t('通孔','Through vias')} × {escape.viaCount} · Ø{fmt(escape.viaSize)} / Ø{fmt(escape.drill)} mm</p>
+      <RouteGeometry route={escape} zh={zh}/>
+      {escape.nets.map((n,i)=><p key={n} style={{color: colors[i]}}>
+        {escape.ref}.{escape.balls[i]} → {escape.targets[i]} · {n} · {fmt(escape.lengthsMm[i])} mm
+      </p>)}
+      <p>{escape.verified ? t('走线与过孔已回读，整板 DRC 通过。长度不含孔筒。','Tracks and vias read back. Board DRC clean. Lengths exclude via barrels.')
         : t('整板检查未通过，请查看 DRC。', 'Board checks failed. See DRC.')}</p>
     </section>}
     {tuning && <section className="rounded border border-slate-700 p-2">

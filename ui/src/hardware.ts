@@ -269,14 +269,18 @@ export function placementPlan(anchors: string, from: string, to: string, distanc
   };
 }
 
-export function differentialPlan(positive: string, negative: string, layer: string, width: string, gap: string, delta: string) {
+export function differentialPlan(positive: string, negative: string, layer: string, width: string, gap: string, delta: string, search?: [string,string,string]) {
   const nets = [positive.trim(), negative.trim()];
   const decimal = (v: string) => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(v) && Number.isFinite(Number(v));
   if (nets.some(n => !n || n.length > 128) || nets[0] === nets[1] || !['F.Cu', 'B.Cu'].includes(layer)
     || ![width, gap].every(v => decimal(v) && Number(v) >= 0.01 && Number(v) <= 10)
     || !decimal(delta) || Number(delta) > 1e9) return;
+  const [step,maxOffset,clearance] = (search ?? []).map(Number);
+  if (search && (!search.every(decimal) || step < Number(width)+Number(gap) || step > 20 ||
+      maxOffset < step || maxOffset > 32*step || clearance < 0.01 || clearance > 10)) return;
   return {
-    routePair: { nets, layer, width: Number(width), gap: Number(gap) },
+    routePair: { nets, layer, width: Number(width), gap: Number(gap),
+      ...(search ? { detour: { step, maxOffset, clearance } } : {}) },
     constraints: { matchGroups: [{ nets, maxDeltaMm: Number(delta) }] },
   };
 }
@@ -289,4 +293,17 @@ export function tuningPlan(names: string, target: string, bends: string, reverse
     nets.some(n => n.length > 128) || flip.some(n => !nets.includes(n)) || !/^[1-8]$/.test(bends) ||
     (target && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(target) || Number(target) <= 0 || Number(target) > 10000))) return;
   return { tuneGroup: { nets, bends: Number(bends), reverse: flip, ...(target ? { targetMm: Number(target) } : {}) } };
+}
+
+export function escapePlan(reference: string, names: string, layer: string, line: string, gap: string, size: string, drill: string) {
+  const ref = reference.trim();
+  const balls = names.split(/[,，\s]+/).filter(Boolean);
+  const dims = [line, gap, size, drill];
+  const [width, clearance, diameter, hole] = dims.map(Number);
+  if (!ref || balls.length < 1 || balls.length > 16 || new Set(balls).size !== balls.length ||
+      balls.some(b => b.length > 32) || !/^(?:[FB]|In[1-9]\d?)\.Cu$/.test(layer) ||
+      dims.some(n => !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(n)) ||
+      width < 0.01 || width > 5 || clearance < 0.01 || clearance > 5 ||
+      hole < 0.05 || hole > 5 || diameter < hole + 0.01 || diameter > 10) return;
+  return { escapeBga: { ref, balls, layer, width, clearance, via: { size: diameter, drill: hole } } };
 }
