@@ -1,8 +1,18 @@
 ---
 name: mechanical-design
-description: 从已有 KiCad PCB 设计独立外壳，核对板框、装配净空、支柱、开孔和试装条件。
+description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装配间隙、板框、模型覆盖和试装条件。
 ---
 # 机械结构
+
+## 独立零件与静态装配
+
+- 明确外观意图、固定尺寸、可调尺寸、材料、工艺和装配顺序。把未提供的公差、打印收缩、刀具半径和紧固件空间列为待确认项。
+- 用 hardware_query 的 solid_example 获取底板与阶梯销示例。用 solid 提交 plan，检查通过后给用户完整的 plan JSON，供粘贴到「SolidCraft · 零件与装配」。不代为保存，不传原生指令或文件路径作为特征。
+- plan 含 clearance 和按父级在前排序的 parts。每件指定 name、相对父级原点的 at、可选 parent、绕局部 Z 的 turn 角度和 features。首个建实体的 op 为 new，其后为 join 或 cut。支持 box、cylinder、extrude、revolve、fillet、chamfer。旋转截面坐标为半径和高度，拉伸草图在 XY 面。尺寸用 mm，角度用度。
+- 联查 PCBA 时先 inspect，solid 请求同时带 path 和 revision，提醒用户勾选联查同一 PCB。以板框左上角底面为原点，向右 +X，向下 −Y，向上 +Z。检查 coverage.missing、各对 gap 和 minimum、干涉体积 overlap。披露未建模部件。不得通过取消联查、调低间隙或忽略缺失模型宣称满足装配要求。
+- 说明 assembly.step 仅含机械零件。核实基准、方向、材料配合、运动轨迹和实物试装，分开报告已测量结果和工程判断。
+
+## PCB 外壳流程
 - 已有板只做结构时，使用 hardware-enclosure 交稿。新建整板先提交 hardware-edit，获批后以新版 PCB 为基线另行提交外壳。禁止修改源板、替用户保存或打包 ZIP。
 - 先用 hardware_query 的 discover 确认当前工作树中的目标工程，再用 mechanical 传 path，取得 revision、board、plan 和 issues。每次最多 40 个器件，通过 offset 翻页，后续请求带上完整 revision。板框支持 gr_rect 、正交 gr_poly 或首尾相接的正交 gr_line。
 - 未提供工具时，使用用户从「硬件 → 结构 → 请员工设计」插入的路径、版本、参数和板数据。信息不足时索取缺失数据，不猜测版本或实测高度。
