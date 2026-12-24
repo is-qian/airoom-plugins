@@ -12,5 +12,6 @@ description: 检查布线约束、回流路径、过孔与未连接网络。
 - stackup 写操作放在 board 首项。用 netclass、rule 设置规则，corridor 测通道，check 试算走线和过孔，铺铜后 refill。plan.constraints 支持按完整 PCB 网络名填 minWidth、maxLength、maxVias 和 matchLength，例如 {"matchLength":[["/DP","/DM",0.1]]}。长度为网络直线段总和，不能代替差分对耦合、分支路径或过孔时延验证。
 - 局部 route 的 extra 配合 bends（1 至 8）生成交替 45° 蛇形折线。核对几何回读与 DRC，未通过不得声称布通。
 - 自动布线返回 blocked 时先读 routing.failures。按 operation、net、frontier、blockers 定位阻挡或时间预算问题，保留原板厂间距。按建议分批、调整布局或测量通道，重新运行完整计划。
-- 用 native_example 的 index 3 查看差分测试板。plan.routePair 在 board 操作后按实际焊盘生成外层直通差分对，仅限两个未布线的双焊盘网络。按叠层和板厂数据填写 width、gap，回读 pair 和 DRC。测试板尺寸不可直接当成 USB 阻抗设计。
+- 用 native_example 的 index 3 查看直通差分对，index 4 查看换层及同步调长。plan.routePair 仅用于未布线的双焊盘网络对。按叠层和板厂数据设置 width、gap、通孔及延时。guide 给主干中心点，转弯不超过 45°，只在直段用 via 换层。tune 同步加长两线，不能消除已有长度差。核对 lengthsMm、minGapMm、整板 DRC 和 status，禁止从样板推断阻抗。
+- 多条独立双焊盘网络用 {"describe":"tuneGroup"} 查询。已有板上给出 2–8 个网络及 bends，默认对齐最长线。reverse 指定翻转首弯的网络。复核每网调长前后长度、冲突和约束。差分对不得用独立等长替代耦合控制。
 - 通过 {"describe":"constraints"} 查询 matchGroups 和 returnPaths。只用有依据的分层 psPerMm 和 viaPs。核对最大长度差、估算时延差、参考层铺铜缺口及回流通孔位置。先重新铺铜，孔边避让区需人工复核，未检查项不得写成通过。
