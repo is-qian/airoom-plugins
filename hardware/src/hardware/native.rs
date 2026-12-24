@@ -5,10 +5,28 @@ pub(super) fn example(index: usize) -> Result<Value> {
     let mut plan: Value = serde_json::from_str(match index {
         0 | 2 => include_str!("native-example.json"),
         1 => include_str!("native-planning.json"),
-        3 | 4 | 6 => include_str!("native-pair.json"),
+        3 | 4 | 6 | 7 => include_str!("native-pair.json"),
         5 => return routing::Escape::example(),
         _ => return Err(invalid("Unknown native example")),
     })?;
+    if index == 7 {
+        plan["create"]["name"] = json!("LocalCoupon");
+        plan.as_object_mut().unwrap().remove("routePair");
+        plan.as_object_mut().unwrap().remove("constraints");
+        plan["plan_apply"]["title"] = json!("Independent routing coupon");
+        plan["board"].as_array_mut().unwrap().push(json!({"route":["/DATA1","/DATA2"],"atomic":true,"layers":["F.Cu"],"width":0.2,"vias":false}));
+        for block in plan["plan_apply"]["blocks"].as_array_mut().unwrap() {
+            for (i, label) in block["labels"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .enumerate()
+            {
+                label["net"] = json!(format!("DATA{}", i + 1));
+            }
+        }
+        plan["expect"] = json!({"DATA1":["R1.1","R2.1"],"DATA2":["R1.2","R2.2"]});
+    }
     if index == 6 {
         plan["create"]["name"] = json!("ObstacleCoupon");
         plan["board"].as_array_mut().unwrap().extend([
@@ -196,6 +214,17 @@ pub(super) async fn run(
     }
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    if plan.get("optimizeLocal").is_some()
+        && plan
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|k| !matches!(k.as_str(), "optimizeLocal" | "constraints" | "expect"))
+    {
+        return Err(invalid(
+            "Use optimizeLocal alone on a saved board with optional constraints and expect",
+        ));
+    }
     if plan.get("tuneGroup").is_some()
         && plan
             .as_object()
@@ -224,6 +253,11 @@ pub(super) async fn run(
         return Err(invalid("Do not mix routing with read-only previews"));
     }
     if plan.get("describe").is_some() {
+        if plan["describe"] == "optimizeLocal" {
+            return Ok(
+                json!({"optimizeLocal":{"ref":"R2","nets":["/DATA1","/DATA2"],"radius":4,"step":0.5,"clearance":0.25},"scope":"One unlocked SMD part. List all its independent two-pad nets, same layer and width. No differential pairs or tuned buses. Grid search up to 16 steps, radius ≤ 10 mm. Clearance screens moving pads. Native routing uses board rules. Requires shorter total tracks and clean DRC."}),
+            );
+        }
         if plan["describe"] == "escapeBga" {
             return Ok(
                 json!({"escapeBga":example(5)?["escapeBga"],"scope":"Select 1–16 distinct circular BGA pads on a square grid. Two unrouted pads per net. Through via at a half-pitch diagonal, then route on a different copper layer to the other pad. Dimensions in mm. Review the whole board DRC."}),
@@ -302,6 +336,23 @@ pub(super) async fn run(
         plan
     };
     let mut first = plan.clone();
+    let local = if let Some(spec) = first.as_object_mut().unwrap().remove("optimizeLocal") {
+        let old = original.as_ref().ok_or_else(sexpr::bad)?;
+        let candidate = routing::Local::prepare(old, spec)?;
+        let pre = report(old, Action::Drc).await?;
+        if pre["total"] != 0
+            || pre["schematic_parity_checked"] != true
+            || pre["skippedLibraries"] != 0
+        {
+            return Err(invalid(
+                "Local optimization requires a clean source DRC with schematic parity",
+            ));
+        }
+        first["board"] = candidate.operations.clone();
+        Some(candidate)
+    } else {
+        None
+    };
     let tuning = if let Some(spec) = first.as_object_mut().unwrap().remove("tuneGroup") {
         let batch = tuning::Batch::prepare(original.as_ref().ok_or_else(sexpr::bad)?, spec)?;
         first["board"] = batch.operations();
@@ -363,6 +414,7 @@ pub(super) async fn run(
     }
     let inspection = original.is_some()
         && routed.is_none()
+        && local.is_none()
         && tuning.is_none()
         && engine["board"]["stackupEdit"]["changed"] != true
         && !["board", "schematic"].iter().any(|k| {
@@ -454,7 +506,7 @@ pub(super) async fn run(
         result["nets"] = nets["nets"].clone();
         result["erc"] = erc;
     }
-    if d.board.is_none() && (routed.is_some() || tuning.is_some()) {
+    if d.board.is_none() && (routed.is_some() || local.is_some() || tuning.is_some()) {
         return Err(invalid("Missing saved board for routing verification"));
     }
     if d.board.is_some() {
@@ -463,6 +515,10 @@ pub(super) async fn run(
         let clean = result["drc"]["total"] == 0
             && result["drc"]["schematic_parity_checked"] == true
             && result["drc"]["skippedLibraries"] == 0;
+        if let Some(candidate) = local {
+            result["local"] =
+                candidate.verify(original.as_ref().ok_or_else(sexpr::bad)?, &d, clean)?;
+        }
         if let Some(batch) = tuning {
             result["tuning"] = batch.verify(&d)?;
             result["tuning"]["verified"] = json!(clean);
@@ -521,6 +577,7 @@ pub(super) async fn run(
         && result["drc"]["errors"] != 0;
     let blocked = signal_errors
         || result[route_key]["verified"] == false
+        || result["local"]["verified"] == false
         || result["tuning"]["verified"] == false
         || result["intent"]["matched"] == false
         || result["pcb"]["total"].as_u64().unwrap_or_default() > 0;

@@ -1600,3 +1600,59 @@ async fn pair_detour_avoids_mounting_hole() {
     assert_eq!(run(plan).await.unwrap()["status"], "blocked");
     assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn local_reroute_checks_scope_constraints_and_source_revision() {
+    let ws = tempfile::tempdir().unwrap();
+    let run = |v| query(ws.path(), request(v), false);
+    let mut plan = native::example(7).unwrap();
+    let mut second = plan["plan_apply"]["blocks"].clone();
+    for (i, block) in second.as_array_mut().unwrap().iter_mut().enumerate() {
+        block["title"] = json!(format!("Fixed{i}"));
+        block["parts"][0]["ref"] = json!(format!("R{}", i + 3));
+        for (j, label) in block["labels"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            label["pin"] = json!(format!("R{}.{}", i + 3, j + 1));
+            label["net"] = json!(format!("FIX{j}"));
+        }
+    }
+    plan["plan_apply"]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .extend(second.as_array().unwrap().clone());
+    plan["board"].as_array_mut().unwrap().extend([
+        json!({"move":"R3","to":[108,123],"rot":90}),
+        json!({"move":"R4","to":[137,123],"rot":90}),
+        json!({"route":["/FIX0","/FIX1"],"atomic":true,"layers":["F.Cu"],"width":0.2,"vias":false}),
+    ]);
+    plan.as_object_mut().unwrap().remove("expect");
+    let initial = run(json!({"action":"native","plan":plan})).await.unwrap();
+    assert_eq!(initial["drc"]["total"], 0);
+    run(json!({"action":"publish","proposal":initial["proposal"]}))
+        .await
+        .unwrap();
+    let inspect = json!({"action":"inspect","path":initial["project"]});
+    let rev = run(inspect.clone()).await.unwrap()["revision"].clone();
+    let mut r = json!({"action":"native","path":initial["project"],"revision":rev,"plan":{"optimizeLocal":{
+        "ref":"R2","nets":["/DATA1","/DATA2"],"step":0.5,"radius":4,"clearance":0.25},"constraints":{"fixed":["R1","R3","R4"]}}});
+    let out = run(r.clone()).await.unwrap();
+    assert_eq!(out["local"]["savedMm"], 8.);
+    assert_eq!(out["local"]["to"], json!([133., 115.]));
+    assert_eq!(out["local"]["verified"], true);
+    assert_eq!(out["pcb"]["segments"], 4);
+    run(json!({"action":"discard","proposal":out["proposal"]}))
+        .await
+        .unwrap();
+    r["plan"]["constraints"]["fixed"] = json!(["R2"]);
+    let blocked = run(r.clone()).await.unwrap();
+    assert_eq!(blocked["status"], "blocked");
+    assert!(blocked.get("proposal").is_none());
+    r["plan"]["optimizeLocal"]["nets"] = json!(["/DATA1"]);
+    assert!(run(r).await.is_err());
+    assert_eq!(run(inspect).await.unwrap()["revision"], rev);
+}

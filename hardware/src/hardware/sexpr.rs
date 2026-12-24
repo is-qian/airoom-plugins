@@ -1,5 +1,5 @@
 use super::*;
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct Node<'a> {
     pub(super) values: Vec<&'a str>,
     pub(super) children: Vec<Node<'a>>,
