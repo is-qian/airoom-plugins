@@ -187,6 +187,17 @@ pub(super) async fn run(
     }
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    if plan.get("tuneGroup").is_some()
+        && plan
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|k| !matches!(k.as_str(), "tuneGroup" | "constraints" | "expect"))
+    {
+        return Err(invalid(
+            "Use tuneGroup alone on a saved board, optionally with constraints and expect",
+        ));
+    }
     if plan.get("routePair").is_some()
         && (["describe", "audit", "pins", "plan_check"]
             .iter()
@@ -199,6 +210,11 @@ pub(super) async fn run(
         return Err(invalid("Do not mix routePair with read-only previews"));
     }
     if plan.get("describe").is_some() {
+        if plan["describe"] == "tuneGroup" {
+            return Ok(
+                json!({"tuneGroup":{"nets":["/D0","/D1","/D2"],"bends":2,"reverse":["/D1"]},"scope":"Saved board only. Lengthen 2–8 two-pad nets to longest or targetMm, 1–8 bends. Optional segments maps net name to segment UUID. reverse flips the first bend. No differential coupling control."}),
+            );
+        }
         if plan["describe"] == "routePair" {
             return Ok(
                 json!({"routePair":example(4)?["routePair"],"scope":"Two unrouted pads per net. Omit guide for parallel or perpendicular rows. Up to 32 guide points in board mm, turns up to 45 degrees. Paired through vias on straight runs only. Optional tune adds signed extra mm to both traces. Width and edge gap in mm. Requires clean board DRC and parity."}),
@@ -266,6 +282,13 @@ pub(super) async fn run(
         plan
     };
     let mut first = plan.clone();
+    let tuning = if let Some(spec) = first.as_object_mut().unwrap().remove("tuneGroup") {
+        let batch = tuning::Batch::prepare(original.as_ref().ok_or_else(sexpr::bad)?, spec)?;
+        first["board"] = batch.operations();
+        Some(batch)
+    } else {
+        None
+    };
     let pair = first
         .as_object_mut()
         .unwrap()
@@ -309,6 +332,7 @@ pub(super) async fn run(
     }
     let inspection = original.is_some()
         && pair_plan.is_none()
+        && tuning.is_none()
         && engine["board"]["stackupEdit"]["changed"] != true
         && !["board", "schematic"].iter().any(|k| {
             engine[*k]["saved"].is_string()
@@ -399,7 +423,7 @@ pub(super) async fn run(
         result["nets"] = nets["nets"].clone();
         result["erc"] = erc;
     }
-    if d.board.is_none() && pair_plan.is_some() {
+    if d.board.is_none() && (pair_plan.is_some() || tuning.is_some()) {
         return Err(invalid("Missing saved board for routing verification"));
     }
     if d.board.is_some() {
@@ -408,6 +432,10 @@ pub(super) async fn run(
         let clean = result["drc"]["total"] == 0
             && result["drc"]["schematic_parity_checked"] == true
             && result["drc"]["skippedLibraries"] == 0;
+        if let Some(batch) = tuning {
+            result["tuning"] = batch.verify(&d)?;
+            result["tuning"]["verified"] = json!(clean);
+        }
         if let Some(mut generated) = pair_plan {
             generated.verify(&d)?;
             if agent {
@@ -462,6 +490,7 @@ pub(super) async fn run(
         && result["drc"]["errors"] != 0;
     let blocked = signal_errors
         || result["pair"]["verified"] == false
+        || result["tuning"]["verified"] == false
         || result["intent"]["matched"] == false
         || result["pcb"]["total"].as_u64().unwrap_or_default() > 0;
     if blocked {

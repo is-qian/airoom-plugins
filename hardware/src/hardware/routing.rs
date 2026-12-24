@@ -61,6 +61,7 @@ pub(super) fn failures(engine: &Value) -> Option<Value> {
 }
 
 mod path;
+pub(super) use path::separation;
 
 type Point = [f64; 2];
 const EPS: f64 = 0.000002;

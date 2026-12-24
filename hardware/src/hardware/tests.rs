@@ -1494,3 +1494,42 @@ async fn pair_layers_tuning_and_corner_skew() {
     assert!(skew["pair"]["deltaMm"].as_f64().unwrap() > 0.74);
     assert!(skew.get("proposal").is_none());
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn tune_saved_group_and_reject_crossing() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let mut plan = native::example(3).unwrap();
+    plan.as_object_mut().unwrap().remove("routePair");
+    plan["board"].as_array_mut().unwrap().push(json!({"add":[
+        {"track":{"net":"/USB_DP","from":[108,115.9125],"to":[137,115.9125],"width":0.2,"layer":"F.Cu"}},
+        {"track":{"net":"/USB_DM","from":[108,114.0875],"to":[137,114.0875],"width":0.2,"layer":"F.Cu"}}
+    ]}));
+    let run = |v| query(root, request(v), false);
+    let b = run(json!({"action":"native","plan":plan})).await.unwrap();
+    let path = &b["project"];
+    run(json!({"action":"publish","proposal":b["proposal"]}))
+        .await
+        .unwrap();
+    let inspect = json!({"action":"inspect","path":path});
+    let revision = run(inspect.clone()).await.unwrap()["revision"].clone();
+    let mut req = json!({"action":"native","path":path,"revision":revision,"plan":{"tuneGroup":{
+        "nets":["/USB_DP","/USB_DM"],"reverse":["/USB_DM"],"bends":1,"targetMm":30}}});
+    let good = run(req.clone()).await.unwrap();
+    assert_eq!(good["tuning"]["verified"], true);
+    for row in good["tuning"]["members"].as_array().unwrap() {
+        assert_eq!(row["beforeMm"], 29.);
+        assert!((row["afterMm"].as_f64().unwrap() - 30.).abs() < 1e-5);
+    }
+    run(json!({"action":"discard","proposal":good["proposal"]}))
+        .await
+        .unwrap();
+    req["plan"]["tuneGroup"]["reverse"] = json!(["/USB_DP"]);
+    let bad = run(req.clone()).await.unwrap();
+    assert_eq!(bad["status"], "blocked");
+    assert!(bad.get("proposal").is_none());
+    req["plan"]["tuneGroup"]["targetMm"] = json!(28);
+    assert!(run(req).await.is_err());
+    assert_eq!(run(inspect).await.unwrap()["revision"], revision);
+}
