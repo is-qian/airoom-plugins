@@ -25,6 +25,7 @@ struct Part {
     turn: Option<f64>,
     mate: Option<Mate>,
     features: Vec<Feature>,
+    process: Option<tooling::Process>,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +288,13 @@ fn compile(plan: &Value) -> Result<Vec<Value>> {
                 "Face contact requires above/below, zero offset and zero minimum clearance",
             ));
         }
+        if p.process.as_ref().is_some_and(|v| {
+            !v.valid() || matches!(p.features.first(), Some(Feature::Fastener { .. }))
+        }) {
+            return Err(invalid(
+                "Check process limits. Select a custom part, not purchased hardware",
+            ));
+        }
         p.check_pose(
             a.parts[..scripts.len()]
                 .iter()
@@ -377,6 +385,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     };
     let mut paths = vec!["assembly.step".to_owned(), "assembly.json".to_owned()];
     let mut drawings = vec![];
+    let mut process = vec![];
     for (i, script) in scripts.iter().enumerate() {
         let stem = format!("part{}", i + 1);
         let input = format!("{stem}.json");
@@ -427,6 +436,9 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
             &format!("SolidCraft {stem} readback"),
         )
         .await?;
+        if !part["process"].is_null() {
+            process.push(tooling::inspect(&exe, dir, &stem, part).await?);
+        }
     }
     fs::write(dir.join("job.json"), serde_json::to_vec(&job)?)?;
     invoke(
@@ -443,6 +455,9 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         }
         report["revision"] = json!(rev);
         report["coverage"] = job["coverage"].clone();
+    }
+    if !process.is_empty() {
+        report["process"] = json!(process);
     }
     if !drawings.is_empty() {
         report["drawings"] = json!(drawings);
@@ -767,6 +782,7 @@ mod tests {
             )
         };
         let mut plan = joint(true);
+        plan["parts"][0]["process"] = json!({"kind":"sheet","thickness":4});
         plan["parts"].as_array_mut().unwrap().push(json!({"name":"Nut","at":[45,9,0],"features":[{"kind":"fastener","family":"hex_nut","size":"M3"}]}));
         let mut copy = plan["parts"][2].clone();
         copy["name"] = json!("Spare");
@@ -775,6 +791,8 @@ mod tests {
         plan["parts"].as_array_mut().unwrap().push(copy);
         let ok = preview(plan.clone(), false).await.unwrap();
         assert_eq!(ok["status"], "clear");
+        assert_eq!(ok["process"][0]["status"], "screened");
+        assert_eq!(ok["process"][0]["blank"], json!([32., 18.]));
         assert_eq!(ok["hardware"][1]["quantity"], 2);
         assert_eq!(ok["checks"][0]["fit"]["measured"], json!([0.4, 0.55]));
         assert_eq!(ok["drawings"][0]["dimensions"], 4);
@@ -803,6 +821,43 @@ mod tests {
             let report = preview(p, false).await.unwrap();
             assert_eq!(report["checks"][0]["fit"]["status"], status);
             assert!(report.get("proposal").is_none());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_process_reports_are_separate_from_assembly_pose() {
+        let ws = tempfile::tempdir().unwrap();
+        let mut plan = joint(false);
+        plan["parts"].as_array_mut().unwrap().truncate(1);
+        plan["drawings"] = json!(false);
+        plan["parts"][0]["turn"] = json!(90);
+        for (settings, expected) in [
+            (json!({"kind":"print","angle":45}), "screened"),
+            (
+                json!({"kind":"cnc","radius":1.5,"wall":1.5,"ratio":5}),
+                "screened",
+            ),
+            (json!({"kind":"sheet","thickness":2.5}), "review"),
+        ] {
+            plan["parts"][0]["process"] = settings;
+            let r = query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                true,
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["process"][0]["status"], expected, "{}", r["process"]);
+            assert!(r.get("proposal").is_none());
+        }
+        for bad in [
+            json!({"kind":"print","angle":91}),
+            json!({"kind":"sheet","thickness":0}),
+            json!({"kind":"cnc","radius":1,"wall":-1,"ratio":5}),
+        ] {
+            plan["parts"][0]["process"] = bad;
+            assert!(compile(&plan).is_err());
         }
     }
 }
