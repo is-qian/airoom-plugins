@@ -95,3 +95,27 @@ test('process inputs must include numeric limits',()=>{
     assert.equal(solidPlan(JSON.stringify(plan)),undefined);
   }
 });
+
+import {corners,edgeAngle,setCorner} from '../src/solid.ts';
+test('tangent corners trim both incident edges and follow vertex edits',()=>{
+  const f=setCorner(rectangle(),0,'radius',4);
+  assert.deepEqual(corners(f)[0],{start:[0,4],end:[4,0],ccw:true,trim:4,radius:4});
+  assert.equal(setCorner(f,3,'radius',14),undefined);
+  assert.equal(setCorner(f,1,'radius',-1),undefined);
+  assert.equal(movePoint(f,3,[0,3]),undefined);
+  assert.equal(editVertex(f,0,false),undefined);
+  assert.deepEqual(setCorner(f,0,'radius').dimensions,[]);
+  assert.deepEqual(rectangle().points[0],[0,0]);
+});
+
+test('angled edges keep length, respect locks and propagate on drag',()=>{
+  const f=setCorner(rectangle(),0,'angle',22.5);
+  assert.ok(Math.abs(edgeAngle(f,0)-22.5)<1e-8);
+  assert.ok(Math.abs(Math.hypot(...f.points[1])-32)<1e-8);
+  const g=movePoint(f,0,[1,2]);
+  assert.ok(Math.abs(edgeAngle(g,0)-22.5)<1e-8);
+  assert.equal(setDimension(g,0,'dy',0),undefined);
+  assert.equal(setCorner(setDimension(rectangle(),0,'dy',0),0,'angle',45),undefined);
+  assert.equal(setCorner(f,0,'angle',361),undefined);
+  assert.deepEqual(setCorner(f,0,'angle').dimensions,[]);
+});

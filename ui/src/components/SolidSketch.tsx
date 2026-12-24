@@ -1,5 +1,5 @@
 import {useState, useId, type PointerEvent} from 'react';
-import {editVertex,movePoint,profile,setDimension,type Mate,type Piece,type Plan,type Profile,type XY} from '../solid';
+import {corners,edgeAngle,setCorner,editVertex,movePoint,profile,setDimension,type Mate,type Piece,type Plan,type Profile,type XY} from '../solid';
 
 const field='rounded border border-slate-700 bg-slate-950 text-slate-100 min-w-0 w-full p-1.5';
 const btn='rounded border border-slate-700 px-2 py-1 hover:border-teal-400 disabled:opacity-40 cursor-pointer';
@@ -49,7 +49,12 @@ function Canvas({f,zh,commit}:{f:Profile; zh:boolean; commit:(v:Profile)=>void})
   const scale=Math.min(318/Math.max(.1,right-left),158/Math.max(.1,top-bottom));
   const ox=200-(right+left)/2*scale,oy=113+(top+bottom)/2*scale;
   const screen=([x,y]:XY)=>[ox+x*scale,oy-y*scale];
-  const pts=(drag?.draft??f).points.map(screen);
+  const draft=drag?.draft??f;
+  const pts=draft.points.map(screen);
+  const arcs=corners(draft);
+  const outline=arcs && arcs.map(({start,end,radius,ccw},k)=>
+    (k?'L':'M')+screen(start)+(radius?'A'+radius*scale+' '+radius*scale+' 0 0 '+(ccw?0:1)+' '+screen(end):'')).join(' ')+'Z';
+  const angle=d?.angle??edgeAngle(f,i);
   const [u,v]=pts[i], [s,t]=pts[j];
   const pitch=step*scale*Math.max(1,Math.ceil(12/(step*scale)));
   function apply(next?:Profile){
@@ -81,8 +86,13 @@ function Canvas({f,zh,commit}:{f:Profile; zh:boolean; commit:(v:Profile)=>void})
         <path d={'M'+pitch+' 0H0V'+pitch} stroke="#203145" fill="none"/></pattern></defs>
       <rect width="400" height="226" fill={'url(#'+grid+')'}/>
       <path d={'M0 '+oy+'H400M'+ox+' 0V226'} stroke="#526782" strokeDasharray="4 3"/>
-      <polygon points={pts.join(' ')} fill="#14b8a626" stroke="#5eead4" strokeWidth="1.7"/>
-      <path d={'M'+u+' '+v+'L'+s+' '+t} stroke="#fbbf24" strokeWidth="3"/>
+      <polygon points={pts.join(' ')} fill="none" stroke={arcs?'#64748b':'#f43f5e'} strokeDasharray="3 3"/>
+      {arcs && <>
+        <path d={outline} fill="#14b8a626" stroke="#5eead4" strokeWidth="1.7"/>
+        <path d={'M'+screen(arcs[i].end)+'L'+screen(arcs[j].start)} stroke="#fbbf24" strokeWidth="3"/>
+        {arcs[i].radius>0 && [arcs[i].start,arcs[i].end].map((p,k)=>
+          <circle key={k} cx={screen(p)[0]} cy={screen(p)[1]} r="3" fill="#fbbf24"/>)}
+      </>}
       <g fill="#cbd5e1" fontSize="12" textAnchor="middle">
         <text x="200" y="15">{labels[0]} · {fmt(right-left)} mm</text>
         <text transform="translate(13 113) rotate(-90)">{labels[1]} · {fmt(top-bottom)} mm</text>
@@ -123,6 +133,15 @@ function Canvas({f,zh,commit}:{f:Profile; zh:boolean; commit:(v:Profile)=>void})
         </div>})}
       {!lathe && Number.isFinite(f.height) && <NumberField label={zh?'拉伸高度':'Height'} value={f.height!} change={height=>apply({...f,height})}/>}
     </div>
+    <div className="flex items-end gap-2">
+      <NumberField label={zh?'相切半径 mm':'Tangent radius mm'} value={d?.radius??0} change={r=>apply(setCorner(f,i,'radius',r||undefined))}/>
+      <NumberField label={zh?'边方向 °':'Edge angle °'} value={angle} change={a=>apply(setCorner(f,i,'angle',a))}/>
+      <button className={btn+' mb-0.5'} aria-pressed={d?.angle!==undefined}
+        onClick={()=>apply(setCorner(f,i,'angle',d?.angle===undefined?angle:undefined))}>
+        {d?.angle===undefined?(zh?'锁定角度':'Lock angle'):(zh?'解除角度':'Free angle')}</button>
+    </div>
+    <p className="text-slate-400">{zh?'半径作用于选中顶点，填 0 取消。尺寸按未修剪的边计算。角度从水平正向逆时针计，锁定后拖动会平移整条边。':'Radius rounds this vertex. Set 0 to remove. Dimensions use untrimmed edges. Angles run CCW from the positive horizontal axis. Locked edges move together.'}</p>
+    {!arcs && <p className="text-rose-300">{zh?'请检查圆角半径和边长':'Check radii and edge lengths'}</p>}
     <p className="text-slate-400">{zh?'拖动顶点或输入坐标。修改 Δ 会锁定从选中点到下一点的有向尺寸。增删前先解锁相邻边。':'Drag or type coordinates. Editing Δ locks the signed dimension to the next vertex. Unlock adjacent edges before altering them.'}</p>
     {error && <p role="alert" className="text-amber-300">{zh?'约束冲突或坐标越界，请解锁相关尺寸并检查半径。':'Conflicting dimension or out of range. Check locks and radii.'}</p>}
   </>;

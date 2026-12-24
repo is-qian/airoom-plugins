@@ -226,12 +226,10 @@ impl Part {
                     op,
                 } if check(at, op) => {
                     let lathe = matches!(f, Feature::Revolve { .. });
-                    sketch::check(points, dimensions, lathe)?;
+                    let contour = sketch::contour(points, dimensions, lathe)?;
                     let y = if lathe { [0, 0, 1] } else { [0, 1, 0] };
                     steps.push(json!({"command":"sketch.create","params":{"plane":{"origin":at,"x_dir":[1,0,0],"y_dir":y}}}));
-                    steps.push(
-                        json!({"command":"sketch.line","params":{"points":points,"closed":true}}),
-                    );
+                    steps.extend(contour);
                     steps.push(json!({"command":"sketch.finish","params":{}}));
                     match f {
                         Feature::Extrude { height, .. } if positive(*height) => {
@@ -858,6 +856,65 @@ mod tests {
         ] {
             plan["parts"][0]["process"] = bad;
             assert!(compile(&plan).is_err());
+        }
+    }
+    fn arc_plan() -> Value {
+        json!({"parts":[{"name":"Rounded","at":[0,0,0],"features":[
+            {"kind":"extrude","at":[0,0,0],"op":"new","height":4,"points":[[0,0],[32,0],[32,18],[0,18]],
+            "dimensions":[{"edge":1,"angle":0,"radius":4},{"edge":2,"angle":90,"radius":4},{"edge":3,"angle":180,"radius":4},{"edge":4,"angle":-90,"radius":4}]}]}]})
+    }
+
+    #[test]
+    fn solid_tangent_limits_and_angles() {
+        let mut p = arc_plan();
+        let commands = compile(&p).unwrap();
+        assert_eq!(commands[0][1]["command"], "sketch.arc.three_point");
+        let mid = commands[0][1]["params"]["through"][0].as_f64().unwrap();
+        assert!((mid - 4. + 8f64.sqrt()).abs() < 1e-8);
+        for d in [
+            json!([{"edge":1,"angle":0.01}]),
+            json!([{"edge":1,"angle":720}]),
+            json!([{"edge":2,"radius":10},{"edge":3,"radius":8}]),
+            json!([{"edge":4,"radius":0}]),
+        ] {
+            p["parts"][0]["features"][0]["dimensions"] = d;
+            assert!(compile(&p).is_err());
+        }
+        let f = &mut p["parts"][0]["features"][0];
+        f["points"] = json!([
+            [0, 0],
+            [32, 0],
+            [32, 18],
+            [3, 18],
+            [3, 1],
+            [2, 1],
+            [2, 18],
+            [0, 18]
+        ]);
+        f["dimensions"] = json!([{"edge":1,"radius":6}]);
+        assert!(compile(&p).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_tangent_arc_extrude_and_revolve() {
+        let ws = tempfile::tempdir().unwrap();
+        let mut p = arc_plan();
+        p["parts"].as_array_mut().unwrap().push(json!({"name":"Roller","at":[50,0,0],"features":[
+            {"kind":"revolve","op":"new","at":[0,0,0],"points":[[0,0],[6,0],[6,12],[0,12]],"dimensions":[{"edge":3,"radius":2,"angle":-180}]}]}));
+        let r = query(
+            ws.path(),
+            serde_json::from_value(json!({"action":"solid","plan":p})).unwrap(),
+            true,
+        )
+        .await
+        .unwrap();
+        let pi = std::f64::consts::PI;
+        let plate = (32. * 18. - (4. - pi) * 16.) * 4.;
+        let roller = pi * (360. + 32. + 8. * pi + 16. / 3.);
+        for (i, expected) in [plate, roller].into_iter().enumerate() {
+            let actual = r["parts"][i]["volume"].as_f64().unwrap();
+            assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
         }
     }
 }

@@ -1,5 +1,5 @@
 export type XY = [number, number];
-export type Dimension = {edge:number; dx?:number; dy?:number};
+export type Dimension = {edge:number; dx?:number; dy?:number; angle?:number; radius?:number};
 export type Profile = {kind:'extrude'|'revolve'; points:XY[]; dimensions?:Dimension[]; height?:number};
 type Range=[number,number];
 export type Fit={bore:Range;shaft:Range;required:Range;source:string};
@@ -28,7 +28,7 @@ export function profile(f:{kind:string}): f is Profile {
     && points.every(p=>Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<=1000))
     && Array.isArray(dimensions) && dimensions.length<=points.length && dimensions.every(d=>
       Number.isInteger(d?.edge) && d.edge>0 && d.edge<=points.length &&
-      (d.dx===undefined||Number.isFinite(d.dx)) && (d.dy===undefined||Number.isFinite(d.dy)));
+      (d.dx===undefined||Number.isFinite(d.dx)) && (d.dy===undefined||Number.isFinite(d.dy)) && (d.angle===undefined||Number.isFinite(d.angle)) && (d.radius===undefined||Number.isFinite(d.radius)));
 }
 
 export function solidPlan(text:string):Plan|undefined {
@@ -59,7 +59,7 @@ function connected(f:Profile, start:number, key:'dx'|'dy', except?:number) {
   const group=new Set([start]);
   for(const i of group) {
     for(const d of f.dimensions??[]) {
-      if(d.edge===except || d[key]===undefined) continue;
+      if(d.edge===except || (d[key]===undefined && d.angle===undefined)) continue;
       const a=d.edge-1,b=d.edge%f.points.length;
       if(a===i) group.add(b);
       if(b===i) group.add(a);
@@ -69,7 +69,12 @@ function connected(f:Profile, start:number, key:'dx'|'dy', except?:number) {
 }
 
 function allowed(f:Profile) {
-  return f.points.every(([x,y])=>Math.abs(x)<=1000 && Math.abs(y)<=1000 && (f.kind!=='revolve'||x>=0));
+  for(const d of f.dimensions??[]){
+    if(d.angle===undefined)continue;
+    const diff=edgeAngle(f,d.edge-1)-d.angle;
+    if(Math.abs(diff-360*Math.round(diff/360))>1e-7)return false;
+  }
+  return !!corners(f) && f.points.every(([x,y])=>Math.abs(x)<=1000 && Math.abs(y)<=1000 && (f.kind!=='revolve'||x>=0));
 }
 
 export function movePoint(f:Profile,i:number,to:XY):Profile|undefined {
@@ -96,9 +101,65 @@ export function setDimension(f:Profile,i:number,key:'dx'|'dy',value?:number):Pro
     for(const j of group)points[j][k]+=delta;
     d[key]=value;
   }
-  if(d.dx!==undefined || d.dy!==undefined)dimensions.push(d);
+  if(Object.keys(d).length>1)dimensions.push(d);
   const out={...f,points,dimensions};
   if(allowed(out))return out;
+}
+
+export function edgeAngle(f:Profile,i:number){
+  const [x,y]=f.points[i], [u,v]=f.points[(i+1)%f.points.length];
+  return Math.atan2(v-y,u-x)*180/Math.PI;
+}
+
+export function setCorner(f:Profile,i:number,key:'angle'|'radius',value?:number):Profile|undefined {
+  const edge=i+1, end=edge%f.points.length;
+  const dimensions=(f.dimensions??[]).filter(d=>d.edge!==edge);
+  const d={...f.dimensions?.find(d=>d.edge===edge),edge};
+  const points=f.points.map(p=>[...p] as XY);
+  if(value===undefined) delete d[key];
+  else {
+    if(!Number.isFinite(value))return;
+    if(key==='angle'){
+      if(Math.abs(value)>360)return;
+      const [x,y]=points[i], [u,v]=points[end];
+      const length=Math.hypot(u-x,v-y);
+      const a=value*Math.PI/180;
+      const change=[x+length*Math.cos(a)-u,y+length*Math.sin(a)-v];
+      for(const [k,axis] of (['dx','dy'] as const).entries()){
+        if(Math.abs(change[k])<1e-10)continue;
+        const group=connected(f,end,axis,edge);
+        if(group.has(i)||d[axis]!==undefined)return;
+        for(const j of group)points[j][k]+=change[k];
+      }
+    }
+    d[key]=value;
+  }
+  if(Object.keys(d).length>1)dimensions.push(d);
+  const out={...f,points,dimensions};
+  if(allowed(out))return out;
+}
+
+type Corner={start:XY;end:XY;radius:number;trim:number;ccw:boolean};
+export function corners(f:Profile):Corner[]|undefined {
+  const pts=f.points,n=pts.length,out:Corner[]=[];
+  for(const [i,b] of pts.entries()){
+    const radius=f.dimensions?.find(d=>d.edge===i+1)?.radius;
+    if(radius===undefined){out.push({start:b,end:b,radius:0,trim:0,ccw:false});continue}
+    const unit=([x,y]:XY):XY=>{
+      const len=Math.hypot(x-b[0],y-b[1]);
+      return [(x-b[0])/len,(y-b[1])/len];
+    };
+    const [x,y]=unit(pts[(i+n-1)%n]), [u,v]=unit(pts[(i+1)%n]);
+    const a=Math.hypot(x+u,y+v),c=Math.hypot(x-u,y-v);
+    if(!(radius>=.01 && radius<=1000 && a>=2e-6 && c>=2e-6))return;
+    const trim=radius*a/c;
+    out.push({start:[b[0]+trim*x,b[1]+trim*y],end:[b[0]+trim*u,b[1]+trim*v],radius,trim,ccw:x*v-y*u<0});
+  }
+  for(const [i,[x,y]] of pts.entries()){
+    const j=(i+1)%n;
+    if(Math.hypot(x-pts[j][0],y-pts[j][1])-out[i].trim-out[j].trim<1e-5)return;
+  }
+  return out;
 }
 
 export function editVertex(f:Profile,i:number,insert:boolean):Profile|undefined {
@@ -109,7 +170,8 @@ export function editVertex(f:Profile,i:number,insert:boolean):Profile|undefined 
   if(insert)points.splice(i+1,0,[(a[0]+b[0])/2,(a[1]+b[1])/2]);
   else points.splice(i,1);
   const dimensions=f.dimensions?.map(d=>d.edge<=i+1?d:{...d,edge:d.edge+(insert?1:-1)});
-  return {...f,points,dimensions};
+  const out={...f,points,dimensions};
+  if(allowed(out))return out;
 }
 
 export function newSketch(kind:Profile['kind']):Plan {
