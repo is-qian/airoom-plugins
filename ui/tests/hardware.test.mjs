@@ -348,3 +348,21 @@ test('batch placement preserves order, single-plan compatibility and disjoint ne
   rows[0][1]+=',/extra';
   assert.equal(localBatch(rows),undefined);
 });
+
+import {solidRequest} from '../src/solid.ts';
+
+test('PCB-linked solid checks require a path and revision, standalone checks omit both',()=>{
+  const plan={parts:[{name:'Pin',at:[0,0,2],features:[{kind:'revolve'}]}]};
+  const text=JSON.stringify(plan);
+  assert.deepEqual(solidRequest(text,false,'a','b'),{action:'solid',plan});
+  assert.deepEqual(solidRequest(text,true,'a','b'),{action:'solid',plan,path:'a',revision:'b'});
+  assert.equal(solidRequest(text,true,'a'),undefined);
+  assert.equal(solidRequest(text,true,'','b'),undefined);
+});
+
+test('malformed solid plans do not reach the placement controls',()=>{
+  for(const text of ['{','{}','null','{"parts":[null]}','{"parts":[{"name":"A","at":[1,2,3],"features":[null]}]}',
+    '{"parts":[{"name":"A","at":[1,2],"features":[]}]}']){
+    assert.equal(solidRequest(text,false,''),undefined);
+  }
+});

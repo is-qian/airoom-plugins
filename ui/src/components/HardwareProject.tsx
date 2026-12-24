@@ -1,3 +1,4 @@
+import { SolidEditor } from './SolidEditor';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BomEditor, PartTools } from './PartTools';
 import { ComponentLibrary } from './ComponentLibrary';
@@ -32,7 +33,7 @@ type Props = {
   onInsert: (text: string) => void;
   renderMap: (design: Design, name: string, focus?:string, jump?:(ref:string)=>void) => ReactNode;
 };
-type Scan = { engines?:{native?:boolean;backplane:boolean; solidcraft:boolean; copper:boolean}; versions?: Version[]; projects: string[]; version: string | null; partial: boolean };
+type Scan = { engines?:{native?:boolean;backplane:boolean; solidcraft:boolean; cad?:boolean; copper:boolean}; versions?: Version[]; projects: string[]; version: string | null; partial: boolean };
 type Project = {
   native?:boolean;hasBatch?:boolean; batchRevision?:string; blueprint?: boolean; revision: string; board?: string; schematic?: string; issues: string[];
   pages: { path: string; name: string }[];
@@ -390,6 +391,8 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       <code>{project?.revision.slice(0, 10)}</code>
     </div>}
     {scan && !stale && (!path || project) && <PartTools key={path+project?.revision} {...{lang,path,query}} revision={project?.revision} onSaved={file=>void load(true,file)}/>}
+    {scan && <SolidEditor key={JSON.stringify([workspaceId,roomId,path,project?.revision,stale])} {...{zh,path,query}} available={!!scan.engines?.solidcraft && !!scan.engines?.cad}
+      revision={project?.board && !stale && !project.issues.length ? project.revision : undefined} insert={canInsert?onInsert:undefined}/>}
     {scan && <NativeEditor
       key={JSON.stringify([path,project?.revision])} {...{lang,query,path,canInsert,onInsert}}
       initial={target?.native && (!target.file || matchProject(scan.projects,target.file) === path) ? target.native : undefined}
