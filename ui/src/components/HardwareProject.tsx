@@ -2,6 +2,9 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { BomEditor, PartTools } from './PartTools';
 import { ComponentLibrary } from './ComponentLibrary';
 import type { LibraryStats, PartsReport } from '../componentReport';
+import { DesignIssues, IssueForm, useIssues } from './DesignIssues';
+import { ProbeTools, type Destination } from './ProbeTools';
+import { marker, regionMatches, uniqueHit, type DrawingView, type Issue, type Probe, type SaveIssue } from '../designReview';
 import { Plot } from './HardwarePlot';
 import { NativeEditor } from './NativeEditor';
 import { HardwareDelivery } from './HardwareDelivery';
@@ -48,13 +51,13 @@ type Report = Partial<PartsReport> & {
   bundledMatches?:number; partial?:boolean;
   errors?: number; warnings?: number; excluded?: number;
 };
-type Drawing = { svg: string; names: string[] };
+type Drawing = { svg: string; names: string[]; drawing:string; index:number; spot?:ReturnType<typeof marker>; selected?:string };
 type View = { model: ReturnType<typeof boardModel> } | { design: Design; path: string } | Drawing | Report;
 type Action = 'components' | 'electrical' | 'route' | 'batch' | 'production' | 'models' | 'review' | 'ipc' | 'simulate' | 'library' | 'fabrication' | 'evidence' | 'enclosure' | 'assembly' | 'versions' | 'source' | 'front' | 'back' | 'schematic' | 'bom' | 'netlist' | 'erc' | 'drc';
 const button = 'inline-flex items-center justify-center gap-1 p-1.5 rounded border border-slate-700 hover:bg-slate-800 cursor-pointer';
 const select = 'min-w-0 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5';
 
-function Rows({ lang, report, insert, locate }: { locate?:(ref:string)=>void; lang: Lang; report: Report; insert?: (row: string) => void }) {
+function Rows({ lang, report, insert, locate, save }: { save?:SaveIssue; locate?:(ref:string)=>void; lang: Lang; report: Report; insert?: (row: string) => void }) {
   const t = getT(lang);
   const zh=lang==='zh-CN';
   const status=(key:string)=>zh ? ({matched:'连接匹配',failed:'失败',skipped:'未执行',incomplete:'未完成',clear:'未发现问题',findings:'有待核对项'} as Record<string,string>)[key]??key : key;
@@ -113,7 +116,11 @@ function Rows({ lang, report, insert, locate }: { locate?:(ref:string)=>void; la
       {rows.slice(0, limit).map((row, i) => {
         const fields = row.map((s, j) => report.columns ? report.columns[j] + ' ' + s : s).filter(Boolean);
         const ref = locate && row.join(' ').match(/(?:^|\s)([A-Z]{1,5}\d+)(?=\s|[.,:]|$)/)?.[1];
-        return <div key={i}>{ref && <button type="button" className="text-teal-300 cursor-pointer mt-1" onClick={()=>locate?.(ref)}>⌖ {ref}</button>}
+        return <div key={JSON.stringify([i,row])}>{ref && <button type="button" className="text-teal-300 cursor-pointer mt-1" onClick={()=>locate?.(ref)}>⌖ {ref}</button>}
+        {save && ref && <details className="my-1">
+          <summary className="cursor-pointer text-slate-400">{zh?'跟踪问题':'Track issue'}</summary>
+          <IssueForm zh={zh} anchor={{ref}} save={save} initial={fields.join(' · ')}/>
+        </details>}
         <button className="w-full text-left py-2 enabled:hover:bg-slate-800 enabled:cursor-pointer break-all"
           disabled={!insert} title={insert ? t.hwInsert : undefined} onClick={() => insert?.(fields.join(' · '))}>
           <div className="font-medium text-teal-200">{fields.slice(0, 2).join(' · ')}</div>
@@ -147,7 +154,9 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
   const sequence = useRef(0);
   const query = <T,>(request: Record<string, unknown>) => api.hardwareQuery<T>(workspaceId, roomId, request);
 
-  async function load(refresh: boolean, file: string, tab: Action = 'source', page?: number, explicit = false, ref='', run=false) {
+  const issues=useIssues(JSON.stringify([workspaceId,roomId]),query,path,project?.revision);
+
+  async function load(refresh: boolean, file: string, tab: Action = 'source', page?: number, explicit = false, ref='', run=false, hit?:string[], issue?:Issue) {
     const id = ++sequence.current;
     wait(true);
     setFocus(ref);
@@ -187,11 +196,31 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       if((tab==='simulate'||tab==='electrical') && !run) return;
       const result = await query<Drawing | Report | { source: string; path: string }>({
         action: tab === 'enclosure' || tab === 'assembly' || tab === 'versions' ? 'source' : tab, path: file, revision: info.revision, index: idx,
-        query: tab==='library'?search:'', plan: tab==='simulate'?JSON.parse(circuit):tab==='electrical'?JSON.parse(profile):undefined,
+        query: tab==='library'?search:tab==='schematic'?ref:'', plan: tab==='simulate'?JSON.parse(circuit):tab==='electrical'?JSON.parse(profile):undefined,
       });
       if (sequence.current !== id) return;
-      if ('source' in result && (tab === 'assembly' || tab === 'enclosure')) display({ model: boardModel(result.source) });
-      else if ('source' in result) display({ design: inspectDesign(result.source), path: result.path });
+      if ('svg' in result) {
+        selectPage(result.index);
+        if(issue && !regionMatches(issue,info.revision,tab,result.index,result.names[result.index]??'',result.drawing))
+          throw Error(zh?'图纸内容或页序已改变，请重新核对位置':'Drawing or page order changed. Check location again.');
+        const spot=hit?marker(result.svg,hit):undefined;
+        if(hit&&!spot)throw Error(zh?'无法确认图纸坐标':'Cannot verify drawing coordinates');
+        display({...result,spot,selected:issue?.id});
+      }
+      else if (tab==='bom' && ref && 'rows' in result) {
+        const rows=result.rows.filter(r=>r[0].split(/[,\s]+/).includes(ref));
+        if(!rows.length)throw Error(zh?'BOM 中没有该位号':'Reference not found in BOM');
+        display({...result, rows});
+      }
+      else if (tab==='components' && ref && 'rows' in result && !result.rows.some(r=>r[0]===ref)) {
+        throw Error(zh?'在装器件清单中没有该位号':'Reference not found in fitted BOM');
+      }
+      else if ('source' in result && (tab === 'assembly' || tab === 'enclosure')) display({ model: boardModel(result.source,ref) });
+      else if ('source' in result) {
+        const design=inspectDesign(result.source);
+        if(ref && design.parts.filter(p=>p.ref===ref).length!==1)throw Error(zh?'位号缺失或不唯一':'Reference missing or ambiguous');
+        display({design,path:result.path});
+      }
       else if (tab==='review' && 'rows' in result) {
         const key=JSON.stringify([workspaceId,roomId,file,result.version]);
         const previous=previousReview.current;
@@ -290,22 +319,36 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     finally{if(id===sequence.current)wait(false)}
   }
 
-  async function locate(ref:string, board:boolean){
-    if(!project)return;
-    if(board && project.board){void load(false,path,'source',0,false,ref);return}
+  function locate(ref:string,board:boolean) {
+    return probe(ref,board&&project?.board?'pcb':'source');
+  }
+
+  async function probe(ref:string,dest:Destination) {
+    if(!project || stale || !ref)return;
+    if(dest==='bom'||dest==='components')return load(false,path,dest,0,false,ref);
     const id=++sequence.current;
-    wait(true);fail('');
-    try{
-      const found:number[]=[];
-      for(let i=1;i<=project.pages.length;i++){
-        const {source}=await query<{source:string}>({action:'source',path,revision:project.revision,index:i});
-        if(sequence.current!==id)return;
-        if(inspectDesign(source).parts.some(p=>p.ref===ref))found.push(i);
+    wait(true);
+    fail('');
+    try {
+      const result=await query<Probe>({action:'cross_probe',path,revision:project.revision,plan:{ref}});
+      if(sequence.current!==id)return;
+      const hit=uniqueHit(result,dest!=='source'&&dest!=='plot');
+      if(!hit)throw Error(zh?'该视图位号缺失、重复或引用共享图页':'Missing or ambiguous reference, or shared sheet');
+      if(dest==='assembly')return load(false,path,'assembly',0,false,ref);
+      if(dest==='plot'||dest==='copper'){
+        const side=hit[7]==='B.Cu'?'back':'front';
+        return load(false,path,dest==='plot'?'schematic':side,0,false,ref,false,hit);
       }
-      if(found.length!==1)throw Error(zh?'位号缺失或存在多个图页实例':'Reference missing or ambiguous across sheets');
-      void load(false,path,'source',found[0],false,ref);
+      return load(false,path,'source',Number(hit[2]),false,ref);
     }catch(e){if(sequence.current===id)fail(String(e))}
     finally{if(sequence.current===id)wait(false)}
+  }
+
+  function openIssue(item:Issue) {
+    if(stale || item.revision!==project?.revision)return;
+    const a=item.anchor;
+    if('ref' in a)void locate(a.ref,!project.schematic && !!project.board);
+    else void load(false,path,a.view,a.index,false,'',false,undefined,item);
   }
 
   const tabs: [Action, string, boolean][] = [
@@ -360,6 +403,11 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
           <button key={key} aria-pressed={action === key} className={button + (action === key ? ' bg-teal-900 text-teal-100' : '')}
             onClick={() => void load(false, path, key)}>{label}</button>)}
       </div>
+      {!project.issues.length && <ProbeTools key={JSON.stringify([path,focus,action])} zh={zh} focus={focus}
+        board={!!project.board} schematic={!!project.schematic} disabled={busy||stale}
+        plots={!!(scan?.version||project.native)} go={(ref,dest)=>void probe(ref,dest)}/>}
+      <DesignIssues key={path+project.revision} {...{issues,path,zh}} revision={project.revision}
+        open={openIssue} insert={canInsert?onInsert:undefined} disabled={stale||busy}/>
       {stale && <button type="button" className="text-amber-200 text-left cursor-pointer" onClick={()=>load(true,path,action,index)}>
         {t.hwOutdated} · {t.hwRefresh}</button>}
       {['source','front','back','schematic','assembly'].includes(action) && <label className="flex items-center gap-1.5 cursor-pointer">
@@ -408,7 +456,9 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       key={path + project.revision} {...{ lang, path, query }} revision={project.revision} blocks={view.model.blocks}
       proposal={target?.file && matchProject(scan?.projects ?? [], target.file) === path ? target.enclosure : undefined}
       insert={canInsert ? onInsert : undefined} />}
-    {view && 'model' in view && action === 'assembly' && <BoardPreview lang={lang} model={view.model} />}
+    {view && 'model' in view && action === 'assembly' && <>
+      {focus&&<p className="text-rose-300">{focus} · {view.model.highlighted?(zh?'已高亮估算实体':'Estimated body highlighted'):(zh?'没有可显示的实体':'No body to highlight')}</p>}
+      <BoardPreview lang={lang} model={view.model} /></>}
     {view && 'design' in view && action === 'source' && renderMap(view.design, view.path,focus,project?.board && project.schematic && !stale ? ref=>void locate(ref,!view.design.board):undefined)}
     {view && 'design' in view && action === 'versions' && project && <HardwareVersions
       key={path + project.revision} lang={lang} path={path} revision={project.revision} parts={view.design.parts}
@@ -421,7 +471,15 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
         onChange={e => void load(false, path, action, Number(e.target.value))}>
         {view.names.map((name, i) => <option value={i} key={i}>{name}</option>)}
       </select>}
-      <Plot key={path+action+index+project?.revision} annotate={canInsert && !stale ? region=>onInsert(
+      <Plot key={path+action+index+project?.revision} spot={view.spot}
+        tracking={project&&!stale?{
+          target:{view:action as DrawingView,index,page:view.names[index]??'',drawing:view.drawing},
+          save:issues.save,
+          boxes:issues.items.flatMap(item=>
+            'box' in item.anchor && (!item.resolved||item.id===view.selected) &&
+            regionMatches(item,project.revision,action,index,view.names[index]??'',view.drawing)?
+            [{box:item.anchor.box,text:item.text,active:item.id===view.selected}]:[])
+        }:undefined} annotate={canInsert && !stale ? region=>onInsert(
         [path,project?.revision,title,view.names[index],region].filter(Boolean).join(' · ')):undefined} board={action !== 'schematic'} lang={lang} svg={view.svg} title={title} />
     </>}
     {action==='route' && project?.blueprint && <p className="text-amber-200">{zh?'另存为独立 KiCad 版本，不携带旧生成稿。同层有铺铜时需在 KiCad 中处理。':'New native KiCad copy without the old generator plan. Layers with pours require a separate refill in KiCad.'}</p>}
@@ -437,9 +495,9 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     </p>}
     {!stale && action==='bom' && project && view && 'rows' in view && scan?.engines?.native && <BomEditor key={path+project.revision} {...{lang,path,query}} rows={view.rows} revision={project.revision} onSaved={file=>void load(true,file,'bom')}/>}
     {!stale && action==='components' && view && 'rows' in view && view.summary && project &&
-      <ComponentLibrary key={path+project.revision} report={view as PartsReport} {...{zh,path,query}} revision={project.revision}
-        locate={r=>void locate(r,!!project.board)} insert={canInsert?line=>onInsert([path,project.revision.slice(0,10),title,line].join(' · ')):undefined}/>}
-    {!stale && action!=='route' && action!=='components' && view && 'rows' in view && <Rows lang={lang} report={view} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
+      <ComponentLibrary focus={focus} save={issues.save} key={path+project.revision+focus} report={view as PartsReport} {...{zh,path,query}} revision={project.revision}
+        locate={r=>void locate(r,!!project.board)} insert={canInsert?line=>onInsert([path,project.revision,title,line].join(' · ')):undefined}/>}
+    {!stale && action!=='route' && action!=='components' && view && 'rows' in view && <Rows lang={lang} report={view} save={['review','erc','drc'].includes(action)?issues.save:undefined} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
       row => onInsert([path, project?.revision.slice(0, 10), title, row].join(' · ')) : undefined} />}
     {!path && !busy && !view && <p className="text-slate-400">{scan?.projects.length ? t.hwSearchHint : t.hwHint}</p>}
   </div>;

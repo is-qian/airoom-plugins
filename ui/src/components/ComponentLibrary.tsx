@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { filterParts, sourcesFor, type PartsReport, type PartSource } from '../componentReport';
 
+import { PartAssessment } from './Assessment';
+import type { Assessment, SaveIssue } from '../designReview';
+
 type Props = {
+  focus?: string;
+  save: SaveIssue;
   report: PartsReport;
   zh: boolean;
   path: string;
@@ -46,6 +51,7 @@ const labels: Record<string, string> = {
 function Part({ row, docs, props }: { row: string[]; docs: PartSource[]; props: Props }) {
   const { zh, path, revision, query, locate, insert } = props;
   const [ref, value, mpn, fp, sym, step, sheet, candidate, notes, counts] = row;
+  const [assessment,review] = useState<Assessment>();
   const [search, setSearch] = useState('');
   const [detail, setDetail] = useState<Details>();
   const [busy, setBusy] = useState(false);
@@ -61,8 +67,11 @@ function Part({ row, docs, props }: { row: string[]; docs: PartSource[]; props: 
     setFilter('');
     try {
       const plan = source ? { mpn: source.mpn, kind: source.kind } : { ref };
-      if (action === 'component_fetch') {
+      if(action==='component_review') {
+        review(await query<Assessment>({action, path, revision, plan}));
+      } else if (action === 'component_fetch') {
         const doc = await query<PartSource>({ action, plan });
+        review(undefined);
         setLocal((prev) => [doc, ...prev]);
       } else {
         setDetail(
@@ -77,7 +86,7 @@ function Part({ row, docs, props }: { row: string[]; docs: PartSource[]; props: 
   }
   const pdf = docs.find((d) => d.kind === 'pdf');
   return (
-    <details className="rounded border border-slate-800 p-2 break-words">
+    <details open={props.focus===ref||undefined} className="rounded border border-slate-800 p-2 break-words">
       <summary className="cursor-pointer">
         <strong className="text-teal-200">
           {ref} · {value}
@@ -108,6 +117,9 @@ function Part({ row, docs, props }: { row: string[]; docs: PartSource[]; props: 
           <button className={button} disabled={busy} onClick={() => run('component_pins')}>
             {t('核对引脚', 'Compare pins')}
           </button>
+          <button className={button} disabled={busy} onClick={()=>run('component_review')}>
+            {t('手册审查','Datasheet review')}
+          </button>
           {insert && (
             <button
               className={button}
@@ -131,6 +143,7 @@ function Part({ row, docs, props }: { row: string[]; docs: PartSource[]; props: 
             </button>
           )}
         </div>
+        {assessment && <PartAssessment a={assessment} zh={zh} insert={insert} save={props.save} label={label}/>}
         {docs.map((d) => {
           const doc = local.find((l) => l.kind === d.kind) ?? d;
           return (
@@ -256,9 +269,9 @@ export function ComponentLibrary(props: Props) {
   const { zh, report } = props;
   const s = report.summary;
   const [mode, setMode] = useState('all');
-  const [term, setTerm] = useState('');
+  const [term, setTerm] = useState(props.focus??'');
   const [limit, setLimit] = useState(40);
-  const rows = filterParts(report.rows, term, mode);
+  const rows = filterParts(report.rows, term, mode).filter(r=>!props.focus || term!==props.focus || r[0]===term);
   const t = (cn: string, en: string) => (zh ? cn : en);
   const modes = [
     ['all', t('全部', 'All')],
