@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { PartTools } from './PartTools';
+import { BomEditor, PartTools } from './PartTools';
 import { ComponentLibrary } from './ComponentLibrary';
 import type { LibraryStats, PartsReport } from '../componentReport';
 import { Plot } from './HardwarePlot';
@@ -435,6 +435,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     {view && 'rows' in view && view.indexStats && <p className="text-slate-400">
       {view.indexStats.persistent?'SQLite':zh?'内存索引':'In-memory'} · {zh?'符号':'Symbols'} {view.indexStats.symbol} · {zh?'封装':'Footprints'} {view.indexStats.footprint} · STEP {view.indexStats.step}
     </p>}
+    {!stale && action==='bom' && project && view && 'rows' in view && scan?.engines?.native && <BomEditor key={path+project.revision} {...{lang,path,query}} rows={view.rows} revision={project.revision} onSaved={file=>void load(true,file,'bom')}/>}
     {!stale && action==='components' && view && 'rows' in view && view.summary && project &&
       <ComponentLibrary key={path+project.revision} report={view as PartsReport} {...{zh,path,query}} revision={project.revision}
         locate={r=>void locate(r,!!project.board)} insert={canInsert?line=>onInsert([path,project.revision.slice(0,10),title,line].join(' · ')):undefined}/>}

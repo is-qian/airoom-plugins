@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Lang } from '../i18n';
 import { Plot } from './HardwarePlot';
-import { customExample } from '../partEdits';
+import { bomChanges, customExample } from '../partEdits';
 
 type Props = {
   lang: Lang;
@@ -36,6 +36,7 @@ type Preview = {
   board?: boolean;
   erc?: Check;
   drc?: Check;
+  bom?: Record<'removed' | 'added', { rows: string[][] }>;
 };
 const button =
   'rounded border border-slate-700 px-2 py-1.5 enabled:cursor-pointer enabled:hover:bg-slate-800 disabled:opacity-50';
@@ -143,6 +144,15 @@ function usePreview({ lang, query, onSaved }: Props) {
               </details>
             </>
           )}
+          {result.bom &&
+            (['removed', 'added'] as const).map((side) => (
+              <div key={side}>
+                <strong>{side === 'removed' ? t('修改前', 'Before') : t('修改后', 'After')}</strong>
+                {result.bom![side].rows.map((r, i) => (
+                  <p key={i}>{r.map((v) => v || '—').join(' · ')}</p>
+                ))}
+              </div>
+            ))}
           {(['erc', 'drc'] as const).map((key) => {
             const report = result[key];
             if (!report) return null;
@@ -353,6 +363,79 @@ export function PartTools(props: Props) {
           onClick={() => run(prepare)}
         >
           {t('检查并预览', 'Check and preview')}
+        </button>
+      </fieldset>
+      {view}
+    </details>
+  );
+}
+
+export function BomEditor(props: Props & { rows: string[][] }) {
+  const { path, revision, rows } = props;
+  const { t, run, locked, view } = usePreview(props);
+  const [refs, select] = useState<string[]>([]);
+  const [query, search] = useState('');
+  const [fields, set] = useState<Record<string, string>>({});
+  const filtered = rows.filter((r) => r.join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const changes = bomChanges(refs, fields);
+  return (
+    <details className={panel}>
+      <summary className="cursor-pointer font-semibold">{t('批量编辑 BOM', 'Edit BOM in bulk')}</summary>
+      <fieldset className="space-y-2 min-w-0 border-0 p-0" disabled={locked}>
+        <input
+          className={input}
+          value={query}
+          placeholder={t('查找位号或料号', 'Find reference or MPN')}
+          onChange={(e) => search(e.target.value)}
+        />
+        <div className="overflow-auto max-h-48">
+          {filtered.map((r, i) => (
+            <label key={i} className="block cursor-pointer break-all py-1">
+              <input
+                type="checkbox"
+                checked={refs.includes(r[0])}
+                disabled={!refs.includes(r[0]) && refs.length >= 32}
+                onChange={(e) => select(e.target.checked ? [...refs, r[0]] : refs.filter((v) => v !== r[0]))}
+              />{' '}
+              {r.filter(Boolean).join(' · ')}
+            </label>
+          ))}
+        </div>
+        <p>
+          {refs.length}/32 · {refs.join(', ')} · {t('留空保持原值', 'Leave blank to keep existing values')}
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          {Object.entries({
+            value: t('标称值', 'Value'),
+            mpn: 'MPN',
+            manufacturer: t('制造商', 'Manufacturer'),
+            lcsc: t('立创编号', 'LCSC number'),
+            footprint: t('库名:封装名', 'Library:Footprint'),
+          }).map(([k, label]) => (
+            <input
+              key={k}
+              className={input}
+              value={fields[k] || ''}
+              placeholder={label}
+              onChange={(e) => set({ ...fields, [k]: e.target.value })}
+            />
+          ))}
+          <select
+            className={input}
+            value={fields.dnp || ''}
+            onChange={(e) => set({ ...fields, dnp: e.target.value })}
+          >
+            <option value="">{t('装配不变', 'Keep assembly')}</option>
+            <option value="yes">DNP</option>
+            <option value="no">{t('装配', 'Fit')}</option>
+          </select>
+        </div>
+        <button
+          className={primary}
+          disabled={!refs.length || Object.keys(changes).length <= 1}
+          onClick={() => run(async () => ({ action: 'bom_edit', path, revision, plan: changes }))}
+        >
+          {t('预览 BOM 差异', 'Preview BOM changes')}
         </button>
       </fieldset>
       {view}

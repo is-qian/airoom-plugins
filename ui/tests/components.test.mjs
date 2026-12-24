@@ -20,7 +20,16 @@ test('an exact MPN takes precedence over candidate links', () => {
   assert.deepEqual(sourcesFor(row, docs), [docs[0]]);
 });
 
-import { customExample } from '../src/partEdits.ts';
+import { bomChanges, customExample } from '../src/partEdits.ts';
+test('BOM batches leave blanks untouched and preserve an explicit return to assembly', () => {
+  assert.deepEqual(bomChanges(['R1', 'R2'], { mpn: ' P1 ', value: '', lcsc: 'c123', dnp: 'no' }), {
+    refs: ['R1', 'R2'],
+    mpn: 'P1',
+    lcsc: 'C123',
+    dnp: false,
+  });
+  assert.deepEqual(bomChanges(['R3'], { dnp: 'yes' }), { refs: ['R3'], dnp: true });
+});
 test('local STEP digest checks are distinct from conflicts and absent files', () => {
   const local = rows[0].slice();
   local[5] = 'digest_matched';

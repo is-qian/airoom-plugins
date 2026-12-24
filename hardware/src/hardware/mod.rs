@@ -1,3 +1,4 @@
+mod bom_edit;
 mod catalog;
 mod cli;
 mod components;
@@ -52,6 +53,7 @@ enum Action {
     Back,
     Netlist,
     Bom,
+    BomEdit,
     Production,
     Electrical,
     Review,
@@ -116,6 +118,8 @@ pub async fn scoped_query(
         .map_err(|_| invalid("Hardware service unavailable"))?;
     let root = root.canonicalize()?;
     match req.action {
+        Action::BomEdit if !agent => return native::run(root, room, req, false).await,
+        Action::BomEdit => return Err(invalid("Only the user can prepare BOM edits")),
         Action::ProjectImport if !agent => return import::run(root, room, req).await,
         Action::ProjectImport => return Err(invalid("Only the user can import projects")),
         Action::ComponentImport => return components::lcsc::run(root, room, req, agent).await,

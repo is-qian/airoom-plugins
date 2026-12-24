@@ -119,7 +119,15 @@ pub async fn run(design: &Design, action: Action, idx: usize) -> Result<Value> {
             cmd.args(["sch", "export", "svg"]);
         }
         Action::Bom => {
-            cmd.args(["sch", "export", "bom"]);
+            cmd.args([
+                "sch",
+                "export",
+                "bom",
+                "--fields",
+                "Reference,Value,Footprint,QUANTITY,DNP,MPN,Manufacturer,LCSC Part",
+                "--labels",
+                "Refs,Value,Footprint,Qty,DNP,MPN,Manufacturer,LCSC Part",
+            ]);
         }
         Action::Netlist | Action::Components | Action::ComponentPins => {
             cmd.args(["sch", "export", "netlist", "--format", "kicadxml"]);

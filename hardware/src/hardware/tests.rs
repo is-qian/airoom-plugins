@@ -1318,3 +1318,67 @@ async fn native_assembly_exclusions_round_trip() {
         assert_eq!(rows["rows"].as_array().unwrap().len(), 1);
     }
 }
+
+#[tokio::test]
+async fn part_writes_require_user_and_valid_references() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for action in ["component_import", "project_import", "bom_edit"] {
+        assert!(query(root, request(json!({"action":action})), true)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Only the user"));
+    }
+    fs::write(
+        root.join("p.kicad_sch"),
+        r#"(kicad_sch (symbol (property "Reference" "R1")))"#,
+    )
+    .unwrap();
+    let d = Design::open(root, "p.kicad_sch").unwrap();
+    for plan in [
+        json!({"refs":["R1","R1"],"mpn":"P"}),
+        json!({"refs":["R2"],"mpn":"P"}),
+        json!({"refs":["R1"],"lcsc":"ABC"}),
+        json!({"refs":["R1"]}),
+        json!({"refs":["R1"],"mpn":"bad\nline"}),
+    ] {
+        assert!(bom_edit::plan(&d, &plan, false).is_err());
+    }
+    let batch = json!({"refs":["R1"],"mpn":"P","dnp":false});
+    let plan = bom_edit::plan(&d, &batch, false).unwrap();
+    assert_eq!(plan["schematic"][0]["fields"]["MPN"], "P");
+    assert!(bom_edit::plan(&d, &batch, true).is_err());
+}
+
+#[tokio::test]
+#[ignore = "Backplane KiCad runtime and native worker"]
+async fn bom_batch_rechecks_staged_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let preview = query(
+        root,
+        request(json!({"action":"native","plan":native::example(0).unwrap()})),
+        false,
+    )
+    .await
+    .unwrap();
+    proposal::finish(root, None, preview["proposal"].as_str().unwrap(), true).unwrap();
+    let path = preview["project"].as_str().unwrap();
+    let base = Design::open(root, path).unwrap();
+    let batch =
+        json!({"refs":["R1","R2"],"manufacturer":"Example","mpn":"Part1","lcsc":"C123","dnp":true});
+    let edit = query(
+        root,
+        request(json!({"action":"bom_edit","path":path,"revision":base.revision,"plan":batch})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(edit["bom"]["added"]["count"], 2);
+    assert_eq!(edit["drc"]["total"], 0);
+    proposal::finish(root, None, edit["proposal"].as_str().unwrap(), true).unwrap();
+    let after = Design::open(root, edit["project"].as_str().unwrap()).unwrap();
+    bom_edit::plan(&after, &batch, true).unwrap();
+    assert_eq!(base.revision, Design::open(root, path).unwrap().revision);
+}

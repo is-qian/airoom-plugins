@@ -137,12 +137,17 @@ pub(super) async fn run(
     let mut route = None;
     let mut edits = vec![];
     let note = revision::note(req.note.take())?;
-    let prepared = if matches!(req.action, Action::Revise | Action::Route) {
+    let mut batch = None;
+    let prepared = if matches!(req.action, Action::Revise | Action::Route | Action::BomEdit) {
         let d = snapshot(root.clone(), req.path.clone()).await?;
         if req.revision.as_ref() != Some(&d.revision) || !d.issues.is_empty() {
             return Err(invalid("Refresh the complete design first"));
         }
-        if matches!(req.action, Action::Revise) {
+        if matches!(req.action, Action::BomEdit) {
+            let input = req.plan.take().ok_or_else(sexpr::bad)?;
+            req.plan = Some(bom_edit::plan(&d, &input, false)?);
+            batch = Some(input);
+        } else if matches!(req.action, Action::Revise) {
             if req.edit.is_some() && req.edits.is_some() {
                 return Err(invalid("Supply one edit or a batch"));
             }
@@ -273,6 +278,10 @@ pub(super) async fn run(
     let d = Design::open(&input, &file)?;
     if !d.issues.is_empty() {
         return Err(invalid("Saved sheet hierarchy is incomplete"));
+    }
+    if let Some(input) = batch {
+        bom_edit::plan(&d, &input, true)?;
+        result["batch"] = input;
     }
     if !edits.is_empty() {
         revision::plan(&d, &edits, true)?;

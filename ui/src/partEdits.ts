@@ -1,3 +1,12 @@
+export function bomChanges(refs: string[], fields: Record<string, string>) {
+  const changes: Record<string, unknown> = { refs };
+  for (const [key, raw] of Object.entries(fields)) {
+    const value = raw.trim();
+    if (value) changes[key] = key === 'dnp' ? value === 'yes' : key === 'lcsc' ? value.toUpperCase() : value;
+  }
+  return changes;
+}
+
 export function customExample(lib: string) {
   return {
     symbol: `(kicad_symbol_lib (version 20231120) (generator "airoom")
