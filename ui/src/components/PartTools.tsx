@@ -30,6 +30,10 @@ type Preview = {
   stepSha256?: string;
   symbolSha256?: string;
   footprintSha256?: string;
+  messages?: string[];
+  files?: string[];
+  pages?: number;
+  board?: boolean;
   erc?: Check;
   drc?: Check;
 };
@@ -124,6 +128,21 @@ function usePreview({ lang, query, onSaved }: Props) {
               ))}
             </>
           )}
+          {result.files && (
+            <>
+              <p>
+                {t('图页', 'Sheets')} {result.pages} · PCB {result.board ? '✓' : '—'}
+              </p>
+              <details open>
+                <summary className="cursor-pointer">
+                  {t('转换信息和文件', 'Import messages and files')}
+                </summary>
+                {[...(result.messages || []), ...result.files].map((s, i) => (
+                  <p key={i}>{s}</p>
+                ))}
+              </details>
+            </>
+          )}
           {(['erc', 'drc'] as const).map((key) => {
             const report = result[key];
             if (!report) return null;
@@ -161,18 +180,35 @@ function usePreview({ lang, query, onSaved }: Props) {
   return { t, run, locked: busy || !!result, view };
 }
 
+async function encodeFile(f: File) {
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(f);
+  });
+  return { ext: f.name.split('.').pop()?.toLowerCase(), data };
+}
+
 export function PartTools(props: Props) {
   const { path, revision } = props;
   const { t, run, locked, view } = usePreview(props);
   const [mode, setMode] = useState('lcsc');
+  const [name, setName] = useState('Imported');
   const [lib, setLib] = useState('MyParts');
   const [code, setCode] = useState('');
   const [record, setRecord] = useState<File>();
   const [step, setStep] = useState(true);
+  const [files, selectFiles] = useState<File[]>([]);
   const [custom, edit] = useState(() => customExample('MyParts'));
   const [attach, toggle] = useState(!!revision);
   const manage = mode === 'register' || mode === 'unregister';
   async function prepare() {
+    if (mode === 'project') {
+      if (!files.length || files.length > 2 || files.reduce((a, b) => a + b.size, 0) > 8388608)
+        throw Error(t('选择一至两个文件，总计不超过 8 MiB', 'Select 1–2 files totaling up to 8 MiB'));
+      return { action: 'project_import', plan: { name, files: await Promise.all(files.map(encodeFile)) } };
+    }
     if (record && mode === 'lcsc' && record.size > 2097152)
       throw Error(t('记录超过 2 MiB', 'Record exceeds 2 MiB'));
     const plan =
@@ -193,10 +229,12 @@ export function PartTools(props: Props) {
           onChange={(e) => {
             setMode(e.target.value);
             setRecord(undefined);
+            selectFiles([]);
           }}
         >
           <option value="lcsc">{t('立创编号 / 本地器件记录', 'LCSC number / local record')}</option>
           <option value="custom">{t('自定义 KiCad 符号与封装', 'Custom KiCad symbol and footprint')}</option>
+          <option value="project">{t('导入嘉立创 EDA 工程', 'Import EasyEDA project')}</option>
           {revision && (
             <option value="register">{t('注册现有工程库', 'Register existing project library')}</option>
           )}
@@ -204,6 +242,29 @@ export function PartTools(props: Props) {
             <option value="unregister">{t('取消注册并保留文件', 'Unregister and keep files')}</option>
           )}
         </select>
+        {mode === 'project' ? (
+          <>
+            <input
+              className={input}
+              value={name}
+              placeholder={t('新工程名', 'New project name')}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <p>
+              {t(
+                '选择工程包，或同时选择原理图和 PCB。合计最多 8 MiB。',
+                'Select an archive or both schematic and board. 8 MiB total.',
+              )}
+            </p>
+            <input
+              type="file"
+              className={input}
+              multiple
+              accept=".json,.zip,.epro,.epro2,.eprj,.eprj2,.esch,.epcb"
+              onChange={(e) => selectFiles(Array.from(e.target.files || []))}
+            />
+          </>
+        ) : (
           <>
             {mode === 'lcsc' ? (
               <>
@@ -285,9 +346,10 @@ export function PartTools(props: Props) {
             )}
             {!manage && !attach && <p>{t('另存独立库', 'Save standalone library')}</p>}
           </>
+        )}
         <button
           className={primary}
-          disabled={mode === 'lcsc' ? !code.trim() : !lib.trim()}
+          disabled={mode === 'lcsc' ? !code.trim() : mode === 'project' ? !files.length : !lib.trim()}
           onClick={() => run(prepare)}
         >
           {t('检查并预览', 'Check and preview')}

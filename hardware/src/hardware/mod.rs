@@ -5,6 +5,7 @@ mod electrical;
 mod enclosure;
 mod export;
 mod fabrication;
+mod import;
 mod intent;
 mod ipc;
 mod library_index;
@@ -64,6 +65,7 @@ enum Action {
     ComponentPins,
     ComponentFetch,
     ComponentImport,
+    ProjectImport,
     ComponentDocument,
     Batch,
     Fabrication,
@@ -114,6 +116,8 @@ pub async fn scoped_query(
         .map_err(|_| invalid("Hardware service unavailable"))?;
     let root = root.canonicalize()?;
     match req.action {
+        Action::ProjectImport if !agent => return import::run(root, room, req).await,
+        Action::ProjectImport => return Err(invalid("Only the user can import projects")),
         Action::ComponentImport => return components::lcsc::run(root, room, req, agent).await,
         Action::ComponentFetch | Action::ComponentDocument => {
             return components::documents::run(&req, agent).await
