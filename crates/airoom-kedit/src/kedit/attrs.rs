@@ -3,7 +3,7 @@
 use super::*;
 
 pub const SYMBOL_ATTR_KEYS: &[&str] = &["dnp", "in_bom", "on_board", "in_pos", "in_sim"];
-pub const FOOTPRINT_ATTR_KEYS: &[&str] = &["dnp", "in_bom", "in_pos", "in_sim"];
+pub const FOOTPRINT_ATTR_KEYS: &[&str] = &["board_only", "dnp", "in_bom", "in_pos", "in_sim"];
 
 pub const PAD_KEYS: &[&str] = &[
     "size",
@@ -787,6 +787,8 @@ pub fn apply_item_attr(kind: &str, raw: &mut Value, key: &str, val: &Value) -> R
         return Ok(false);
     }
     let (proto_key, invert) = match key {
+        "board_only" if kind == "footprint" => ("not_in_schematic", false),
+        "board_only" => return Err("board_only applies to PCB footprints only".into()),
         "dnp" => ("do_not_populate", false),
         "in_bom" => ("exclude_from_bill_of_materials", true),
         "on_board" => {
@@ -826,6 +828,9 @@ pub fn enrich_item_attrs(kind: &str, raw: &Value, row: &mut Value) {
     let Some(a) = raw["attributes"].as_object() else {
         return;
     };
+    if kind == "footprint" && a.get("not_in_schematic") == Some(&Value::Bool(true)) {
+        row["board_only"] = json!(true);
+    }
     if a.get("do_not_populate").and_then(Value::as_bool) == Some(true) {
         row["dnp"] = json!(true);
     }
@@ -849,6 +854,7 @@ pub fn default_attr_value(row: &Value, key: &str) -> Option<bool> {
         return None;
     }
     match key {
+        "board_only" if row.get("sheet").is_none() && row.get("lib").is_none() => Some(false),
         "dnp" => Some(false),
         "in_bom" => Some(true),
         "on_board" if row.get("lib").is_some() || row.get("sheet").is_some() => Some(true),
@@ -2000,6 +2006,24 @@ mod tests {
         assert_eq!(out["results"][1]["rows"][0]["net"], "GND");
         let calls: Vec<String> = mock.log.lock().unwrap().iter().map(|(c, _)| c.clone()).collect();
         assert!(calls.contains(&"RefillZones".to_string()), "{calls:?}");
+
+        let attrs = run(
+            &mock,
+            "p/b.kicad_pcb",
+            &json!({"ops": [
+                {"set":"Q1","board_only":true,"in_bom":false,"in_pos":false},
+                {"find":{"kind":"footprint","board_only":true}},
+                {"set":"Q1","board_only":false},
+                {"find":{"kind":"footprint","board_only":false}}
+            ]}),
+        ).await.unwrap();
+        let rows = &attrs["results"];
+        assert_eq!(rows[1]["rows"][0]["board_only"], true, "{attrs}");
+        assert_eq!(rows[3]["rows"][0]["in_pos"], false, "{attrs}");
+        assert_eq!(rows[3]["rows"][0]["in_bom"], false);
+        assert_eq!(mock.fps.lock().unwrap()[0]["attributes"]["not_in_schematic"], false);
+        assert!(apply_item_attr("symbol", &mut json!({}), "board_only", &json!(true)).is_err());
+        assert!(apply_item_attr("footprint", &mut json!({}), "board_only", &json!(1)).is_err());
 
         let mock_drop = MockKiCad {
             fps: Mutex::new(vec![sample_fp_with_pads()]),

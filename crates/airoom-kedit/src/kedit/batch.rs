@@ -417,7 +417,7 @@ fn validate_set_key(kind: &str, field_mode: bool, board: bool, k: &str, val: &Va
         ("footprint", "rot") => {
             if val.as_f64().is_some_and(f64::is_finite) { Ok(()) } else { Err("rot is a number (degrees)".into()) }
         }
-        ("footprint", "locked" | "dnp" | "in_bom" | "in_pos" | "in_sim") => {
+        ("footprint", "locked" | "board_only" | "dnp" | "in_bom" | "in_pos" | "in_sim") => {
             if val.is_boolean() { Ok(()) } else { Err(format!("{k} must be boolean")) }
         }
         ("footprint", "fields") => {

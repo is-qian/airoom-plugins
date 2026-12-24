@@ -96,6 +96,7 @@ pub const OPS: &[OpDoc] = &[
         .top(&[
             k("footprint", "\"Lib:Name\": board: the footprint exchanged in place, nets kept; schematic: the symbols' Footprint field"),
             k("value", "text"), k("fields", "{name: text}"), k("at", PT), k("rot", "degrees"),
+            k("board_only", "bool (PCB footprints only). For mechanical holes use true with in_bom:false and in_pos:false."),
             k("dnp | in_bom | on_board | in_pos | in_sim", "bool (on_board: symbols only)"),
             k("width | layer | net", "a track's"), k("net | clearance | min_width | min_thickness | name | priority | layers | pad_connection | connection | zone_connection | thermal_gap | thermal_bridge_width | thermal_spoke_width | thermal_width", "zone settings (see add.zone). Rule areas take name, priority and layers only"),
             k("size | shape | roundrect_ratio | chamfer_ratio | teardrop | mask_margin | paste_margin | paste_margin_ratio | drill | locked", "a pad's (the target is \"U1.4\" or {kind: \"pad\", ...})"),
@@ -303,7 +304,7 @@ pub const ADD: &[(&str, On, &[Key], &str)] = &[
 ];
 
 pub const KINDS: &[(&str, On, &str)] = &[
-    ("footprint", On::Board, "id, ref, value, at, rot, layer (+ dnp, in_bom, in_pos, in_sim when not default; fields with fields: true)"),
+    ("footprint", On::Board, "id, ref, value, at, rot, layer (+ board_only, dnp, in_bom, in_pos, in_sim when not default; fields with fields: true)"),
     ("pad", On::Board, "id, ref, pad, net, at, pin (+ size, rot, layer, shape, teardrop, mask_margin, paste_margin when present)"),
     ("track", On::Board, "id, from, to, width, layer, net"),
     ("arc", On::Board, "id, from, to, width, layer, net"),
