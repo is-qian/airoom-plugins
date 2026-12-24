@@ -295,6 +295,40 @@ def refine(m, moving, fixed, axis, grid, samples, sample):
                 marginBound=lower if state == "clear" else None)
 
 
+def mass_properties(parts):
+    missing, items = [], []
+    for part, row in zip(parts, report["parts"]):
+        name, material = part["name"], part.get("material")
+        if not material:
+            missing.append(name)
+            continue
+        native, = json.loads(Path(row["file"] + ".summary").read_text())["bodies"]
+        require(native["material"] == material and native["density_g_cm3"] > 0)
+        density = native["density_g_cm3"] / 1000
+        props = properties(bodies[name])
+        mass = props.Mass() * density
+        require(mass > 0 and math.isclose(mass, native["mass_g"], rel_tol=0.001))
+        tensor = props.MatrixOfInertia()
+        inertia = [[tensor.Value(i+1, j+1)*density for j in range(3)] for i in range(3)]
+        items.append(dict(name=name, material=material, densityGcm3=native["density_g_cm3"],
+                          massG=mass, centerMm=props.CentreOfMass().Coord(), inertiaGmm2=inertia))
+
+    result = dict(parts=items, missing=missing, scope="plan.parts", pose="initial")
+    if missing:
+        return result
+    mass = sum(row["massG"] for row in items)
+    center = [sum(row["massG"]*row["centerMm"][i] for row in items)/mass for i in range(3)]
+    # STEP solids are already in assembly axes. Shift each centroidal tensor to the common center.
+    inertia = [[0.0]*3 for _ in range(3)]
+    for row in items:
+        delta = [x-y for x, y in zip(row["centerMm"], center)]
+        square = sum(v*v for v in delta)
+        for i, j in itertools.product(range(3), repeat=2):
+            shift = (square if i == j else 0) - delta[i]*delta[j]
+            inertia[i][j] += row["inertiaGmm2"][i][j] + row["massG"]*shift
+    return dict(result, massG=mass, centerMm=center, inertiaGmm2=inertia)
+
+
 def preview_mesh(name, shape):
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.StlAPI import StlAPI_Writer
@@ -343,6 +377,9 @@ for part, shape in zip(report["parts"], saved):
     verify(shape, part["volume"], part["bounds"])
     require(near(properties(shape).CentreOfMass().Coord(), part["center"]))
     bodies[part["name"]] = shape
+
+if any(p.get("material") for p in plan["parts"]):
+    report["massProperties"] = mass_properties(plan["parts"])
 
 if "board" in job:
     w, h, t = job["board"]

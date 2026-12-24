@@ -83,6 +83,7 @@ impl Motion {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Part {
+    material: Option<String>,
     tilt: Option<[f64; 2]>,
     name: String,
     #[serde(default)]
@@ -140,12 +141,18 @@ enum Feature {
         dimensions: Vec<Dimension>,
         op: Op,
     },
+    OffsetFace {
+        face: String,
+        distance: f64,
+    },
     Fillet {
         edges: Vec<Point>,
+        targets: Option<Vec<String>>,
         radius: f64,
     },
     Chamfer {
         edges: Vec<Point>,
+        targets: Option<Vec<String>>,
         distance: f64,
     },
 }
@@ -199,6 +206,10 @@ pub fn joint(post: bool) -> Value {
     v
 }
 
+fn topology_name(name: &str) -> bool {
+    name.starts_with('F') && name.len() <= 512 && !name.chars().any(char::is_control)
+}
+
 fn positive(n: f64) -> bool {
     (0.01..=1000.).contains(&n)
 }
@@ -250,6 +261,36 @@ impl Part {
     }
 
     fn script(&self) -> Result<Value> {
+        let mut steps = self.geometry()?;
+        if let Some(m) = &self.material {
+            if !matches!(
+                m.as_str(),
+                "Steel"
+                    | "Stainless Steel"
+                    | "Aluminum"
+                    | "Brass"
+                    | "Copper"
+                    | "Titanium"
+                    | "Cast Iron"
+                    | "ABS Plastic"
+                    | "PLA"
+                    | "Nylon"
+                    | "Polycarbonate"
+                    | "Oak"
+                    | "Glass"
+            ) {
+                return Err(invalid(
+                    "Use a supported SolidCraft material or omit material",
+                ));
+            }
+            steps.as_array_mut().unwrap().push(
+                json!({"command":"material.assign","params":{"bodies":["Body1"],"material":m}}),
+            );
+        }
+        Ok(steps)
+    }
+
+    fn geometry(&self) -> Result<Value> {
         if let [Feature::Fastener {
             family,
             size,
@@ -268,11 +309,14 @@ impl Part {
                 ))
             };
             let check = |at: &Point, op: &Op| valid(at) && (*op == Op::New) == (i == 0);
-            let edge = |edges: &[Point], size: f64| {
+            let edge = |edges: &[Point], targets: &Option<Vec<String>>, size: f64| {
                 i > 0
                     && positive(size)
                     && (1..=16).contains(&edges.len())
                     && edges.iter().all(valid)
+                    && targets.as_ref().is_none_or(|names| {
+                        names.len() == edges.len() && names.iter().all(|n| topology_name(n))
+                    })
             };
             let (command, params) = match f {
                 Feature::Box {
@@ -322,11 +366,27 @@ impl Part {
                         _ => return Err(err()),
                     }
                 }
-                Feature::Fillet { edges, radius } if edge(edges, *radius) => (
+                Feature::OffsetFace { face, distance }
+                    if i > 0 && topology_name(face) && positive(distance.abs()) =>
+                {
+                    (
+                        "solid.offset_face",
+                        json!({"faces":[face],"distance":distance}),
+                    )
+                }
+                Feature::Fillet {
+                    edges,
+                    radius,
+                    targets,
+                } if edge(edges, targets, *radius) => (
                     "solid.fillet",
                     json!({"edges":edges,"radius":radius,"tangent_chain":false}),
                 ),
-                Feature::Chamfer { edges, distance } if edge(edges, *distance) => (
+                Feature::Chamfer {
+                    edges,
+                    distance,
+                    targets,
+                } if edge(edges, targets, *distance) => (
                     "solid.chamfer",
                     json!({"edges":edges,"distance":distance,"tangent_chain":false}),
                 ),
@@ -472,6 +532,123 @@ pub(super) fn artifact(dir: &Path, name: &str) -> Result<Vec<u8>> {
     Ok(fs::read(p)?)
 }
 
+async fn model(
+    exe: &Path,
+    dir: &Path,
+    stem: &str,
+    script: &Value,
+    part: &Value,
+    export: bool,
+) -> Result<()> {
+    let input = format!("{stem}.json");
+    let sc = format!("{stem}.sc");
+    let step = format!("{stem}.step");
+    let stl = format!("{stem}.stl");
+    fs::write(dir.join(&input), serde_json::to_vec_pretty(script)?)?;
+    let mut args = vec![
+        "run",
+        &input,
+        "--save",
+        &sc,
+        "--param-check",
+        "strict",
+        "--quiet",
+        "--results",
+        "--json-out",
+        "steps.json",
+    ];
+    if export {
+        args.extend(["--out", &step, "--out", &stl]);
+    }
+    invoke(exe, dir, &args, &format!("SolidCraft {stem} features")).await?;
+    let results: Value = serde_json::from_slice(&artifact(dir, "steps.json")?)?;
+    let mut features = part["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| matches!(f["kind"].as_str(), Some("fillet" | "chamfer")));
+    let steps = script.as_array().unwrap();
+    let rows = results
+        .as_array()
+        .filter(|r| r.len() == steps.len())
+        .ok_or_else(|| invalid("Incomplete feature results"))?;
+    for (op, result) in steps.iter().zip(rows) {
+        if !matches!(
+            op["command"].as_str(),
+            Some("solid.fillet" | "solid.chamfer")
+        ) {
+            continue;
+        }
+        let feature = features
+            .next()
+            .ok_or_else(|| invalid("Missing edge feature"))?;
+        // SolidCraft snaps a stale point to the nearest edge. A graphical pick must still be exact.
+        if let Some(names) = feature["targets"].as_array() {
+            let picks = result["picks"]
+                .as_array()
+                .ok_or_else(|| invalid("Missing edge selection"))?;
+            if picks.len() != names.len()
+                || picks.iter().zip(names).any(|(pick, name)| {
+                    pick["edge"] != *name
+                        || !pick["distance"].as_f64().is_some_and(|d| d.abs() <= 1e-5)
+                })
+            {
+                return Err(invalid(
+                    "Selected edge changed. Rebuild the part and select the edge again",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn topology(req: Request) -> Result<Value> {
+    let plan = req.plan.ok_or_else(|| invalid("Supply one part"))?;
+    let scripts = scripts_for(&plan, false)?;
+    let part = &plan["parts"][0];
+    if scripts.len() != 1 || part["features"][0]["kind"] == "fastener" {
+        return Err(invalid("Select a single custom part"));
+    }
+    let exe =
+        cli::runtime("sc-0.67/solidcraft-cli").ok_or_else(|| invalid("SolidCraft unavailable"))?;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    model(&exe, dir, "part", &scripts[0], part, false).await?;
+    invoke(
+        &exe,
+        dir,
+        &[
+            "export-snapshot",
+            "part.sc",
+            "--out",
+            "mesh.json",
+            "--tolerance",
+            "0.02",
+        ],
+        "SolidCraft topology",
+    )
+    .await?;
+    let bytes = artifact(dir, "mesh.json")?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(invalid(
+            "Topology exceeds 2 MiB. Use the feature parameters instead",
+        ));
+    }
+    let mut snapshot: Value = serde_json::from_slice(&bytes)?;
+    if snapshot["unit"] != "mm"
+        || snapshot["schema"] != 1
+        || snapshot["failures"] != json!([])
+        || snapshot["bodies"].as_array().map(Vec::len) != Some(1)
+        || snapshot["bodies"][0]["closed"] != true
+    {
+        return Err(invalid("Expected one closed SolidCraft body"));
+    }
+    let body = &mut snapshot["bodies"][0];
+    Ok(
+        json!({"positions":body["positions"].take(),"faces":body["faces"].take(),"edges":body["edges"].take()}),
+    )
+}
+
 pub async fn run(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(110), build(root, room, req, agent))
         .await
@@ -537,27 +714,8 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         let step = format!("{stem}.step");
         let stl = format!("{stem}.stl");
         let data = format!("{stem}.summary");
-        fs::write(dir.join(&input), serde_json::to_vec_pretty(script)?)?;
-        invoke(
-            &exe,
-            dir,
-            &[
-                "run",
-                &input,
-                "--save",
-                &sc,
-                "--out",
-                &step,
-                "--out",
-                &stl,
-                "--param-check",
-                "strict",
-                "--quiet",
-            ],
-            &format!("SolidCraft {stem} features"),
-        )
-        .await?;
         let part = &plan["parts"][i];
+        model(&exe, dir, &stem, script, part, true).await?;
         let saved = sc.clone();
         if part["features"][0]["kind"] == "fastener" {
             if !paths.iter().any(|s| s == "hardware-bom.json") {
@@ -714,6 +872,161 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn material_and_topology_contracts() {
+        let mut p = example();
+        p["parts"][0]["material"] = json!("Aluminum");
+        let scripts = compile(&p).unwrap();
+        assert_eq!(
+            scripts[0].as_array().unwrap().last().unwrap()["command"],
+            "material.assign"
+        );
+        for bad in ["Default", "alloy", ""] {
+            p["parts"][0]["material"] = json!(bad);
+            assert!(compile(&p).is_err());
+        }
+        let mut p = example();
+        p["parts"][0]["features"][1]["targets"] = json!([]);
+        assert!(compile(&p).is_err());
+        for (face, d) in [
+            ("", 1.),
+            ("F1:top", 0.),
+            ("F1:top", -1001.),
+            ("F1:top\n", 1.),
+        ] {
+            p["parts"][0]["features"][1] = json!({"kind":"offset_face","face":face,"distance":d});
+            assert!(compile(&p).is_err());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_named_topology_and_stale_edge() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |plan: Value, action: &str, agent| {
+            query(
+                dir.path(),
+                serde_json::from_value(json!({"action":action,"plan":plan})).unwrap(),
+                agent,
+            )
+        };
+        let mut plan = json!({"parts":[{"name":"Block","at":[0,0,0],"features":[{"kind":"box","op":"new","size":[20,10,4],"at":[0,0,0]}]}]});
+        assert!(run(plan.clone(), "solid_topology", true).await.is_err());
+        let data = run(plan.clone(), "solid_topology", false).await.unwrap();
+        assert_eq!(data["faces"].as_array().unwrap().len(), 6);
+        assert_eq!(data["edges"].as_array().unwrap().len(), 12);
+        assert!(data.get("proposal").is_none());
+        let top = data["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| {
+                f["surface"]["point"][2] == 4.0
+                    && f["surface"]["normal"][2].as_f64().unwrap().abs() == 1.
+            })
+            .unwrap();
+        plan["parts"][0]["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"offset_face","face":top["name"],"distance":1}));
+        let moved = run(plan.clone(), "solid", true).await.unwrap();
+        assert!((moved["parts"][0]["volume"].as_f64().unwrap() - 1000.).abs() < 1e-4);
+        let snap = run(plan.clone(), "solid_topology", false).await.unwrap();
+        let e = &snap["edges"][0];
+        let mid: Vec<f64> = (0..3)
+            .map(|k| {
+                (e["curve"]["start"][k].as_f64().unwrap() + e["curve"]["end"][k].as_f64().unwrap())
+                    / 2.
+            })
+            .collect();
+        plan["parts"][0]["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"fillet","edges":[mid],"targets":[e["name"]],"radius":1}));
+        let r = run(plan.clone(), "solid", true).await.unwrap();
+        assert!(r["parts"][0]["volume"].as_f64().unwrap() < 1000.);
+        plan["parts"][0]["features"][2]["targets"][0] = json!("F1:wrong");
+        assert!(run(plan, "solid", false).await.is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_hole_resize_invalidates_chamfer_pick() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |plan: Value, action: &str| {
+            query(
+                dir.path(),
+                serde_json::from_value(json!({"action":action,"plan":plan})).unwrap(),
+                false,
+            )
+        };
+        let mut plan = example();
+        plan["parts"].as_array_mut().unwrap().truncate(1);
+        let body = run(plan.clone(), "solid_topology").await.unwrap();
+        let edge = body["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["curve"]["type"] == "circle" && e["curve"]["radius"].as_f64().unwrap() > 3.)
+            .unwrap();
+        let path = edge["path"].as_array().unwrap();
+        let i = path[path.len() / 2].as_u64().unwrap() as usize;
+        let point = &body["positions"][i];
+        plan["parts"][0]["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "kind":"chamfer","distance":0.25,"edges":[point],"targets":[edge["name"]]
+            }));
+        run(plan.clone(), "solid_topology").await.unwrap();
+        plan["parts"][0]["features"][2]["diameter"] = json!(6.6);
+        let error = run(plan, "solid").await.unwrap_err();
+        assert!(error.to_string().contains("Selected edge changed"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_mass_in_assembly_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |plan: Value| {
+            query(
+                dir.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                true,
+            )
+        };
+        let mut p = json!({"parts":[
+            {"name":"A","material":"Aluminum","at":[0,0,0],"features":[{"kind":"box","op":"new","at":[-10,-5,-2.5],"size":[20,10,5]}]},
+            {"name":"B","parent":"A","turn":90,"at":[30,20,0],"features":[{"kind":"box","op":"new","at":[-10,-5,-2.5],"size":[20,10,5]}]}
+        ]});
+        let incomplete = run(p.clone()).await.unwrap();
+        assert_eq!(incomplete["massProperties"]["missing"], json!(["B"]));
+        assert!(incomplete["massProperties"].get("massG").is_none());
+        p["parts"][1]["material"] = json!("Steel");
+        let r = run(p).await.unwrap();
+        let m = &r["massProperties"];
+        let close =
+            |v: &Value, x: f64| assert!((v.as_f64().unwrap() - x).abs() < 1e-5, "{v} vs {x}");
+        let (a, b) = (2.7, 7.85);
+        close(&m["massG"], a + b);
+        close(&m["centerMm"][0], 30. * b / (a + b));
+        close(&m["centerMm"][1], 20. * b / (a + b));
+        let u = a * b / (a + b);
+        close(
+            &m["inertiaGmm2"][0][0],
+            (125. * a + 425. * b) / 12. + 400. * u,
+        );
+        close(
+            &m["inertiaGmm2"][1][1],
+            (425. * a + 125. * b) / 12. + 900. * u,
+        );
+        close(&m["inertiaGmm2"][0][1], -600. * u);
+        close(&m["inertiaGmm2"][1][0], -600. * u);
+        close(&m["inertiaGmm2"][2][2], 500. * (a + b) / 12. + 1300. * u);
+    }
 
     #[test]
     fn constrained_scripts_and_parent_order() {
