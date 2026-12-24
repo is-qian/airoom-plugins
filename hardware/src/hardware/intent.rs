@@ -92,6 +92,8 @@ struct Constraints {
     max_vias: BTreeMap<String, usize>,
     match_length: Vec<(String, String, f64)>,
     fixed: Vec<String>,
+    match_groups: Vec<signals::MatchGroup>,
+    return_paths: Vec<signals::ReturnPath>,
 }
 #[derive(Default)]
 struct Trace {
@@ -234,6 +236,9 @@ pub(super) fn board(d: &Design, old: Option<&Design>, rules: Option<&Value>) -> 
         let diff = length(&a).zip(length(&b)).map(|(a, b)| (a - b).abs());
         check("matchLength", &format!("{a} / {b}"), diff, v, false)?
     }
+    let signals = signals::check(&pcb, &cfg.match_groups, &cfg.return_paths)?;
+    checks += signals.checks;
+    issues.extend(signals.issues);
     let new = poses(&pcb)?;
     let mut moves = vec![];
     let flags = assembly_flags(&pcb);
@@ -283,6 +288,6 @@ pub(super) fn board(d: &Design, old: Option<&Design>, rules: Option<&Value>) -> 
     issues.truncate(40);
     moves.truncate(32);
     Ok(
-        json!({"assemblyChanges":changes,"assemblyChanged":flag_count,"checks":checks,"issues":issues,"total":total,"moves":moves,"moved":moved,"layers":copper,"segments":pcb.all("segment").count(),"arcs":arcs,"vias":vias,"zones":zones.len(),"filled":zones.iter().filter(|z|z.get("filled_polygon").is_some()).count(),"lengthMm":layers,"footprints":pcb.all("footprint").count()}),
+        json!({"signals":signals.rows,"assemblyChanges":changes,"assemblyChanged":flag_count,"checks":checks,"issues":issues,"total":total,"moves":moves,"moved":moved,"layers":copper,"segments":pcb.all("segment").count(),"arcs":arcs,"vias":vias,"zones":zones.len(),"filled":zones.iter().filter(|z|z.get("filled_polygon").is_some()).count(),"lengthMm":layers,"footprints":pcb.all("footprint").count()}),
     )
 }

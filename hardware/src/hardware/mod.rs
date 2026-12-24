@@ -22,6 +22,7 @@ mod review;
 mod revision;
 mod routing;
 mod sexpr;
+mod signals;
 
 use crate::error::{AiRoomError, Result};
 use project::Design;

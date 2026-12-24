@@ -380,7 +380,12 @@ pub(super) async fn run(
             return Ok(json!({"rows":result["rows"],"ready":ready}));
         }
     }
-    let blocked = result["intent"]["matched"] == false
+    let signal_errors = result["pcb"]["signals"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+        && result["drc"]["errors"] != 0;
+    let blocked = signal_errors
+        || result["intent"]["matched"] == false
         || result["pcb"]["total"].as_u64().unwrap_or_default() > 0;
     if blocked {
         result["status"] = json!("blocked")
