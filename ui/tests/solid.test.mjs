@@ -53,3 +53,33 @@ test('a mate replaces the fixed pose and requires a parent',()=>{
     assert.equal(solidPlan(JSON.stringify(p)),undefined);
   }
 });
+
+import {addFastener} from '../src/solid.ts';
+
+test('hardware uses distinct names, parent order and fixed standoff dimensions',()=>{
+  const p=addFastener(undefined,'socket_head_cap_screw','M3',8);
+  const q=addFastener(p,'socket_head_cap_screw','M3',12,'Screw1');
+  assert.deepEqual(q.parts.map(v=>v.name),['Screw1','Screw2']);
+  assert.equal(p.parts.length,1);
+  assert.equal(q.parts[1].parent,'Screw1');
+  const post=addFastener(q,'brass_standoff','M6',20);
+  assert.deepEqual(post.parts[2].features[0],{kind:'fastener',family:'brass_standoff',size:'M3',length:10});
+  assert.equal(addFastener(p,'washer','M3',8,'Missing'),undefined);
+  assert.equal(addFastener(p,'socket_head_cap_screw','M3',7),undefined);
+  assert.equal(addFastener({parts:Array(8).fill(p.parts[0])},'hex_nut','M3',8),undefined);
+});
+
+test('fit input requires paired limits, axes and source, preserves drawing request',()=>{
+  const p=newSketch('extrude');
+  const fit={bore:[3.4,3.5],shaft:[2.95,3],required:[0.4,0.55],source:'example'};
+  const mate={axes:[1,1],plane:'above',distance:0,angle:0,fit};
+  p.drawings=true;
+  p.parts.push({name:'Screw',parent:'Part1',features:[],mate});
+  assert.deepEqual(solidPlan(JSON.stringify(p)),p);
+  for(const bad of [null,{}, {...fit,shaft:[3]}, {...fit,bore:[0,null]}, {...fit,source:42}]){
+    p.parts[1].mate={...mate,fit:bad};
+    assert.equal(solidPlan(JSON.stringify(p)),undefined);
+  }
+  p.parts[1].mate={...mate,axes:undefined};
+  assert.equal(solidPlan(JSON.stringify(p)),undefined);
+});

@@ -129,7 +129,7 @@ function Canvas({f,zh,commit}:{f:Profile; zh:boolean; commit:(v:Profile)=>void})
 }
 
 function axes(p:Piece) {
-  return p.features.flatMap((f,i)=>['cylinder','revolve'].includes(f.kind)?[i+1]:[]);
+  return p.features.flatMap((f,i)=>['cylinder','revolve','fastener'].includes(f.kind)?[i+1]:[]);
 }
 
 export function Mates({plan,write,zh}:Props) {
@@ -153,7 +153,7 @@ export function Mates({plan,write,zh}:Props) {
       {m && <>
         <select className={field} aria-label={zh?'同轴基准':'Axis references'} value={m.axes?.join('/')??''}
           onChange={e=>change({...m,axes:e.target.value?e.target.value.split('/').map(Number) as [number,number]:undefined})}>
-          <option value="">{zh?'对齐局部原点 X / Y':'Align local X / Y origins'}</option>
+          <option disabled={!!m.fit} value="">{zh?'对齐局部原点 X / Y':'Align local X / Y origins'}</option>
           {a.flatMap(x=>b.map(y=><option key={x+'/'+y} value={x+'/'+y}>{zh?'同轴':'Coaxial'} · {parent.name} #{x} ↔ {p.name} #{y}</option>))}
         </select>
         <div className="flex gap-2 items-end">
@@ -167,6 +167,25 @@ export function Mates({plan,write,zh}:Props) {
           <input type="checkbox" checked={!!m.contact} disabled={!contactAllowed&&!m.contact} onChange={e=>change({...m,contact:e.target.checked})}/>
           {zh?'要求平面贴合':'Require face contact'}
         </label>
+        {m.axes && <label className="flex items-center gap-2">
+          <input type="checkbox" checked={!!m.fit} onChange={e=>change({...m,fit:e.target.checked?{bore:[0,0],shaft:[0,0],required:[0,0],source:''}:undefined})}/>
+          {zh?'检查孔轴直径间隙':'Check diametral clearance'}
+        </label>}
+        {m.fit && <div className="space-y-1 p-2 bg-slate-950 rounded">
+          <p className="text-slate-400">{zh?'输入成品直径极限与允许间隙，单位 mm。示例数据仅供测试。':'Enter finished diameter limits and acceptable clearance in mm. Example limits are for testing only.'}</p>
+          {(['bore','shaft','required'] as const).map((key,j)=>{
+            const fit=m.fit!;
+            const title=(zh?['孔径','轴径','允许间隙']:['Bore','Shaft','Clearance'])[j];
+            return <div className="flex gap-2" key={key}>{fit[key].map((v,k)=>
+              <NumberField key={k} label={title+' '+(k?'max':'min')} value={v} change={n=>{
+                const pair:[number,number]=[...fit[key]];
+                pair[k]=n;change({...m,fit:{...fit,[key]:pair}});
+              }}/>)}</div>;
+          })}
+          <label>{zh?'公差依据':'Limit source'}<input className={field} key={m.fit.source} defaultValue={m.fit.source} onBlur={e=>{
+            if(e.target.value!==m.fit!.source)change({...m,fit:{...m.fit!,source:e.target.value}});
+          }}/></label>
+        </div>}
         {!contactAllowed && <p className={m.contact?'text-amber-300':'text-slate-400'}>{zh?'贴合要求选择上方或下方，Z 距离和全局最小间隙均为 0。':'Contact requires above or below, zero Z offset and zero minimum gap.'}</p>}
         <p className="text-slate-400">{zh?'按 STEP 包围盒定位，距离沿父件 +Z 计。贴合需核对实际间隙。':'Uses STEP bounds and signed parent Z. Check the measured gap for contact.'}</p>
       </>}

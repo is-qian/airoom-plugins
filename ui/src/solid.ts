@@ -1,12 +1,19 @@
 export type XY = [number, number];
 export type Dimension = {edge:number; dx?:number; dy?:number};
 export type Profile = {kind:'extrude'|'revolve'; points:XY[]; dimensions?:Dimension[]; height?:number};
-export type Mate = {contact?:boolean; axes?:[number,number]; plane:'bottom'|'top'|'above'|'below'; distance:number; angle:number};
+type Range=[number,number];
+export type Fit={bore:Range;shaft:Range;required:Range;source:string};
+export type Mate = {fit?:Fit;contact?:boolean; axes?:[number,number]; plane:'bottom'|'top'|'above'|'below'; distance:number; angle:number};
 export type Piece = {name:string; parent?:string; features:{kind:string}[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
-export type Plan = {parts:Piece[]; clearance?:number};
+export type Plan = {drawings?:boolean;parts:Piece[]; clearance?:number};
 
 function validMate(m:Mate) {
+  if(m?.fit!==undefined){
+    const f=m.fit;
+    if(!m.axes || typeof f?.source!=='string' || ![f.bore,f.shaft,f.required].every(pair=>
+      Array.isArray(pair)&&pair.length===2&&pair.every(Number.isFinite)))return false;
+  }
   return m && (m.contact===undefined||typeof m.contact==='boolean') && ['bottom','top','above','below'].includes(m.plane) && Number.isFinite(m.distance)
     && Number.isFinite(m.angle) && (m.axes===undefined || (Array.isArray(m.axes) && m.axes.length===2 && m.axes.every(Number.isInteger)));
 }
@@ -23,7 +30,7 @@ export function profile(f:{kind:string}): f is Profile {
 export function solidPlan(text:string):Plan|undefined {
   try {
     const p=JSON.parse(text);
-    if (!Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
+    if ((p?.drawings!==undefined&&typeof p.drawings!=='boolean') || !Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
         (p.clearance!==undefined && !Number.isFinite(p.clearance))) return;
     for(const part of p.parts) {
       if(typeof part?.name!=='string' || (part.mate!==undefined
@@ -105,4 +112,22 @@ export function newSketch(kind:Profile['kind']):Plan {
   const points=kind==='extrude'?[[0,0],[32,0],[32,18],[0,18]]:[[0,0],[6,0],[6,12],[0,12]];
   const feature={kind,op:'new',at:[0,0,0],points,...(kind==='extrude'?{height:4}:{})};
   return {parts:[{name:'Part1',at:[0,0,0],features:[feature]}]};
+}
+
+export const families=['socket_head_cap_screw','hex_nut','washer','brass_standoff'] as const;
+export type Family=typeof families[number];
+export const sizes=['M2','M2.5','M3','M4','M5','M6'];
+export const lengths=[6,8,10,12,16,20];
+export function addFastener(plan:Plan|undefined,family:Family,size:string,length:number,parent?:string):Plan|undefined {
+  const parts=plan?.parts??[];
+  if(parts.length>=8 || (parent && !parts.some(p=>p.name===parent)))return;
+  const post=family==='brass_standoff';
+  if(!post && !sizes.includes(size))return;
+  if(family==='socket_head_cap_screw' && !lengths.includes(length))return;
+  const feature={kind:'fastener',family,size:post?'M3':size,length:post?10:family==='socket_head_cap_screw'?length:undefined};
+  const prefix=['Screw','Nut','Washer','Post'][families.indexOf(family)];
+  let i=1;
+  while(parts.some(p=>p.name===prefix+i))i++;
+  const item:Piece={name:prefix+i,parent:parent||undefined,at:[0,0,0],features:[feature]};
+  return {...plan,parts:[...parts,item]};
 }

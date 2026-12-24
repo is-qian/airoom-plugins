@@ -1,14 +1,17 @@
 import {useState} from 'react';
 import {Mates,SolidSketch} from './SolidSketch';
+import {SolidHardware} from './SolidHardware';
 import {SolidViewer} from './SolidViewer';
 import {newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
+  drawings?:{file:string;part:string;dimensions:number;findings:{kind:string;count:number}[]}[];
+  hardware?:{reference:string;size:string;length:number|null;occurrences:string[];quantity:number}[];
   meshes?:string[]; views?:Record<string,string>; status:'clear'|'blocked'; proposal?:string; folder?:string;
   board?:{nominal:number;exported:number;margin:number};
   coverage?:{included:number;total:number;missing:string[]};
   parts:{name:string;file:string;volume:number;bounds:number[];pose:number[][];relative?:{at:number[];turn:number}}[];
-  checks:{pair:string[];gap:number;minimum:number;overlap:number;contactArea?:number;status:'no_contact'|'clear'|'overlap'|'gap'}[];
+  checks:{pair:string[];gap:number;minimum:number;overlap:number;contactArea?:number;fit?:{measured:number[];required:number[];margin:number;source:string;status:'clear'|'out_of_range'|'outside_limits'|'ambiguous_geometry'};status:'fit'|'no_contact'|'clear'|'overlap'|'gap'}[];
 };
 type Props={
   zh:boolean; path:string; revision?:string; available:boolean;
@@ -42,10 +45,10 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
     (back?remember:redo)(stack.slice(0,-1));
     update(stack[stack.length-1]);
   };
-  async function run(action:'solid_example'|'solid'|'publish'|'discard'){
+  async function run(action:'solid_example'|'solid'|'publish'|'discard',index=0){
     fail('');wait(true);save('');select('iso');
     try{
-      if(action==='solid_example')write(await query({action}));
+      if(action==='solid_example')write(await query({action,index}));
       else if(action==='solid' && req)show(await query<Report>(req));
       else if(report?.proposal){
         const result=await query<{folder:string;published:boolean}>({action,proposal:report.proposal});
@@ -58,7 +61,8 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
   if(report?.meshes)views.push('orbit');
   const current=views.includes(view)?view:views[0];
   const angles:Record<string,string>=zh?{orbit:'交互 3D',iso:'轴测',front:'正视',bottom:'底视'}:{orbit:'Orbit 3D',iso:'Isometric',front:'Front',bottom:'Bottom'};
-  const labels=zh?{no_contact:'未贴合',gap:'间隙不足',overlap:'实体干涉',clear:'符合'}:{no_contact:'No contact',gap:'Low gap',overlap:'Overlap',clear:'Clear'};
+  const fitLabels=zh?{clear:'符合',out_of_range:'间隙超限',outside_limits:'实体直径超限',ambiguous_geometry:'无唯一配合面'}:{clear:'Clear',out_of_range:'Outside clearance range',outside_limits:'Diameter outside limits',ambiguous_geometry:'No unique mating surfaces'};
+  const labels=zh?{fit:'配合异常',no_contact:'未贴合',gap:'间隙不足',overlap:'实体干涉',clear:'符合'}:{fit:'Fit issue',no_contact:'No contact',gap:'Low gap',overlap:'Overlap',clear:'Clear'};
   return <details className="rounded-lg border border-slate-700 px-3 py-2 bg-slate-900 text-xs text-slate-200">
     <summary className="cursor-pointer font-semibold">{zh?'SolidCraft · 零件与装配':'SolidCraft · Parts and assembly'}</summary>
     <fieldset disabled={busy} className="space-y-3 min-w-0 mt-3 border-0 p-0">
@@ -76,6 +80,11 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           </>}
           {insert && <button className={button} onClick={()=>insert((zh?'请用 hardware_query 的 solid_example 和 solid 设计并复核装配，返回可粘贴的完整 plan JSON 和未核实项。':'Use hardware_query solid_example and solid to design and check an assembly. Return pasteable plan JSON and list unknowns.')+'\n'+JSON.stringify(req??(linked?{path,revision}:{})))}>{zh?'请员工设计':'Ask for a design'}</button>}
         </div>
+        {(plan||!text.trim())&&<SolidHardware {...{plan,zh,write}} load={i=>void run('solid_example',i)}/>}
+        {plan && <label className="flex gap-2 items-center">
+          <input type="checkbox" checked={!!plan.drawings} onChange={e=>write({...plan,drawings:e.target.checked})}/>
+          {zh?'自制件生成四视图和模型尺寸 · PDF 草稿':'Draft PDFs with four views and model dimensions for custom parts'}
+        </label>}
         <label className="flex gap-2 items-center">
           <input type="checkbox" checked={linked} disabled={!revision} onChange={e=>{link(e.target.checked);update(text)}}/>
           {zh?'联查当前 PCB 与已加载器件':'Include PCB and loaded components'}
@@ -120,6 +129,23 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           <span>{p.bounds.slice(3).map((v,i)=>fmt(v-p.bounds[i])).join(' × ')} mm · {fmt(p.volume)} mm³</span>
           {plan?.parts[i]?.mate && p.relative && <span className="w-full text-teal-300">{zh?'相对位置':'Relative pose'} · {p.relative.at.map(fmt).join(', ')} mm · {fmt(p.relative.turn)}°</span>}
         </div>)}
+        {report.hardware && <div className="rounded border border-slate-700 p-2">
+          <strong>{zh?'紧固件清单':'Fastener BOM'}</strong>
+          {report.hardware.map(h=><div key={h.occurrences[0]} className="flex justify-between gap-2 py-1">
+            <span>{h.reference} · {h.size}{h.length?' × '+h.length+' mm':''}</span>
+            <span className="break-all">{h.occurrences.join(', ')} · {h.quantity} {zh?'件':'pcs'}</span></div>)}
+          <p className="text-amber-300">{zh?'简化模型，需核实螺纹、有效啮合长度和工具空间。':'Simplified parts. Verify threads, engagement and tool access.'}</p>
+        </div>}
+        {report.drawings?.map(d=><div key={d.file} className="rounded bg-slate-950 p-2">
+          <strong>{d.part} · {d.file} · {d.dimensions} {zh?'处尺寸':'dimensions'}</strong>
+          <p className="text-slate-400">{zh?'工程图草稿，复核孔位、标注及标题栏。':'Draft only. Review hole locations, annotations and title block.'}</p>
+          {d.findings.map(f=><span key={f.kind} className="text-amber-300 mr-2">{f.kind==='overridden'?(zh?'标题栏覆盖':'Field overrides'):f.kind} × {f.count}</span>)}
+        </div>)}
+        {report.checks.map(c=>c.fit&&<div key={c.pair.join('/')} className="rounded bg-slate-950 p-2 space-y-1">
+          <strong className={c.fit.status==='clear'?'text-teal-300':'text-rose-300'}>{c.pair.join(' / ')} · {fitLabels[c.fit.status]}</strong>
+          <p>{zh?'直径间隙':'Diametral clearance'} {c.fit.measured.join(' … ')} mm · {zh?'要求':'Required'} {c.fit.required.join(' … ')} mm</p>
+          <p className="text-slate-400 break-all">{zh?'最小裕量':'Worst margin'} {c.fit.margin} mm · {c.fit.source}</p>
+        </div>)}
         {report.board && report.coverage && <div className="text-slate-300">
           <p>PCBA · {report.coverage.included}/{report.coverage.total} STEP · {zh?'标称 / 导出板厚':'Nominal / exported'} {fmt(report.board.nominal)} / {fmt(report.board.exported)} mm</p>
           <p>{zh?'板厚差保守加到所有板件间隙':'Extra clearance on all PCB pairs'} +{fmt(report.board.margin)} mm</p>
@@ -133,7 +159,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
             <td className={c.status==='clear'?'text-teal-300':'text-rose-300'}>{labels[c.status]}</td>
           </tr>)}</tbody>
         </table>}
-        <p className="text-slate-400">{zh?'仅核对静态实体。装配 STEP 仅含机械零件，公差、运动和实物配合待验证。':'Static solids only. Assembly STEP contains mechanical parts only. Verify tolerances, motion and physical fit.'}</p>
+        <p className="text-slate-400">{zh?'仅核对静态实体。装配 STEP 仅含机械零件，未指定公差、运动和实物配合待验证。':'Static solids only. Assembly STEP contains mechanical parts only. Verify unspecified tolerances, motion and physical fit.'}</p>
         {report.proposal && <div className="flex gap-2">
           <button className={button} onClick={()=>void run('discard')}>{zh?'返回修改':'Back to edit'}</button>
           <button className={button+' bg-teal-900 flex-1'} onClick={()=>void run('publish')}>{zh?'批准另存装配':'Approve and save assembly'}</button>
