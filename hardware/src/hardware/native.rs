@@ -5,6 +5,7 @@ pub(super) fn example(index: usize) -> Result<Value> {
     let mut plan: Value = serde_json::from_str(match index {
         0 | 2 => include_str!("native-example.json"),
         1 => include_str!("native-planning.json"),
+        3 => include_str!("native-pair.json"),
         _ => return Err(invalid("Unknown native example")),
     })?;
     if index == 2 {
@@ -174,8 +175,33 @@ pub(super) async fn run(
     }
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    if plan.get("routePair").is_some()
+        && (["describe", "audit", "pins", "plan_check"]
+            .iter()
+            .any(|k| plan.get(*k).is_some())
+            || plan["board"].as_array().is_some_and(|ops| {
+                ops.iter()
+                    .any(|op| op["dry_run"] == true || op["import_netlist"]["dry_run"] == true)
+            }))
+    {
+        return Err(invalid("Do not mix routePair with read-only previews"));
+    }
     if plan.get("describe").is_some() {
-        return execute(dir, "", plan).await;
+        if plan["describe"] == "routePair" {
+            return Ok(
+                json!({"routePair":example(3)?["routePair"],"scope":"After board operations. Two aligned pad pairs with no prior routes. Straight outer-layer trunk and 45 degree fanouts. Width and edge gap in mm. Requires clean board DRC and parity."}),
+            );
+        }
+        let mut help = execute(dir, "", plan).await?;
+        if plan["describe"] == "constraints" {
+            help["constraints"]["matchGroups"] = example(3)?["constraints"]["matchGroups"].clone();
+            help["constraints"]["returnPaths"] = json!([{"net":"/CLK","reference":"GND","planes":{"F.Cu":"In1.Cu","B.Cu":"In2.Cu"},"stitchMm":2.0}]);
+            help["signalScope"]=json!("Illustrative values only. Two-pad net delay totals need user psPerMm for all layers and viaPs when vias are present. Return paths check saved fill under segment centrelines and nearby through vias. No field solver.");
+        }
+        if plan["describe"] == true {
+            help["routePair"] = example(3)?["routePair"].clone()
+        }
+        return Ok(help);
     }
     let expected = plan.get("expect").map(intent::expected).transpose()?;
     if plan.get("pins").is_some() || plan.get("plan_check").is_some() {
@@ -227,14 +253,37 @@ pub(super) async fn run(
     } else {
         plan
     };
-    let engine = execute(dir, &file, plan).await?;
+    let mut first = plan.clone();
+    let pair = first
+        .as_object_mut()
+        .unwrap()
+        .remove("routePair")
+        .map(serde_json::from_value::<routing::Pair>)
+        .transpose()?;
+    let mut engine = execute(dir, &file, &first).await?;
+    let failures = routing::failures(&engine);
+    let mut pair_plan = None;
+    if let Some(pair) = pair.filter(|_| engine["blocked"] != true && failures.is_none()) {
+        let generated = pair.plan(&Design::open(&input, &file)?)?;
+        // The previous worker leaves its socket behind in this private tempdir.
+        let socket = dir.join("board.sock");
+        if socket.exists() {
+            fs::remove_file(socket)?;
+        }
+        let pass = execute(dir, &file, &generated.operations()).await?;
+        if !pass["board"]["saved"].is_string() {
+            return Err(invalid("KiCad did not save the pair"));
+        }
+        engine["pair"] = pass["board"].clone();
+        pair_plan = Some(generated);
+    }
     let mut result = json!({"operations":engine,"status":"preview","revision":req.revision});
     if let Some(old) = &original {
         if snapshot(root.clone(), file.clone()).await?.revision != old.revision {
             return Err(invalid("Design changed during editing. Refresh first"));
         }
     }
-    if let Some(reason) = routing::failures(&engine) {
+    if let Some(reason) = failures {
         result["routing"] = reason;
         result["status"] = json!("blocked");
         if agent && result.to_string().len() > 32000 {
@@ -247,6 +296,7 @@ pub(super) async fn run(
         return Ok(result);
     }
     let inspection = original.is_some()
+        && pair_plan.is_none()
         && engine["board"]["stackupEdit"]["changed"] != true
         && !["board", "schematic"].iter().any(|k| {
             engine[*k]["saved"].is_string()
@@ -339,7 +389,16 @@ pub(super) async fn run(
     }
     if d.board.is_some() {
         result["pcb"] = intent::board(&d, original.as_ref(), plan.get("constraints"))?;
-        result["drc"] = report(&d, Action::Drc).await?
+        result["drc"] = report(&d, Action::Drc).await?;
+        if let Some(generated) = pair_plan {
+            generated.verify(&d)?;
+            result["pair"] = generated.report;
+            result["pair"]["verified"] = json!(
+                result["drc"]["total"] == 0
+                    && result["drc"]["schematic_parity_checked"] == true
+                    && result["drc"]["skippedLibraries"] == 0
+            );
+        }
     }
     if plan["board"]
         .as_array()
@@ -385,6 +444,7 @@ pub(super) async fn run(
         .is_some_and(|rows| !rows.is_empty())
         && result["drc"]["errors"] != 0;
     let blocked = signal_errors
+        || result["pair"]["verified"] == false
         || result["intent"]["matched"] == false
         || result["pcb"]["total"].as_u64().unwrap_or_default() > 0;
     if blocked {

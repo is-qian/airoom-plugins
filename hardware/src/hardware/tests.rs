@@ -1419,3 +1419,41 @@ async fn exact_cross_probe_and_private_notes() {
     .await
     .is_err());
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn routing_pair_geometry_approval_and_failure_diagnostics() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let native = |plan| query(root, request(json!({"action":"native","plan":plan})), false);
+    let mut plan = native::example(0).unwrap();
+    plan["board"][3]["width"] = json!(6);
+    let blocked = native(plan).await.unwrap();
+    assert_eq!(blocked["status"], "blocked");
+    assert!(blocked.get("proposal").is_none());
+    assert_eq!(blocked["routing"]["count"], 2);
+    assert_eq!(blocked["routing"]["failures"][0]["hint"], "escape");
+    let mut coupon = native::example(3).unwrap();
+    let ok = native(coupon.clone()).await.unwrap();
+    assert_eq!(ok["pair"]["verified"], true);
+    assert_eq!(ok["operations"]["audit"]["findings"], json!([]));
+    assert_eq!(ok["intent"]["matched"], true);
+    assert_eq!(ok["pcb"]["segments"], 6);
+    assert_eq!(ok["pcb"]["checks"], 2);
+    assert_eq!(ok["pcb"]["signals"][0]["deltaMm"], 0.);
+    assert!(ok["pcb"]["signals"][0]["skewPs"].as_f64().unwrap() < 1e-6);
+    assert!(ok["proposal"].is_string());
+    query(
+        root,
+        request(json!({"action":"discard","proposal":ok["proposal"]})),
+        false,
+    )
+    .await
+    .unwrap();
+    coupon["routePair"]["gap"] = json!(0.05);
+    let bad = native(coupon).await.unwrap();
+    assert_eq!(bad["status"], "blocked");
+    assert_eq!(bad["pair"]["verified"], false);
+    assert!(bad.get("proposal").is_none());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}

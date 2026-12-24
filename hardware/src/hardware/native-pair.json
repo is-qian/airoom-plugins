@@ -1,0 +1,131 @@
+{
+  "create": {
+    "layers": 4,
+    "name": "UsbPairCoupon",
+    "size": [
+      45,
+      30
+    ]
+  },
+  "plan_apply": {
+    "blocks": [
+      {
+        "labels": [
+          {
+            "net": "USB_DP",
+            "pin": "R1.1",
+            "stub": 4
+          },
+          {
+            "net": "USB_DM",
+            "pin": "R1.2",
+            "stub": 4
+          }
+        ],
+        "parts": [
+          {
+            "at": [
+              0,
+              0
+            ],
+            "fp": "Resistor_SMD:R_0805_2012Metric",
+            "lib": "Device:R",
+            "mpn": "DEMO-1K",
+            "ref": "R1",
+            "value": "1k"
+          }
+        ],
+        "title": "Input"
+      },
+      {
+        "labels": [
+          {
+            "net": "USB_DP",
+            "pin": "R2.1",
+            "stub": 4
+          },
+          {
+            "net": "USB_DM",
+            "pin": "R2.2",
+            "stub": 4
+          }
+        ],
+        "parts": [
+          {
+            "at": [
+              0,
+              0
+            ],
+            "fp": "Resistor_SMD:R_0805_2012Metric",
+            "lib": "Device:R",
+            "mpn": "DEMO-1K",
+            "ref": "R2",
+            "value": "1k"
+          }
+        ],
+        "title": "Output"
+      }
+    ],
+    "paper": "auto",
+    "title": "Differential pair coupon"
+  },
+  "expect": {
+    "USB_DP": [
+      "R1.1",
+      "R2.1"
+    ],
+    "USB_DM": [
+      "R1.2",
+      "R2.2"
+    ]
+  },
+  "board": [
+    {
+      "import_netlist": {
+        "match_mode": "uuid"
+      }
+    },
+    {
+      "move": "R1",
+      "rot": 90,
+      "to": [
+        108,
+        115
+      ]
+    },
+    {
+      "move": "R2",
+      "rot": 90,
+      "to": [
+        137,
+        115
+      ]
+    }
+  ],
+  "routePair": {
+    "gap": 0.25,
+    "layer": "F.Cu",
+    "nets": [
+      "/USB_DP",
+      "/USB_DM"
+    ],
+    "width": 0.2
+  },
+  "constraints": {
+    "matchGroups": [
+      {
+        "maxDeltaMm": 0.05,
+        "nets": [
+          "/USB_DP",
+          "/USB_DM"
+        ],
+        "timing": {
+          "maxSkewPs": 1.0,
+          "psPerMm": {
+            "F.Cu": 6.0
+          }
+        }
+      }
+    ]
+  }
+}
