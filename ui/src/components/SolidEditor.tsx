@@ -1,10 +1,12 @@
 import {useState} from 'react';
+import {Processes,ProcessReview,type Inspection} from './SolidProcesses';
 import {Mates,SolidSketch} from './SolidSketch';
 import {SolidHardware} from './SolidHardware';
 import {SolidViewer} from './SolidViewer';
 import {newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
+  process?:Inspection[];
   drawings?:{file:string;part:string;dimensions:number;findings:{kind:string;count:number}[]}[];
   hardware?:{reference:string;size:string;length:number|null;occurrences:string[];quantity:number}[];
   meshes?:string[]; views?:Record<string,string>; status:'clear'|'blocked'; proposal?:string; folder?:string;
@@ -104,6 +106,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
                   if(j===3)p.turn=n;else p.at[j]=n;write(plan)}}/>)}
             </div>)}
           </div>
+          <Processes {...{plan,write,zh}}/>
           <Mates {...{plan,write,zh}}/>
           <SolidSketch {...{plan,write,zh}}/>
         </div>}
@@ -136,6 +139,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
             <span className="break-all">{h.occurrences.join(', ')} · {h.quantity} {zh?'件':'pcs'}</span></div>)}
           <p className="text-amber-300">{zh?'简化模型，需核实螺纹、有效啮合长度和工具空间。':'Simplified parts. Verify threads, engagement and tool access.'}</p>
         </div>}
+        {report.process?.map(row=><ProcessReview key={row.part} {...{row,zh}}/>)}
         {report.drawings?.map(d=><div key={d.file} className="rounded bg-slate-950 p-2">
           <strong>{d.part} · {d.file} · {d.dimensions} {zh?'处尺寸':'dimensions'}</strong>
           <p className="text-slate-400">{zh?'工程图草稿，复核孔位、标注及标题栏。':'Draft only. Review hole locations, annotations and title block.'}</p>

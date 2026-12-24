@@ -4,7 +4,11 @@ export type Profile = {kind:'extrude'|'revolve'; points:XY[]; dimensions?:Dimens
 type Range=[number,number];
 export type Fit={bore:Range;shaft:Range;required:Range;source:string};
 export type Mate = {fit?:Fit;contact?:boolean; axes?:[number,number]; plane:'bottom'|'top'|'above'|'below'; distance:number; angle:number};
-export type Piece = {name:string; parent?:string; features:{kind:string}[]} &
+export type Process={kind:'print';angle:number}|{kind:'cnc';radius:number;wall:number;ratio:number}|{kind:'sheet';thickness:number};
+function validProcess(s:Process){
+  return s && (s.kind==='print'?Number.isFinite(s.angle):s.kind==='cnc'?[s.radius,s.wall,s.ratio].every(Number.isFinite):s.kind==='sheet'&&Number.isFinite(s.thickness));
+}
+export type Piece = {process?:Process;name:string; parent?:string; features:{kind:string}[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
 export type Plan = {drawings?:boolean;parts:Piece[]; clearance?:number};
 
@@ -33,7 +37,7 @@ export function solidPlan(text:string):Plan|undefined {
     if ((p?.drawings!==undefined&&typeof p.drawings!=='boolean') || !Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
         (p.clearance!==undefined && !Number.isFinite(p.clearance))) return;
     for(const part of p.parts) {
-      if(typeof part?.name!=='string' || (part.mate!==undefined
+      if(typeof part?.name!=='string' || (part.process!==undefined && !validProcess(part.process)) || (part.mate!==undefined
           ? (!validMate(part.mate) || !part.parent || part.at!==undefined || part.turn!==undefined)
           : (!Array.isArray(part.at) || part.at.length!==3 || !part.at.every(Number.isFinite) ||
             (part.turn!==undefined && !Number.isFinite(part.turn)))) ||

@@ -83,3 +83,15 @@ test('fit input requires paired limits, axes and source, preserves drawing reque
   p.parts[1].mate={...mate,axes:undefined};
   assert.equal(solidPlan(JSON.stringify(p)),undefined);
 });
+
+test('process inputs must include numeric limits',()=>{
+  const plan=newSketch('extrude');
+  for(const process of [{kind:'print',angle:45},{kind:'sheet',thickness:4},{kind:'cnc',wall:1,radius:2,ratio:4}]){
+    plan.parts[0].process=process;
+    assert.deepEqual(solidPlan(JSON.stringify(plan)),plan);
+  }
+  for(const process of [null,{}, {kind:'print',angle:'90'}, {kind:'sheet'}, {kind:'cnc',wall:2}]){
+    plan.parts[0].process=process;
+    assert.equal(solidPlan(JSON.stringify(plan)),undefined);
+  }
+});
