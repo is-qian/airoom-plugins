@@ -5,10 +5,18 @@ pub(super) fn example(index: usize) -> Result<Value> {
     let mut plan: Value = serde_json::from_str(match index {
         0 | 2 => include_str!("native-example.json"),
         1 => include_str!("native-planning.json"),
-        3 | 4 => include_str!("native-pair.json"),
+        3 | 4 | 6 => include_str!("native-pair.json"),
         5 => return routing::Escape::example(),
         _ => return Err(invalid("Unknown native example")),
     })?;
+    if index == 6 {
+        plan["create"]["name"] = json!("ObstacleCoupon");
+        plan["board"].as_array_mut().unwrap().extend([
+            json!({"place_footprint":{"lib":"MountingHole:MountingHole_3.2mm_M3","ref":"H1","at":[122,115]}}),
+            json!({"set":"H1","board_only":true,"in_bom":false,"in_pos":false})
+        ]);
+        plan["routePair"]["detour"] = json!({"step":0.5,"maxOffset":4,"clearance":0.3});
+    }
     if index == 4 {
         plan["create"]["name"] = json!("PairViaCoupon");
         plan["board"][2]["to"] = json!([137, 120]);
@@ -228,7 +236,7 @@ pub(super) async fn run(
         }
         if plan["describe"] == "routePair" {
             return Ok(
-                json!({"routePair":example(4)?["routePair"],"scope":"Two unrouted pads per net. Omit guide for parallel or perpendicular rows. Up to 32 guide points in board mm, turns up to 45 degrees. Paired through vias on straight runs only. Optional tune adds signed extra mm to both traces. Width and edge gap in mm. Requires clean board DRC and parity."}),
+                json!({"routePair":example(4)?["routePair"],"alternative":example(6)?["routePair"],"scope":"Two unrouted pads per net. For aligned rows use detour instead of guide and tune. Use step >= width + gap, maxOffset 1–32 steps, clearance from fab rules. Single layer only. Omit guide for parallel or perpendicular rows. Up to 32 guide points in board mm, turns up to 45 degrees. Paired through vias on straight runs only. Optional tune adds signed extra mm to both traces. Width and edge gap in mm. Requires clean board DRC and parity."}),
             );
         }
         let mut help = execute(dir, "", plan).await?;

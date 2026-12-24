@@ -1,4 +1,6 @@
 use super::*;
+mod search;
+pub(super) use search::{verify_detour, Detour};
 
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -158,7 +160,12 @@ impl Pair {
             return Err(invalid("Pair pad pitch is smaller than width plus gap"));
         }
         let mut path = vec![station(centers[0])];
-        if self.guide.is_empty() {
+        if let Some(detour) = &self.detour {
+            if !self.guide.is_empty() || self.tune.is_some() {
+                return Err(invalid("Use detour without guide or tune"));
+            }
+            path.extend(detour.search(self, pcb, centers, fan)?);
+        } else if self.guide.is_empty() {
             let u = normal(unit(delta[0])?);
             let diff = sub(centers[1], centers[0]);
             let u = if dot(u, diff) < 0. { [-u[0], -u[1]] } else { u };
@@ -272,9 +279,13 @@ impl Pair {
             tracks.extend(holes);
         }
 
+        let detour = self.detour.as_ref().map(|s| {
+            json!({"clearance":s.clearance,"step":s.step,"maxOffset":s.max_offset,
+            "guide":path[1..last].iter().map(|p|p.at).collect::<Vec<_>>()})
+        });
         Ok(RoutePlan {
             tracks,
-            report: json!({"nets":self.nets,"layer":self.layer,"layers":layers,"width":self.width,"gap":self.gap,
+            report: json!({"detour":detour,"nets":self.nets,"layer":self.layer,"layers":layers,"width":self.width,"gap":self.gap,
             "coupledMm":coupled,"fanoutMm":(fan[0]+fan[1])*2f64.sqrt(),
             "turns":turns,"viaPairs":layers.len()-1,"extraMm":self.tune.as_ref().map(|t|t.extra.abs()).unwrap_or_default()}),
         })

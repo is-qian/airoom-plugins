@@ -145,6 +145,7 @@ pub(super) struct Pair {
     #[serde(default)]
     guide: Vec<path::Station>,
     tune: Option<path::Tune>,
+    detour: Option<path::Detour>,
 }
 
 pub(super) struct RoutePlan {
@@ -218,7 +219,11 @@ impl RoutePlan {
         if self.report.get("balls").is_some() {
             escape::measure(&mut self.report, &pcb, &lines, &holes)
         } else {
-            path::measure(&mut self.report, &lines, &holes)
+            path::measure(&mut self.report, &lines, &holes)?;
+            if self.report["detour"].is_object() {
+                path::verify_detour(&mut self.report, &pcb, &lines)?;
+            }
+            Ok(())
         }
     }
 }

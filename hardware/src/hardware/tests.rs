@@ -1575,3 +1575,28 @@ async fn bga_escape_readback_and_drc_gate() {
     assert!(bad.get("proposal").is_none());
     assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn pair_detour_avoids_mounting_hole() {
+    let ws = tempfile::tempdir().unwrap();
+    let run = |plan| {
+        query(
+            ws.path(),
+            request(json!({"action":"native","plan":plan})),
+            true,
+        )
+    };
+    let mut plan = native::example(6).unwrap();
+    let good = run(plan.clone()).await.unwrap();
+    assert_eq!(good["pair"]["verified"], true);
+    assert!(good["pair"]["detour"]["observedMm"].as_f64().unwrap() >= 0.3);
+    assert_eq!(good["pair"]["turns"], 4);
+    assert!(good["pair"]["deltaMm"].as_f64().unwrap() < 1e-5);
+    assert!(good["pair"].get("geometry").is_none());
+    plan["routePair"]["detour"]["maxOffset"] = json!(1);
+    assert!(run(plan.clone()).await.is_err());
+    plan["routePair"].as_object_mut().unwrap().remove("detour");
+    assert_eq!(run(plan).await.unwrap()["status"], "blocked");
+    assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 0);
+}
