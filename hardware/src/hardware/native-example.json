@@ -1,0 +1,101 @@
+{
+  "create": {
+    "name": "NativeDemo",
+    "size": [
+      45,
+      30
+    ],
+    "layers": 4
+  },
+  "schematic": [
+    {
+      "add": [
+        {
+          "sheet": {
+            "name": "Power",
+            "file": "power.kicad_sch",
+            "at": [
+              50.8,
+              50.8
+            ],
+            "size": [
+              32,
+              24
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sheet": "Power",
+      "add": [
+        {
+          "symbol": {
+            "lib": "Device:R",
+            "ref": "R1",
+            "value": "1k",
+            "at": [
+              50.8,
+              50.8
+            ],
+            "footprint": "Resistor_SMD:R_0805_2012Metric",
+            "pins": {
+              "1": "TEST_A",
+              "2": "TEST_B"
+            }
+          }
+        },
+        {
+          "symbol": {
+            "lib": "Device:R",
+            "ref": "R2",
+            "value": "1k",
+            "at": [
+              76.2,
+              50.8
+            ],
+            "footprint": "Resistor_SMD:R_0805_2012Metric",
+            "pins": {
+              "1": "TEST_A",
+              "2": "TEST_B"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "find": {
+        "kind": "symbol"
+      }
+    }
+  ],
+  "board": [
+    {
+      "import_netlist": {
+        "match_mode": "uuid"
+      }
+    },
+    {
+      "move": "R1",
+      "to": [
+        118,
+        115
+      ],
+      "rot": 90
+    },
+    {
+      "move": "R2",
+      "to": [
+        127,
+        115
+      ],
+      "rot": 90
+    },
+    {
+      "route": [
+        "R1"
+      ],
+      "atomic": true
+    }
+  ]
+}

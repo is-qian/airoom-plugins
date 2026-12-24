@@ -1,0 +1,226 @@
+import { useState } from 'react';
+import { placementPlan, type HardwareTarget } from '../hardware';
+import type { Lang } from '../i18n';
+import { Plot } from './HardwarePlot';
+
+type Check = { errors: number; warnings: number; excluded: number; total: number; rows: string[][]; schematic_parity_checked: boolean };
+type Change = { count: number; rows: string[][] };
+type Delta = { added: Change; removed: Change };
+type Findings = {
+  counts: Record<string, number>; skipped?: string[]; sheets?: number; clean?: boolean; parts?: number; paper?: string;
+  findings: {kind:string;advice?:boolean;fix?:string;items:{message:string;at?:unknown}[]}[];
+  more?:number; blocks?:{title:string;boxMm:number[]}[];
+};
+type Placement = {engine?:string; dry_run?:boolean; moves:number; fixed:number; proximity_violations:number; strict_geometry_pass:boolean; proposed?:{ref:string;at:number[];rot:number}[]};
+export type Preview = {
+  status?:string;
+  intent?:{matched:boolean;expected:number;total:number;issues:unknown[][]};
+  pcb?:{layers:number;footprints:number;segments:number;arcs:number;vias:number;zones:number;filled:number;lengthMm:Record<string,number>;checks:number;total:number;issues:unknown[][];moves:unknown[][];moved:number};
+
+  proposal?: string; project?: string; changed?: string[]; omitted?: string[];
+  operations?: { planning?:Findings; audit?:Findings; board?:{results?:Placement[]} }; erc?: Check; drc?: Check; netlist?: Delta; bom?: Delta;
+  partialViews?: boolean; views?: { before: boolean; name: string; board: boolean; svg: string }[];
+};
+type Props = {
+  lang: Lang; path: string; revision?: string; available: boolean;
+  initial?: HardwareTarget['native'];
+  query: <T>(args: Record<string, unknown>) => Promise<T>;
+  onSaved: (path: string) => void; canInsert: boolean; onInsert: (text: string) => void;
+};
+const btn = 'rounded border border-slate-700 hover:bg-slate-800 px-2 py-1.5 cursor-pointer disabled:opacity-50';
+const pretty = (data: unknown) => JSON.stringify(data, null, 2);
+
+export function NativeEditor({lang, path, revision, initial, available, query, onSaved, canInsert, onInsert}: Props) {
+  const zh = lang === 'zh-CN';
+  const [text, edit] = useState(pretty(initial?.plan ?? (path ? {board:[{find:{kind:'footprint',limit:10}}]} : {create:{name:'Board',size:[60,40]}})));
+  const [fixed, setFixed] = useState('');
+  const [moving, setMoving] = useState('');
+  const [anchor, setAnchor] = useState('');
+  const [distance, setDistance] = useState('2');
+  const placement=placementPlan(fixed,moving.trim(),anchor.trim(),Number(distance),true);
+  const layoutFields: [string,string,(s:string)=>void,string][]=[
+    [zh?'固定位号':'Fixed parts',fixed,setFixed,'U1, J1'],
+    [zh?'目标距离 mm':'Target mm',distance,setDistance,'2'],
+    [zh?'移动端焊盘':'Moving pad',moving,setMoving,'C1.1'],
+    [zh?'锚点同网焊盘':'Anchor on same net',anchor,setAnchor,'U1.4'],
+  ];
+  const [help, setHelp] = useState<object>();
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState('');
+  const [preview, show] = useState<Preview>();
+  const [note, setNote] = useState("");
+  const [useInitial, keep] = useState(!!initial);
+  const stale = useInitial && initial?.revision && initial.revision !== revision;
+  async function run(task: () => Promise<void>) {
+    wait(true);
+    fail('');
+    try { await task(); } catch(e) { fail(String(e)); } finally { wait(false); }
+  }
+  function reset() {
+    if (preview?.proposal) void query({action:'discard',proposal:preview.proposal}).catch(()=>{});
+    show(undefined);
+    fail('');
+  }
+  function inspect(preflight=false) {
+    void run(async () => {
+      const current = JSON.parse(text);
+      if(preflight && !current.plan_apply && !current.plan_check) throw new Error(zh?'请先载入分块示例或填写 plan_apply。':'Load the block example or supply plan_apply first.');
+      const plan = preflight ? {plan_check:current.plan_apply??current.plan_check,expect:current.expect} : current;
+      const base = plan.create || plan.describe || plan.pins || plan.plan_check ? {} : { path, revision };
+      const data = await query<Preview>({action:'native', ...base, plan, note});
+      show(data);
+    });
+  }
+  function save() {
+    if (!preview?.proposal || !preview.project) return;
+    const project = preview.project;
+    void run(async () => {
+      try { await query({action:'publish',proposal:preview.proposal}); }
+      finally { show(undefined); }
+      onSaved(project);
+    });
+  }
+  return <details open={initial ? true : undefined} className="rounded-lg border border-slate-700 bg-slate-900/50 p-2">
+    <summary className="cursor-pointer text-teal-200 font-medium">{zh?'原生 KiCad 编辑':'Native KiCad editor'}{initial && (zh?' · 员工提案':' · Proposal')}</summary>
+    {!available ? <p>{zh?'缺少原生编辑引擎':'Native engine unavailable'}</p> :
+      <fieldset className="mt-2 space-y-2 min-w-0" disabled={busy}>
+        <p className="text-amber-200">{zh?'只在副本执行。批准后另存 KiCad 10.99 草稿，旧版可能无法打开。生产文件需重新生成。':'Edits run on a copy. Approval saves a KiCad 10.99 draft. Older readers may fail. Regenerate manufacturing outputs.'}</p>
+        {stale && <p className="text-red-300">{zh?'员工提案版本已过期，请重新提交。':'Stale proposal. Request a new plan.'}</p>}
+        {!preview && <>
+          <div className="flex gap-1 flex-wrap">
+            <button className={btn} onClick={()=>{edit(pretty({create:{name:'Board',size:[60,40],layers:2}}));keep(false)}}>{zh?'新建工程':'New project'}</button>
+            {path && <button className={btn} onClick={()=>{edit(pretty({board:[{find:{kind:'footprint',limit:10}}]}));keep(false)}}>{zh?'编辑当前工程':'Edit current project'}</button>}
+            <button className={btn} onClick={()=>void run(async()=>{
+              edit(pretty(await query({action:'native_example'}))); keep(false);
+            })}>{zh?'新建四层示例':'New four-layer example'}</button>
+            <button className={btn} onClick={()=>void run(async()=>{
+              edit(pretty(await query({action:'native_example',index:1}))); keep(false);
+            })}>{zh?'六层分块示例':'Six-layer block example'}</button>
+            {path && <button className={btn} onClick={()=>{edit(pretty({audit:true})); keep(false)}}>{zh?'审查当前图纸':'Audit current design'}</button>}
+            {path && <button className={btn} onClick={()=>{
+              edit(pretty({board:[{import_netlist:{dry_run:true,match_mode:'uuid'}}]})); keep(false);
+            }}>{zh?'预演同步 PCB':'Simulate PCB update'}</button>}
+            {path && <button className={btn} onClick={()=>{
+              edit(pretty({board:[{import_netlist:{dry_run:true,match_mode:'reference'}}]})); keep(false);
+            }}>{zh?'按位号预演同步':'Preview sync by reference'}</button>}
+          </div>
+          {path && <details className="rounded border border-slate-700 p-2">
+            <summary className="cursor-pointer text-teal-200">{zh?'整板自动布局':'Guided PCB placement'}</summary>
+            <p className="text-slate-400 my-2">{zh?'适用于未布线、未铺铜的 PCB。先保存锚点位置。求解器可移动所有未固定器件，请核对每一处变动。':'Use a saved board before routing or pours. Position anchors first. Review all moves of unfixed parts.'}</p>
+            <div className="grid grid-cols-2 gap-2">
+              {layoutFields.map(([label,value,set,placeholder])=>
+                <label className="min-w-0" key={label}>{label}<input className="block w-full bg-slate-950 p-1.5 rounded" value={value} placeholder={placeholder} onChange={e=>set(e.target.value)} /></label>)}
+            </div>
+            <button className={btn+' mt-2'} disabled={!placement} onClick={()=>{edit(pretty(placement));keep(false)}}>{zh?'填入布局预演计划':'Prepare placement dry run'}</button>
+          </details>}
+          {path && <p className="text-slate-400">{zh?'默认按 UUID 匹配。旧工程标识不一致时，先核对位号唯一性。预演后确认对应关系，再将 dry_run 改为 false 生成修改提案。':'Default matching uses UUIDs. Verify unique references before using them for legacy files. Review the dry run before setting dry_run to false to stage edits.'}</p>}
+          <details>
+            <summary className="cursor-pointer text-slate-400">{zh?'操作格式与示例':'Operations and examples'}</summary>
+            <p className="my-1">{zh?'新建用 create，已有工程按 schematic、board 数组顺序执行。普通操作用毫米，分块图用 1.27 mm 网格。':'Use create for a new project. Supply schematic and board arrays in order. Ordinary operations use mm, blocks use a 1.27 mm grid.'}</p>
+            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
+              <button className={btn+' text-xs mr-1 mt-1'} key={op} onClick={()=>void run(async()=>setHelp(await query<object>({action:'native',plan:{describe:op}})))}>{op}</button>)}
+            {help && <pre className="text-xs max-h-64 overflow-auto whitespace-pre-wrap break-all">{pretty(help)}</pre>}
+          </details>
+          {/"plan_(apply|check)"\s*:/.test(text) && <p className="text-slate-300">{zh?'分块坐标以 1.27 mm 为一格，PCB 用 mm。示例料号仅用于演示。':'Block coordinates use 1.27 mm grid units. PCB uses mm. Example MPNs are placeholders.'}</p>}
+          <textarea aria-label="KiCad JSON" rows={10} spellCheck={false} className="w-full bg-slate-950 border border-slate-700 rounded p-2 font-mono text-xs" value={text} readOnly={!!stale} onChange={e=>edit(e.target.value)} />
+          <input value={note} maxLength={240} placeholder={zh?'版本说明（可选）':'Version note (optional)'} onChange={e=>setNote(e.target.value)} className="w-full rounded border border-slate-700 p-1.5 bg-slate-950"/>
+          {canInsert && <button className={btn} disabled={!!stale} onClick={()=>{
+            void run(async()=>{
+              const plan=JSON.parse(text);
+              onInsert((zh?'请核实下列参考计划，使用 Backplane 原生 KiCad 编辑并以 hardware-edit 代码块提交完整请求，等待审核。':'Check this reference plan. Use native KiCad and submit the full request in a hardware-edit fence for review.')+'\n'+pretty({action:'native',...(plan.create?{}:{path,revision}),plan}));
+            });
+          }}>{zh?'请员工设计':'Request design'}</button>}
+          {/"plan_(apply|check)"\s*:/.test(text) && <button className={btn} disabled={!!stale} onClick={()=>inspect(true)}>{zh?'仅预检原理图':'Check blocks only'}</button>}
+          <button className={btn+' text-teal-200'} disabled={!!stale} onClick={()=>inspect()}>{zh?'执行并预览':'Run and preview'}</button>
+        </>}
+        {busy && <p role="status">{zh?'正在处理…':'Working…'}</p>}
+        {error && <p role="alert" className="text-red-300 break-all">{error}</p>}
+        {preview && <NativeReview {...{lang,preview,reset,save}} applyLayout={()=>{const p=JSON.parse(text);p.board[0].dry_run=false;reset();edit(pretty(p))}} onInsert={canInsert?onInsert:undefined}/>}
+      </fieldset>}
+  </details>;
+}
+
+export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
+  lang:Lang; preview:Preview; reset:()=>void; save:()=>void; applyLayout?:()=>void; onInsert?:(text:string)=>void;
+}){
+  const zh=lang==='zh-CN';
+  const [index,select]=useState(()=>Math.max(0,preview.views?.findIndex(v=>!v.before && v.board)??0));
+  const view=preview.views?.[index];
+  const summary={...preview,views:undefined,proposal:undefined};
+  const {operations,pcb,intent}=preview;
+  const layout=operations?.board?.results?.find(r=>r?.engine==='bp-placement');
+  const detail=(row:unknown[])=>row.map(v=>v===null?(zh?'无法核实':'unknown'):typeof v==='number'?+v.toFixed(4):Array.isArray(v)?JSON.stringify(v):String(v)).join(' · ');
+  return <>
+          {preview.status==='blocked' && <p role="alert" className="text-rose-300">{zh?'预检或约束未通过，未生成可批准的版本。':'Preflight or constraints failed. Nothing staged.'}</p>}
+          {([['planning',operations?.planning],['audit',operations?.audit]] as const).map(([key,c])=>{
+            if(!c || (key==='audit' && !c.sheets && !c.skipped?.length)) return null;
+            const n=Object.values(c.counts).reduce((a,b)=>a+b,0);
+            return <details key={key} open={n>0 || key==='planning' || !!c.skipped?.length}>
+              <summary className="cursor-pointer">{key==='planning'?(zh?'分块预检':'Block checks'):(zh?'图纸几何审查':'Drawing audit')} · {key==='planning'?c.paper:c.sheets+(zh?' 张图':' sheets')} · {n} {zh?'项发现':'findings'}</summary>
+              {c.blocks && <p className="text-teal-300">{c.blocks.map(b=>b.title).join(' · ')} · {c.parts} {zh?'个器件':'parts'}</p>}
+              {!!c.skipped?.length && <p className="text-amber-300 break-all">{zh?'未检查':'Skipped'} · {c.skipped.join(', ')}</p>}
+              {c.findings.map((group,i)=><div key={i} className="my-1 break-words">
+                <p className={group.advice?'text-slate-300':'text-amber-300'}>{group.kind}</p>
+                {group.items.map((item,j)=><p key={j}>{item.message}</p>)}
+                {group.fix && <p className="text-slate-400">{group.fix}</p>}
+              </div>)}
+              {c.more && <p>+{c.more}</p>}
+            </details>;
+          })}
+          {intent && <div className={intent.matched?'text-teal-300':'text-rose-300'}>
+            <p>{zh?'预期网表':'Expected nets'} · {intent.expected} · {intent.matched?(zh?'匹配':'matched'):(zh?'差异':'differences')+' '+intent.total}</p>
+            {intent.issues.map((r,i)=><p key={i}>{detail(r)}</p>)}
+          </div>}
+          {layout && <div className="space-y-1">
+            <p>{zh?'整板布局':'Placement'} · {layout.fixed} {zh?'固定':'fixed'} · {layout.moves} {zh?'移动':'moves'}</p>
+            <p>{zh?'几何检查':'Geometry'} · {layout.strict_geometry_pass?'✓':'⚠'} · {zh?'距离未满足':'Proximity violations'} {layout.proximity_violations}</p>
+            {layout.proposed?.map(p=><p key={p.ref}>{detail([p.ref,...p.at,p.rot+'°'])}</p>)}
+            {applyLayout && layout.dry_run && layout.moves>0 && <button className={btn} onClick={applyLayout}>{zh?'转为布局修改计划':'Prepare placement edit'}</button>}
+          </div>}
+          {pcb && !layout?.dry_run && <details open={pcb.total>0 || pcb.moved>0}>
+            <summary className="cursor-pointer">PCB · {pcb.layers} {zh?'层':'layers'} · {pcb.vias} {zh?'过孔':'vias'} · {pcb.filled}/{pcb.zones} {zh?'已填充铜区':'filled zones'}</summary>
+            <p>{pcb.footprints} {zh?'封装':'footprints'} · {pcb.segments} {zh?'直线':'segments'} · {pcb.arcs} {zh?'圆弧':'arcs'}</p>
+            <p>{zh?'各层线段总长（仅直线）':'Segments only'} · {Object.entries(pcb.lengthMm).map(([l,n])=>l+' '+n.toFixed(2)+' mm').join(' · ')}</p>
+            <p>{zh?'位置变化或移除':'Moves or removals'} · {pcb.moved}</p>
+            {pcb.moves.map((r,i)=><p key={i}>{detail(r)}</p>)}
+          </details>}
+          {!!pcb?.checks && !layout?.dry_run && <div className={pcb.total?'text-rose-300':'text-teal-300'}>
+            <p>{zh?'布局布线约束':'PCB constraints'} · {pcb.checks-pcb.total}/{pcb.checks}</p>
+            {pcb.issues.map((r,i)=><p key={i}>{detail(r)}</p>)}
+          </div>}
+          {layout?.dry_run && <p className="text-slate-400">{zh?'预演未落图。下方 ERC、DRC 如有显示，针对原工程。转为修改计划后重新执行以检查新布局。':'Dry run only. Any ERC or DRC below covers the saved board. Run the edit plan to check the proposed positions.'}</p>}
+          {view && <>
+            <select className="w-full bg-slate-950 p-1.5 rounded" value={index} onChange={e=>select(Number(e.target.value))}>
+              {preview.views?.map((v,i)=><option key={i} value={i}>{v.before?(zh?'修改前':'Before'):(zh?'提案':'Proposal')} · {v.name}</option>)}
+            </select>
+            <Plot lang={lang} key={index} title={view.name} board={view.board} svg={view.svg}/>
+            {preview.partialViews && <p>{zh?'仅显示部分图页':'Some views omitted'}</p>}
+          </>}
+          {preview.project && <p className="break-all text-slate-400">{preview.project}</p>}
+          {!!preview.omitted?.length && <p className="text-amber-300 break-all">{zh?'不再沿用':'Not carried over'} · {preview.omitted.join(', ')}</p>}
+          {(['erc','drc'] as const).map(k=>{
+            const c=preview[k];
+            return c && <details key={k}>
+              <summary className={'cursor-pointer '+(c.errors?'text-red-300':'text-slate-200')}>{k.toUpperCase()} {c.schematic_parity_checked && (zh?'+ 一致性':'+ parity')} · {c.errors} {zh?'错误':'errors'} · {c.warnings} {zh?'警告':'warnings'} · {c.excluded} {zh?'排除':'excluded'}</summary>
+              {c.rows.map((r,i)=><p key={i} className="break-words">{r.join(' ')}</p>)}
+              {c.total>c.rows.length && <p>{c.rows.length} / {c.total}</p>}
+            </details>;
+          })}
+          {(['netlist','bom'] as const).map(k=>{
+            const delta=preview[k];
+            return delta && <details key={k}>
+              <summary className="cursor-pointer">{k==='bom'?'BOM':zh?'器件与网络':'Parts and nets'} · +{delta.added.count} / −{delta.removed.count}</summary>
+              {(['removed','added'] as const).map(side=>delta[side].rows.map((r,i)=>
+                <p key={side+i} className={'break-all '+(side==='added'?'text-teal-300':'text-rose-300')}>{side==='added'?'+ ':'− '}{r.join(' ')}</p>))}
+            </details>;
+          })}
+          <details open={!preview.proposal && !operations?.planning && !pcb && !layout}><summary className="cursor-pointer">{zh?'操作与回读结果':'Operations and results'}</summary>
+            <pre className="text-xs overflow-auto max-h-72 whitespace-pre-wrap break-all">{pretty(summary)}</pre>
+          </details>
+          <div className="flex flex-wrap gap-1">
+            <button className={btn} onClick={reset}>{preview.proposal?(zh?'拒绝并返回':'Reject and return'):(zh?'返回编辑':'Back to editor')}</button>
+            {onInsert && <button className={btn} onClick={()=>onInsert(pretty({status:preview.status,intent,pcb,planning:operations?.planning,audit:operations?.audit,layout,erc:preview.erc,drc:preview.drc,operations:!pcb&&!operations?.planning?operations:undefined}).slice(0,6000))}>{zh?'插入报告摘要':'Insert report excerpt'}</button>}
+            {preview.proposal && <button className={btn+' bg-teal-900 text-teal-100'} onClick={save}>{zh?'批准并另存草稿':'Approve and save draft'}</button>}
+          </div>
+  </>;
+}

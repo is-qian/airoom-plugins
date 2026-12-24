@@ -1,0 +1,13 @@
+---
+name: kicad-routing
+description: 检查布线约束、回流路径、过孔与未连接网络。
+---
+# KiCad PCB 布线
+1. 从板厂能力、叠层及接口规范整理网络类、线宽、间距、过孔、阻抗与等长目标。未知参数不得推定达标。
+2. 按网络列出起终焊盘、层、参考平面、跨分割和换层回流。优先处理电源热环路与关键差分对。
+3. 只在授权隔离副本用结构化工具改线。重新铺铜并核对 DRC、未连接、长度与过孔数量，报告未验证项。
+- 用 native 的 find 检查器件位置，按实际板层和网络设置铜区并 refill。用 fabrication 复核当前输出，用 batch 核对已有 fab 目录，不混用批次。
+- 已有板用 route 查走线。传 plan 含 uuid、width 毫米、viaPoints 中间点数组或 extra 有符号增量毫米，正负号控制绕行方向。复查 ready 和 DRC，给出选段坐标和参数供用户在局部改线页确认。
+- 原生 KiCad 使用 hardware_query 的 native。plan.board 中可用 {"route":["R1"],"atomic":true} 路由相关网络，默认不拆旧线。先用 {"describe":"route"} 查询约束，复核逐网失败、铺铜、DRC、网表和未连接项，提交 hardware-edit 等待审核。
+- stackup 写操作放在 board 首项。用 netclass、rule 设置规则，corridor 测通道，check 试算走线和过孔，铺铜后 refill。plan.constraints 支持按完整 PCB 网络名填 minWidth、maxLength、maxVias 和 matchLength，例如 {"matchLength":[["/DP","/DM",0.1]]}。长度为网络直线段总和，不能代替差分对耦合、分支路径或过孔时延验证。
+- 局部 route 的 extra 配合 bends（1 至 8）生成交替 45° 蛇形折线。核对几何回读与 DRC，未通过不得声称布通。

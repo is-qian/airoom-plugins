@@ -1,0 +1,70 @@
+
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+pub const PI: f32 = std::f32::consts::PI;
+pub fn sin(a: f32) -> f32 { (a as f64).sin() as f32 }
+pub fn cos(a: f32) -> f32 { (a as f64).cos() as f32 }
+pub fn atan2(y: f32, x: f32) -> f32 { (y as f64).atan2(x as f64) as f32 }
+
+pub fn round(a: f32) -> f32 { (a + 0.5).floor() }
+
+pub fn min(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn max(a: f32, b: f32) -> f32 { if a < b { b } else { a } }
+pub fn hypot(a: f32, b: f32) -> f32 { (a * a + b * b).sqrt() }
+
+pub fn to_u32(x: f32) -> u32 { if x >= 1.0 && (x as f64) < 4294967296.0 { x as u32 } else { 0 } }
+pub fn from_u(n: u32) -> f32 { n as f32 }
+
+pub fn read(s: &str) -> Option<f32> { s.trim_start_matches(['\t', '\n', '\u{b}', '\u{c}', '\r', ' ']).parse::<f32>().ok() }
+
+pub fn num(s: &str) -> f32 { read(s).unwrap_or(0.0) }
+
+fn js_text(neg: bool, ds: &str, e: i32) -> String {
+    let (k, n) = (ds.len() as i32, e + 1);
+    let mut o = String::with_capacity(24);
+    if neg { o.push('-') }
+    if k <= n && n <= 21 { o.push_str(ds); for _ in 0..n - k { o.push('0') } }
+    else if 0 < n && n <= 21 { o.push_str(&ds[..n as usize]); o.push('.'); o.push_str(&ds[n as usize..]) }
+    else if -6 < n && n <= 0 { o.push_str("0."); for _ in 0..-n { o.push('0') } o.push_str(ds) }
+    else {
+        o.push_str(&ds[..1]);
+        if k > 1 { o.push('.'); o.push_str(&ds[1..]) }
+        o.push('e'); o.push(if n - 1 < 0 { '-' } else { '+' }); o.push_str(&(n - 1).abs().to_string())
+    }
+    o
+}
+fn show_slow(x: f32) -> String {
+    if x.is_nan() { return "nan".into() }
+    if x.is_infinite() { return if x < 0.0 { "-inf".into() } else { "inf".into() } }
+    if x == 0.0 { return if x.is_sign_negative() { "-0".into() } else { "0".into() } }
+
+    let t = format!("{:.170e}", (x as f64).abs());
+    let (m, e) = t.split_once('e').unwrap();
+    let e: i32 = e.parse().unwrap();
+    let all: Vec<u8> = m.bytes().filter(|b| *b != b'.').map(|b| b - b'0').collect();
+    let mut s = String::new();
+    for p in 1..=9usize {
+        let mut d: Vec<u8> = all[..p].to_vec();
+        let mut ex = e;
+        if all[p] >= 5 {
+            let mut i = p;
+            loop {
+                if i == 0 { d.insert(0, 1); d.pop(); ex += 1; break }
+                i -= 1;
+                if d[i] == 9 { d[i] = 0 } else { d[i] += 1; break }
+            }
+        }
+        while d.len() > 1 && *d.last().unwrap() == 0 { d.pop(); }
+        let ds: String = d.iter().map(|b| (b + b'0') as char).collect();
+        s = js_text(x < 0.0, &ds, ex);
+        if s.parse::<f32>().ok() == Some(x) { break }
+    }
+    s
+}
+thread_local! { static SHOWN: RefCell<HashMap<u32, String>> = RefCell::new(HashMap::new()); }
+
+pub fn show(x: f32) -> String {
+    SHOWN.with(|m| { let mut m = m.borrow_mut(); if m.len() > 4096 { m.clear() } m.entry(x.to_bits()).or_insert_with(|| show_slow(x)).clone() })
+}

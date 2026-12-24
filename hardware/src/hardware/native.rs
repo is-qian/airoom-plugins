@@ -1,0 +1,432 @@
+use super::*;
+use std::{collections::BTreeSet, fs, process::Stdio, time::Duration};
+
+pub(super) fn available() -> bool {
+    cfg!(unix)
+        && fabrication::sibling("airoom-kedit").is_some()
+        && cli::runtime("bp-17.3/bin/kicad-cli").is_some()
+}
+
+async fn execute(dir: &Path, path: &str, plan: &Value) -> Result<Value> {
+    let exe = fabrication::sibling("airoom-kedit")
+        .ok_or_else(|| invalid("Reinstall the hardware extension to restore airoom-kedit"))?;
+    let bp = cli::runtime("bp-17.3").ok_or_else(|| invalid("Backplane KiCad unavailable"))?;
+    fs::write(
+        dir.join("request.json"),
+        serde_json::to_vec(&json!({"file":path,"plan":plan}))?,
+    )?;
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.current_dir(dir)
+        .env("MALLOC_ARENA_MAX", "2")
+        .env("KICAD_CONFIG_HOME", dir.join("config"))
+        .arg(bp)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(target_os = "linux")]
+    unsafe {
+        cmd.pre_exec(|| {
+            for (key, max) in [
+                (libc::RLIMIT_AS, 6u64 << 30),
+                (libc::RLIMIT_FSIZE, 64 << 20),
+                (libc::RLIMIT_CPU, 90),
+            ] {
+                let limit = libc::rlimit {
+                    rlim_cur: max as _,
+                    rlim_max: max as _,
+                };
+                if libc::setrlimit(key, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let exit = tokio::time::timeout(Duration::from_secs(150), cmd.status())
+        .await
+        .map_err(|_| invalid("Native edit timed out. Copy discarded"))??;
+    if !exit.success() {
+        return Err(invalid("Native edit failed. Copy discarded"));
+    }
+    let result: Value = serde_json::from_str(&project::read(&dir.join("result.json"))?)?;
+    if let Some(message) = result["failure"].as_str() {
+        return Err(invalid(&format!(
+            "Isolated edit discarded. Source unchanged. KiCad reported {}",
+            message.chars().take(1800).collect::<String>()
+        )));
+    }
+    for key in ["schematic", "board"] {
+        if result[key]["saved"] == false || !result[key]["not_saved"].is_null() {
+            return Err(invalid("KiCad did not confirm save. Copy discarded"));
+        }
+    }
+    Ok(result)
+}
+
+fn delta(old: &Value, new: &Value) -> Value {
+    fn rows(v: &Value) -> BTreeSet<String> {
+        v["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                let mut r = row.clone();
+                if r[0] == "net" {
+                    let mut pins = r[2].as_str().unwrap_or("").split(" · ").collect::<Vec<_>>();
+                    pins.sort_unstable();
+                    r[2] = json!(pins.join(" · "));
+                }
+                r.to_string()
+            })
+            .collect()
+    }
+    let (a, b) = (rows(old), rows(new));
+    let changes = |a: &BTreeSet<String>, b: &BTreeSet<String>| {
+        let list = a.difference(b).collect::<Vec<_>>();
+        json!({"count":list.len(),"rows":list.iter().take(100).filter_map(|row|serde_json::from_str::<Value>(row).ok()).collect::<Vec<_>>()})
+    };
+    json!({"removed":changes(&a,&b),"added":changes(&b,&a)})
+}
+
+async fn report(d: &Design, action: Action) -> Result<Value> {
+    let mut v = cli::run(d, action, 0).await?;
+    if let Some(rows) = v["rows"].as_array_mut() {
+        let n = rows.len();
+        rows.truncate(50);
+        v["total"] = json!(n);
+    }
+    Ok(v)
+}
+
+pub(super) async fn run(
+    root: PathBuf,
+    room: Option<&str>,
+    mut req: Request,
+    agent: bool,
+) -> Result<Value> {
+    let mut route = None;
+    let mut edits = vec![];
+    let note = revision::note(req.note.take())?;
+    let prepared = if matches!(req.action, Action::Revise | Action::Route) {
+        let d = snapshot(root.clone(), req.path.clone()).await?;
+        if req.revision.as_ref() != Some(&d.revision) || !d.issues.is_empty() {
+            return Err(invalid("Refresh the complete design first"));
+        }
+        if matches!(req.action, Action::Revise) {
+            if req.edit.is_some() && req.edits.is_some() {
+                return Err(invalid("Supply one edit or a batch"));
+            }
+            edits = req
+                .edits
+                .take()
+                .unwrap_or_else(|| req.edit.take().into_iter().collect());
+            req.plan = Some(revision::plan(&d, &edits, false)?);
+        } else {
+            let (summary, ops) = reroute::plan(&d, req.plan.take())?;
+            route = Some(summary);
+            req.plan = ops;
+        }
+        Some(d)
+    } else {
+        None
+    };
+    let plan = req
+        .plan
+        .as_ref()
+        .ok_or_else(|| invalid("Missing native plan"))?;
+    if !plan.is_object() || plan.to_string().len() > 98304 {
+        return Err(invalid("Expected a plan up to 96 KiB"));
+    }
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    if plan.get("describe").is_some() {
+        return execute(dir, "", plan).await;
+    }
+    let expected = plan.get("expect").map(intent::expected).transpose()?;
+    if plan.get("pins").is_some() || plan.get("plan_check").is_some() {
+        let result = execute(dir, "", plan).await?;
+        return Ok(json!({"status":"inspection","operations":result}));
+    }
+    let input = dir.join("input");
+    fs::create_dir(&input)?;
+    let (file, original) = if let Some(create) = plan.get("create") {
+        let name = create["name"].as_str().unwrap_or("");
+        if !req.path.is_empty()
+            || req.revision.is_some()
+            || name.is_empty()
+            || name.len() > 64
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        {
+            return Err(invalid(
+                "New project needs create.name (letters, digits, _ or -) and no path or revision",
+            ));
+        }
+        (format!("{name}.kicad_pro"), None)
+    } else {
+        let d = match prepared {
+            Some(d) => d,
+            None => snapshot(root.clone(), req.path.clone()).await?,
+        };
+        if req.revision.as_ref() != Some(&d.revision) || !d.issues.is_empty() {
+            return Err(invalid(
+                "Inspect the complete project and provide its current revision",
+            ));
+        }
+        if cli::stage(&d, &input)? != 0 {
+            return Err(invalid(
+                "Unsupported external libraries. Use local KiCad library tables",
+            ));
+        }
+        (req.path.clone(), Some(d))
+    };
+    let engine = execute(dir, &file, plan).await?;
+    let mut result = json!({"operations":engine,"status":"preview","revision":req.revision});
+    if let Some(old) = &original {
+        if snapshot(root.clone(), file.clone()).await?.revision != old.revision {
+            return Err(invalid("Design changed during editing. Refresh first"));
+        }
+    }
+    if engine["blocked"] == true {
+        result["status"] = json!("blocked");
+        return Ok(result);
+    }
+    let inspection = original.is_some()
+        && engine["board"]["stackupEdit"]["changed"] != true
+        && !["board", "schematic"].iter().any(|k| {
+            engine[*k]["saved"].is_string()
+                || engine[*k]["results"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|r| r["written"].is_string()))
+        });
+    if inspection
+        && plan.get("audit").is_none()
+        && expected.is_none()
+        && plan.get("constraints").is_none()
+    {
+        result["status"] = json!("inspection");
+        return Ok(result);
+    }
+    let path = Path::new(&file);
+    let base = path.parent().unwrap();
+    // Generated blueprints and placement exports no longer describe native edits.
+    if !inspection {
+        for key in [
+            path.with_extension("airoom.json"),
+            path.with_file_name("placement.csv"),
+        ] {
+            if input.join(&key).is_file() {
+                fs::remove_file(input.join(key))?
+            }
+        }
+    }
+    if let Some(d) = &original {
+        for table in ["sym-lib-table", "fp-lib-table"] {
+            let key = base.join(table);
+            if let Some(text) = d.files.get(&key) {
+                fs::write(input.join(key), text)?
+            }
+        }
+    }
+    let d = Design::open(&input, &file)?;
+    if !d.issues.is_empty() {
+        return Err(invalid("Saved sheet hierarchy is incomplete"));
+    }
+    if !edits.is_empty() {
+        revision::plan(&d, &edits, true)?;
+    }
+    let mut changed = Vec::new();
+    for (key, text) in &d.files {
+        if original.as_ref().and_then(|o| o.files.get(key)) != Some(text) {
+            changed.push(key)
+        }
+    }
+    result["changed"] = json!(changed);
+    result["omitted"] = json!(original
+        .iter()
+        .flat_map(|o| o.files.keys())
+        .filter(|key| !d.files.contains_key(*key))
+        .collect::<Vec<_>>());
+    if expected.is_some() && d.schematic.is_none() {
+        return Err(invalid("expect requires a schematic"));
+    }
+    if plan.get("constraints").is_some() && d.board.is_none() {
+        return Err(invalid("constraints require a PCB"));
+    }
+    if d.schematic.is_some() {
+        let (nets, bom, erc) = tokio::try_join!(
+            cli::run(&d, Action::Netlist, 0),
+            cli::run(&d, Action::Bom, 0),
+            report(&d, Action::Erc)
+        )?;
+        if let Some(want) = &expected {
+            result["intent"] = intent::compare(&nets, want)?;
+        }
+        let (old_net, old_bom) = if inspection {
+            (nets.clone(), bom.clone())
+        } else if let Some(base) = &original {
+            tokio::try_join!(
+                cli::run(base, Action::Netlist, 0),
+                cli::run(base, Action::Bom, 0)
+            )?
+        } else {
+            (Value::Null, Value::Null)
+        };
+        result["netlist"] = delta(&old_net, &nets);
+        result["bom"] = delta(&old_bom, &bom);
+        result["components"] = nets["components"].clone();
+        result["nets"] = nets["nets"].clone();
+        result["erc"] = erc;
+    }
+    if d.board.is_some() {
+        result["pcb"] = intent::board(&d, original.as_ref(), plan.get("constraints"))?;
+        result["drc"] = report(&d, Action::Drc).await?
+    }
+    if plan["board"]
+        .as_array()
+        .is_some_and(|ops| ops.iter().any(|op| op.get("import_netlist").is_some()))
+    {
+        if let Some(pcb) = &d.board {
+            let board = sexpr::Node::parse(&d.files[pcb])?;
+            let mut seen = BTreeSet::new();
+            for fp in board.all("footprint") {
+                let reference = fp.prop("Reference");
+                if !reference.is_empty() && !reference.ends_with('?') && !seen.insert(reference) {
+                    return Err(invalid("PCB sync left duplicate references. Check UUIDs and preview reference matching on a uniquely annotated board"));
+                }
+            }
+        }
+    }
+    if let Some(o) = &original {
+        if snapshot(root.clone(), file.clone()).await?.revision != o.revision {
+            return Err(invalid("Source changed. Preview again"));
+        }
+    }
+    if let Some(mut summary) = route {
+        reroute::verify(&d, plan)?;
+        let drc = &result["drc"];
+        let ready = drc["total"] == 0
+            && drc["schematic_parity_checked"] == true
+            && drc["skippedLibraries"] == 0;
+        summary["rows"].as_array_mut().unwrap().extend(
+            drc["rows"]
+                .as_array()
+                .ok_or_else(sexpr::bad)?
+                .iter()
+                .cloned(),
+        );
+        result["ready"] = json!(ready);
+        result["rows"] = summary["rows"].take();
+        if agent || !ready {
+            return Ok(json!({"rows":result["rows"],"ready":ready}));
+        }
+    }
+    let blocked = result["intent"]["matched"] == false
+        || result["pcb"]["total"].as_u64().unwrap_or_default() > 0;
+    if blocked {
+        result["status"] = json!("blocked")
+    } else if inspection {
+        result["status"] = json!("inspection")
+    }
+    if agent {
+        if result.to_string().len() > 32000 {
+            for key in ["erc", "drc"] {
+                if let Some(rows) = result[key]["rows"].as_array_mut() {
+                    rows.truncate(4)
+                }
+            }
+            for key in ["netlist", "bom"] {
+                for side in ["added", "removed"] {
+                    if let Some(rows) = result[key][side]["rows"].as_array_mut() {
+                        rows.truncate(6)
+                    }
+                }
+            }
+            result["truncated"] = json!(true);
+            if result.to_string().len() > 32000 {
+                let ops = &mut result["operations"];
+                let mut concise = json!({"truncated":true});
+                for key in ["planning", "audit"] {
+                    if ops[key].is_object() {
+                        let mut v = ops[key].take();
+                        if let Some(groups) = v["findings"].as_array_mut() {
+                            groups.truncate(4);
+                            for group in groups {
+                                if let Some(items) = group["items"].as_array_mut() {
+                                    items.truncate(3)
+                                }
+                            }
+                        }
+                        v.as_object_mut().unwrap().remove("nets");
+                        concise[key] = v;
+                    }
+                }
+                *ops = concise;
+            }
+        }
+        return Ok(result);
+    }
+    if inspection || blocked {
+        return Ok(result);
+    }
+    let mut views = vec![];
+    let mut bytes = 0;
+    for (design, before) in std::iter::once((&d, false)).chain(original.iter().map(|s| (s, true))) {
+        for (action, i) in design
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(i, _)| (Action::Schematic, i))
+            .chain(
+                design
+                    .board
+                    .iter()
+                    .flat_map(|_| [(Action::Front, 0), (Action::Back, 0)]),
+            )
+        {
+            if views.len() >= 24 || bytes > 12 * 1024 * 1024 {
+                result["partialViews"] = json!(true);
+                break;
+            }
+            let picture = cli::run(design, action, i).await?;
+            bytes += picture["svg"].as_str().map_or(0, str::len);
+            let name = match action {
+                Action::Front => "PCB F.Cu",
+                Action::Back => "PCB B.Cu",
+                _ => picture["names"][i].as_str().unwrap_or("Sheet"),
+            };
+            views.push(json!({"before":before,"name":name,"board":!matches!(action,Action::Schematic),"svg":picture["svg"]}));
+        }
+    }
+    let folder = format!(
+        "hw-v-{}-{}",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S"),
+        &uuid::Uuid::new_v4().to_string()[..8]
+    );
+    let project = format!("{folder}/{}", path.file_name().unwrap().to_string_lossy());
+    let mut files = std::collections::BTreeMap::new();
+    for (key, text) in &d.files {
+        files.insert(
+            key.strip_prefix(base)
+                .map_err(|_| invalid("External dependency"))?
+                .to_owned(),
+            text.as_bytes().to_vec(),
+        );
+    }
+    let parent = original.map(|o| (file.clone(), o.revision));
+    let record = json!({"project":project,"parent":if parent.is_some(){&file}else{&project},"baseRevision":req.revision.as_deref().unwrap_or(""),"revision":d.fingerprint(Path::new(&folder)),"created":chrono::Utc::now().to_rfc3339(),"note":if note.is_empty(){"Backplane · KiCad 10.99"}else{&note},"edit":null,"edits":edits});
+    files.insert(
+        "airoom-version.json".into(),
+        serde_json::to_vec_pretty(&record)?,
+    );
+    files.insert(
+        "airoom-native.json".into(),
+        serde_json::to_vec_pretty(&json!({"plan":plan,"report":result}))?,
+    );
+    result["proposal"] = json!(proposal::stage(root, room, parent, folder, files)?);
+    result["views"] = json!(views);
+    result["project"] = json!(project);
+    Ok(result)
+}

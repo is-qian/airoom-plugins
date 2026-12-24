@@ -1,0 +1,73 @@
+name: Build and publish extensions
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui test
+      - run: cargo test --locked --workspace
+      - run: bash scripts/build-plugins-linux.sh
+      - run: python3 scripts/check-packages.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: |
+            target/plugin-catalog/
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    environment: plugin-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: target/plugin-catalog
+      - name: Sign tested assets
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          SIGNING_PEM: ${{ secrets.PLUGIN_SIGNING_PEM }}
+        run: |
+          umask 077
+          export PLUGIN_SIGNING_KEY="$(mktemp)"
+          trap 'rm -f "$PLUGIN_SIGNING_KEY"' EXIT
+          printf '%s\n' "$SIGNING_PEM" > "$PLUGIN_SIGNING_KEY"
+          python3 scripts/package-plugins.py --from-catalog
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" target/dist/* --verify-tag --generate-notes

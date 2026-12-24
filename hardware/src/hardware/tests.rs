@@ -1,0 +1,1221 @@
+use super::*;
+use std::fs;
+
+fn request(v: Value) -> Request {
+    serde_json::from_value(v).unwrap()
+}
+
+#[tokio::test]
+async fn grouped_design_repeated_pages_and_stale_revision() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().canonicalize().unwrap();
+    for (name, data) in [
+        ("test.kicad_pro", "{}"),
+        ("test.kicad_pcb", "(kicad_pcb)"),
+        (
+            "test.kicad_sch",
+            r#"(kicad_sch (sheet (property "Sheetname" "A")(property "Sheetfile" "child.kicad_sch"))
+        (sheet (property "Sheet name" "B")(property "Sheet file" "child.kicad_sch")))"#,
+        ),
+        ("child.kicad_sch", "(kicad_sch)"),
+    ] {
+        fs::write(root.join(name), data).unwrap();
+    }
+    assert_eq!(
+        project::discover(&root).unwrap()["projects"],
+        json!(["child.kicad_sch", "test.kicad_pro"])
+    );
+    let path = "test.kicad_pro";
+    let d = Design::open(&root, path).unwrap();
+    assert_eq!(d.pages.len(), 3);
+    assert_eq!(d.pages[2]["name"], "B");
+    assert_eq!(d.files.len(), 4);
+    assert!(d.board.is_some());
+    let source = || request(json!({"action":"source","path":path,"revision":d.revision,"index":3}));
+    assert!(query(&root, source(), true).await.is_err());
+    assert_eq!(
+        query(&root, source(), false).await.unwrap()["source"],
+        "(kicad_sch)"
+    );
+    fs::remove_file(root.join("child.kicad_sch")).unwrap();
+    assert!(query(&root, source(), false)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("changed"));
+    let broken = Design::open(&root, path).unwrap();
+    assert_eq!(broken.issues.len(), 2);
+    assert!(cli::run(&broken, Action::Erc, 0)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("Incomplete"));
+}
+
+#[test]
+fn rejects_escape_and_limits_cycles() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().canonicalize().unwrap();
+    let path = "test.kicad_sch";
+    let sheet = |name: &str| {
+        fs::write(
+            root.join(path),
+            format!(r#"(kicad_sch (sheet (property "Sheetfile" "{name}")))"#),
+        )
+        .unwrap()
+    };
+    sheet(path);
+    assert!(Design::open(&root, path).unwrap().issues[0].contains("Cycle"));
+    for other in ["../other.kicad_sch", "bad.txt", "${EXT}/child.kicad_sch"] {
+        sheet(other);
+        assert!(Design::open(&root, path).is_err());
+        assert!(Design::open(&root, other).is_err());
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join(path), root.join("alias.kicad_sch")).unwrap();
+        assert!(Design::open(&root, "alias.kicad_sch").is_err());
+    }
+}
+
+#[test]
+fn structured_reports_are_validated() {
+    let problem = json!({"severity":"warning","type":"gap","items":[],"description":"clearance"});
+    let mut drc = json!({"$schema":"https://schemas.kicad.org/drc.v1.json","included_severities":["error","warning","exclusion"],"violations":[],"unconnected_items":[problem]});
+    let result = report::check(&drc.to_string(), false, 0).unwrap();
+    assert_eq!(result["warnings"], 1);
+    assert_eq!(result["rows"][0][1], "unconnected_items");
+    drc["violations"] = Value::Null;
+    assert!(report::check(&drc.to_string(), false, 0).is_err());
+    let erc = json!({"$schema":"https://schemas.kicad.org/erc.v1.json","included_severities":["error","warning","exclusion"],"sheets":[{"path":"/","violations":[problem]}]});
+    assert!(report::check(&erc.to_string(), true, 2).is_err());
+    assert_eq!(
+        report::check(&erc.to_string(), true, 1).unwrap()["warnings"],
+        1
+    );
+    assert_eq!(
+        report::bom("Refs,Value\n\"C1,C2\",10u\n").unwrap()["rows"][0][0],
+        "C1,C2"
+    );
+    assert!(report::netlist("<export/>").is_err());
+}
+
+#[tokio::test]
+#[ignore = "Set AIROOM_KICAD_FIXTURE to the Backplane plot fixture directory with KiCad CLI installed"]
+async fn real_kicad_exports() {
+    let root = PathBuf::from(std::env::var_os("AIROOM_KICAD_FIXTURE").unwrap());
+    let path = "ecc83-pp.kicad_sch";
+    let run = |op: &str| query(&root, request(json!({"action":op,"path":path})), false);
+    for op in ["front", "back", "schematic"] {
+        assert!(run(op).await.unwrap()["svg"]
+            .as_str()
+            .unwrap()
+            .contains("<svg"))
+    }
+    assert_eq!(
+        run("bom").await.unwrap()["rows"].as_array().unwrap().len(),
+        11
+    );
+    let nets = run("netlist").await.unwrap();
+    assert_eq!(nets["components"], 15);
+    assert_eq!(nets["nets"], 13);
+    for op in ["erc", "drc"] {
+        assert!(run(op).await.unwrap()["errors"].is_number())
+    }
+    let r1 = query(
+        &root,
+        request(json!({"action":"netlist","path":path,"query":"R1"})),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(r1["matches"], 3);
+    assert!(r1.to_string().contains("U1.7"));
+    let sch = query(
+        &root,
+        request(json!({"action":"schematic","path":"complex_hierarchy.kicad_sch","index":2})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sch["names"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn native_versions_preserve_original_and_reject_conflicts() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let path = "Board.kicad_pro";
+    let props = r#"(property "Value" "390")(property "Reference" "R1")"#;
+    let schematic = format!("(kicad_sch(lib_symbols(symbol {props}))(symbol {props}))");
+    let pcb = format!("(kicad_pcb(footprint \"R\"{props}))");
+    for (key, text) in [
+        (path, "{}"),
+        ("Board.kicad_sch", &schematic),
+        ("Board.kicad_pcb", &pcb),
+        ("lib.kicad_sym", "library"),
+        ("report.csv", "old"),
+    ] {
+        fs::write(root.join(key), text).unwrap();
+    }
+    fs::create_dir(root.join("lib.pretty")).unwrap();
+    fs::write(root.join("lib.pretty/R.kicad_mod"), "module").unwrap();
+    let d = Design::open(root, path).unwrap();
+    let req = json!({"action":"revise","path":path,"revision":d.revision,
+        "edit":{"reference":"R1","before":"390","after":"470"}});
+    assert!(query(root, request(req.clone()), true).await.is_err());
+    for (key, val) in [("before", "300"), ("reference", "R2"), ("after", "bad\"")] {
+        let mut bad = req.clone();
+        bad["edit"][key] = json!(val);
+        assert!(query(root, request(bad), false).await.is_err());
+    }
+    assert!(revision::plan(
+        &d,
+        &[serde_json::from_value(req["edit"].clone()).unwrap()],
+        false
+    )
+    .is_ok());
+    let saved = query(
+        root,
+        request(json!({"action":"revise","path":path,"revision":d.revision})),
+        false,
+    )
+    .await
+    .unwrap();
+    let new_path = saved["project"].as_str().unwrap();
+    let new = Design::open(root, new_path).unwrap();
+    assert_eq!(new.files[new.board.as_ref().unwrap()], pcb);
+    assert!(new.files[new.schematic.as_ref().unwrap()]
+        .contains(&format!("lib_symbols(symbol {props})")));
+    assert_eq!(Design::open(root, path).unwrap().revision, d.revision);
+    let dir = root.join(new_path).parent().unwrap().to_owned();
+    assert!(dir.join("lib.pretty/R.kicad_mod").exists() && dir.join("lib.kicad_sym").exists());
+    assert!(!dir.join("report.csv").exists());
+    let history = project::discover(root).unwrap();
+    assert_eq!(history["versions"][0]["revision"], new.revision);
+    assert_eq!(history["versions"][0]["parent"], path);
+    let copy = query(
+        root,
+        request(json!({"action":"revise","path":new_path,"revision":new.revision})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_ne!(copy["project"], new_path);
+    fs::write(
+        root.join("Board.kicad_pcb"),
+        format!("(kicad_pcb(footprint {props})(footprint {props}))"),
+    )
+    .unwrap();
+    assert!(query(root, request(req.clone()), false).await.is_err());
+    let mut bad = req;
+    bad["revision"] = json!(Design::open(root, path).unwrap().revision);
+    assert!(query(root, request(bad), false).await.is_err());
+    assert_eq!(
+        project::discover(root).unwrap()["versions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+const MECH_BOARD: &str = r#"(kicad_pcb(general(thickness 1.6))
+(gr_rect(start 100 80)(end 144 124)(layer "Edge.Cuts"))
+(footprint "Mount"(at 104 85 90)(pad "" np_thru_hole circle(at 1 0)(drill 2.7)))
+(footprint "LED"(at 113 92)(layer "F.Cu")(property "Reference" "D1")
+(fp_rect(start -1 -1)(end 1 1)(layer "F.Fab"))(pad "1" smd rect(at 0 0)(size 1 2)))
+(footprint "Header"(at 122 83.5)(layer "F.Cu")(property "Reference" "J1")
+(pad "1" thru_hole circle(at 0 0)(size 2 2)(drill 1.6)))
+(footprint "R"(at 125 95)(layer "B.Cu")(property "Reference" "R1")
+(pad "1" smd rect(at 0 0)(size 1 2))))"#;
+
+#[tokio::test]
+async fn mechanical_checks_and_access() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let path = "Board.kicad_pcb";
+    fs::write(root.join(path), MECH_BOARD).unwrap();
+    let get = || request(json!({"action":"mechanical","path":path}));
+    let result = query(root, get(), true).await.unwrap();
+    assert_eq!(result["board"]["holes"], json!([[4., 4., 2.7]]));
+    assert_eq!(result["board"]["size"], json!([44., 44., 1.6]));
+    assert_eq!(result["plan"]["openings"].as_array().unwrap().len(), 2);
+    assert!(result.get("shapes").is_none());
+    assert_eq!(result["issues"], json!([]));
+    let mut v = json!({"action":"save_enclosure","path":path,"revision":result["revision"],"cad":result["cad"],"plan":result["plan"]});
+    assert!(query(root, request(v.clone()), true).await.is_err());
+    v["plan"]["heights"] = json!({"R1":4.2});
+    assert!(query(root, request(v.clone()), false).await.is_err());
+    v["action"] = json!("mechanical");
+    assert!(
+        query(root, request(v.clone()), true).await.unwrap()["issues"][0]
+            .as_str()
+            .unwrap()
+            .contains("R1")
+    );
+    for (k, x) in [
+        ("wall", json!(0)),
+        ("mounts", json!([1, 1])),
+        ("mounts", json!([0])),
+        ("openings", json!([[0, 0, 4, 4]])),
+        ("sides", json!([{"face":"south","rect":[20,55,3,2]}])),
+        ("heights", json!({"U0":1.2})),
+    ] {
+        let mut bad = v.clone();
+        bad["plan"][k] = x;
+        assert!(query(root, request(bad), false).await.is_err(), "{k}");
+    }
+    fs::write(root.join(path), MECH_BOARD.replace("125 95", "104 84")).unwrap();
+    assert!(
+        query(root, get(), false).await.unwrap()["issues"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 2
+    );
+    v["plan"] = result["plan"].clone();
+    v["action"] = json!("save_enclosure");
+    assert!(query(root, request(v), false).await.is_err());
+    fs::write(root.join(path), MECH_BOARD.replace("gr_rect", "gr_arc")).unwrap();
+    assert!(query(root, get(), false).await.is_err());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn enclosure_version_and_side_cut() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let path = "Board.kicad_pcb";
+    fs::write(root.join(path), MECH_BOARD).unwrap();
+    let get = || request(json!({"action":"mechanical","path":path}));
+    let mut result = query(root, get(), false).await.unwrap();
+    result["plan"]["sides"] = json!([{"face":"north","rect":[22,3,10,4]}]);
+    let v = json!({"action":"save_enclosure","path":path,"revision":result["revision"],"cad":result["cad"],"plan":result["plan"]});
+    let record = query(root, request(v), false).await.unwrap();
+    let dir = root.join(record["folder"].as_str().unwrap());
+    assert!(dir.join("assembly.scad").is_file());
+    if result["cad"] == true {
+        for name in ["tray.step", "lid.step", "tray.stl", "lid.stl"] {
+            assert!(fs::metadata(dir.join(name)).unwrap().len() > 200);
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), MECH_BOARD);
+    fs::write(root.join(path), MECH_BOARD.replace("113 92", "114 92")).unwrap();
+    let latest = query(root, get(), false).await.unwrap();
+    assert_eq!(latest["history"][0], record);
+    assert_ne!(latest["revision"], record["revision"]);
+}
+
+#[tokio::test]
+#[ignore = "Set AIROOM_REVIEW_FIXTURE to an isolated RGB4 project"]
+async fn review_rgb4() {
+    let root = PathBuf::from(std::env::var_os("AIROOM_REVIEW_FIXTURE").unwrap());
+    let path = "RGB4/RGB4.kicad_pro";
+    let d = Design::open(&root, path).unwrap();
+    let run = |action: &str, q: &str| {
+        query(
+            &root,
+            request(json!({"action":action,"path":path,"revision":d.revision,"query":q})),
+            false,
+        )
+    };
+    for a in ["library", "evidence", "erc", "drc", "fabrication"] {
+        let r = run(a, "").await.unwrap();
+        let rows = r["rows"].as_array().unwrap();
+        println!(
+            "{a} {} {} {} {:?}",
+            rows.len(),
+            r["status"],
+            r["pads"],
+            rows.first()
+                .map(|v| v.to_string().chars().take(180).collect::<String>())
+        );
+        match a {
+            "library" => assert_eq!(rows.len(), 12),
+            "evidence" => {
+                assert_eq!(rows.len(), 28);
+                assert!(rows.iter().all(|row| row[2] == "missing datasheet"))
+            }
+            "drc" => assert_eq!(r["schematic_parity_checked"], true),
+            "fabrication" => {
+                assert_eq!(r["pads"], 70);
+                assert_eq!(r["status"], "matched");
+                assert_eq!(r["nets"], 23);
+            }
+            _ => (),
+        }
+    }
+    let r = run("library", "Resistor_SMD:R_0805").await.unwrap();
+    assert!(r["bundledMatches"].as_u64().unwrap() > 0);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated RGB4 and Backplane KiCad"]
+async fn ipc_rgb4() {
+    let root = PathBuf::from(std::env::var_os("AIROOM_REVIEW_FIXTURE").unwrap());
+    let path = "RGB4/RGB4.kicad_pro";
+    let d = Design::open(&root, path).unwrap();
+    let run = |action: &str| {
+        query(
+            &root,
+            request(json!({"action":action,"path":path,"revision":d.revision,
+    "edits":[{"reference":"R1","before":"390","after":"470"}],
+    "plan":{"parts":[["V",1,0,5],["R",1,2,1000],["R",2,0,1000]],"sweep":[0.9,1,1.1]}})),
+            true,
+        )
+    };
+    let ipc = run("ipc").await.unwrap();
+    assert_eq!(ipc["rows"].as_array().unwrap().len(), 23);
+    let sim = run("simulate").await.unwrap();
+    println!("{sim}");
+    assert!(sim["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r[1] == "2.5"));
+    assert_eq!(Design::open(&root, path).unwrap().revision, d.revision);
+}
+
+#[tokio::test]
+#[ignore = "requires SolidCraft and OCP"]
+async fn solid_lid() {
+    let ws = tempfile::tempdir().unwrap();
+    fs::write(ws.path().join("Board.kicad_pcb"), MECH_BOARD).unwrap();
+    let mut params = json!({"action":"mechanical","path":"Board.kicad_pcb"});
+    let r = query(ws.path(), request(params.clone()), false)
+        .await
+        .unwrap();
+    params["plan"] = r["plan"].clone();
+    params["plan"]["radius"] = json!(1.5);
+    params["plan"]["ribs"] = json!(true);
+    params["plan"]["lidScrews"] = json!(true);
+    params["plan"]["plug"] = json!({"reference":"J1","width":2,"depth":2,"stop":1});
+    let review = query(ws.path(), request(params.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(review["issues"], json!([]));
+    params["cad"] = json!(true);
+    params["action"] = json!("save_enclosure");
+    params["revision"] = r["revision"].clone();
+    let v = query(ws.path(), request(params), false).await.unwrap();
+    let report: Value = serde_json::from_str(
+        &fs::read_to_string(
+            ws.path()
+                .join(v["folder"].as_str().unwrap())
+                .join("review.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["solidcraft"]["lid.step"]["closed"], true);
+    assert_eq!(report["interference"]["volume_mm3"], 0.);
+    assert_eq!(
+        report["interference"]["plug_mm3"],
+        json!({"tray":0.,"lid":0.})
+    );
+}
+
+#[test]
+fn production_checks_stock_placement_and_tracks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("T.kicad_pcb"),r#"(kicad_pcb(footprint "R"(property "Reference" "R1")(at 1 2)(layer "F.Cu")(pad "1" smd rect))
+    (net 1 "SIG")(segment(start 0 0)(end 3 4)(width 0.12)(net 1))(via(drill 0.15)))"#).unwrap();
+    fs::write(
+        root.join("T.kicad_sch"),
+        r#"(kicad_sch(symbol(property "Reference" "R1")(property "MPN" "P1")))"#,
+    )
+    .unwrap();
+    fs::write(root.join("T.factory.json"),r#"{"source":"fixture","date":"2026-01-02","minTrace":0.2,"minDrill":0.2,"maxLength":{"SIG":4},"stock":{"P1":{"available":0,"lifecycle":"obsolete"}}}"#).unwrap();
+    fs::write(
+        root.join("placement.csv"),
+        "Ref,PosX,PosY,Side\nR1,1,-2,bottom",
+    )
+    .unwrap();
+    let r = production::run(&Design::open(root, "T.kicad_pcb").unwrap()).unwrap();
+    assert_eq!(r["rows"].as_array().unwrap().len(), 5, "{r}");
+}
+
+#[tokio::test]
+async fn batch_revision_is_atomic_and_checks_library_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = "board.kicad_sch";
+    let sch = r#"(kicad_sch (symbol (property "Reference" "R1")(property "Value" "1k")) (symbol (property "Reference" "R2")(property "Value" "2k")))"#;
+    fs::write(root.join(file), sch).unwrap();
+    let base = Design::open(root, file).unwrap();
+    let mut args = json!({"action":"revise","path":file,"revision":base.revision,"edits":[
+        {"reference":"R1","before":"1k","after":"3k"},
+        {"reference":"R2","before":"3k","after":"4k"}]});
+    assert!(query(root, request(args.clone()), false).await.is_err());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    args["edits"][1]["before"] = json!("2k");
+    args["note"] = json!("Rev C");
+    assert!(query(root, request(args.clone()), true).await.is_err());
+    let mut bad = args.clone();
+    bad["edits"][1] = bad["edits"][0].clone();
+    assert!(query(root, request(bad), false).await.is_err());
+    let edits = serde_json::from_value::<Vec<revision::Edit>>(args["edits"].clone()).unwrap();
+    let plan = revision::plan(&base, &edits, false).unwrap();
+    assert_eq!(plan["schematic"][1]["value"], "4k");
+    assert!(plan.get("board").is_none());
+    args.as_object_mut().unwrap().remove("edits");
+    let v = query(root, request(args.clone()), false).await.unwrap();
+    let history = query(
+        root,
+        request(json!({"action":"history","path":v["project"]})),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(history["rows"][0][1], "current");
+    assert_eq!(history["rows"][0][5], "Rev C");
+    let result = fs::read_to_string(root.join(v["project"].as_str().unwrap())).unwrap();
+    assert_eq!(result, sch);
+    assert_eq!(fs::read_to_string(root.join(file)).unwrap(), sch);
+    fs::write(root.join("part.kicad_sym"), "(kicad_symbol_lib)").unwrap();
+    assert!(query(root, request(args), false).await.is_err());
+}
+
+#[test]
+fn reject_untrusted_library_and_glb_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pcb = r#"(kicad_pcb (footprint "F" (model "../outside.step")))"#;
+    fs::write(root.join("board.kicad_pcb"), pcb).unwrap();
+    fs::write(root.join("fp-lib-table"),r#"(fp_lib_table (lib (name "External")(type "KiCad")(uri "${KIPRJMOD}/../outside.pretty")))"#).unwrap();
+    let d = Design::open(root, "board.kicad_pcb").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(cli::stage(&d, dir.path()).unwrap(), 1);
+    assert!(!fs::read_to_string(dir.path().join("fp-lib-table"))
+        .unwrap()
+        .contains("outside"));
+}
+
+#[tokio::test]
+#[ignore = "requires Backplane GLB runtime"]
+async fn standard_step_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = "T.kicad_pcb";
+    let path = tmp.path();
+    fs::write(path.join(file),r#"(kicad_pcb(version 20241229)(generator "pcbnew")
+ (general(thickness 1.6))(layers(0 "F.Cu" signal)(2 "B.Cu" signal)(25 "Edge.Cuts" user))
+ (gr_rect(start 0 0)(end 15 10)(stroke(width 0.05)(type default))(fill no)(layer "Edge.Cuts"))
+ (footprint "Resistor_SMD:R_0805_2012Metric"(layer "F.Cu")(at 6 5 90)
+ (property "Reference" "R1"(at 0 0 0)(layer "F.SilkS")(effects(font(size 1 1))))
+ (model "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0805_2012Metric.step"(offset(xyz 0 0 0))(scale(xyz 1 1 1))(rotate(xyz 0 0 0)))))"#).unwrap();
+    let r = query(path, request(json!({"action":"models","path":file})), false)
+        .await
+        .unwrap();
+    assert_eq!(r["included"], 1);
+    assert!(r["glb"].as_str().unwrap().len() > 1024);
+    let a = query(path, request(json!({"action":"models","path":file})), true)
+        .await
+        .unwrap();
+    assert!(a.get("glb").is_none());
+    assert!(!a.to_string().contains("resolved_path"));
+}
+
+#[tokio::test]
+async fn vertical_plug_requires_clear_window_and_top_connector() {
+    let ws = tempfile::tempdir().unwrap();
+    fs::write(ws.path().join("Board.kicad_pcb"), MECH_BOARD).unwrap();
+    let mut req = json!({"action":"mechanical","path":"Board.kicad_pcb"});
+    let base = query(ws.path(), request(req.clone()), true).await.unwrap();
+    req["plan"] = base["plan"].clone();
+    req["plan"]["plug"] = json!({"reference":"J1","width":4,"depth":2,"stop":1});
+    let blocked = query(ws.path(), request(req.clone()), true).await.unwrap();
+    assert!(blocked["issues"].to_string().contains("plug path blocked"));
+    req["plan"]["plug"]["width"] = json!(2);
+    assert_eq!(
+        query(ws.path(), request(req.clone()), true).await.unwrap()["issues"],
+        json!([])
+    );
+    req["plan"]["plug"]["reference"] = json!("R1");
+    assert!(query(ws.path(), request(req), true).await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires bundled Backplane libraries"]
+async fn library_before_project_creation() {
+    let ws = tempfile::tempdir().unwrap();
+    let ask = |query: &str| request(json!({"action":"library","query":query}));
+    assert!(query(ws.path(), ask("R"), true).await.is_err());
+    let result = query(ws.path(), ask("R_0805"), true).await.unwrap();
+    assert!(result["rows"].to_string().contains("Resistor_SMD"));
+    assert!(result["rows"].as_array().unwrap().len() <= 40);
+    assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn agent_discovery_is_paged_and_filtered() {
+    let root = tempfile::tempdir().unwrap();
+    for idx in 0..42 {
+        fs::write(
+            root.path().join(format!("Test{idx:02}.kicad_sch")),
+            "(kicad_sch)",
+        )
+        .unwrap();
+    }
+    let first = query(root.path(), request(json!({"action":"discover"})), true)
+        .await
+        .unwrap();
+    assert_eq!(first["matches"], 42);
+    assert_eq!(first["projects"].as_array().unwrap().len(), 40);
+    assert!(first.get("versions").is_none());
+    let last = query(
+        root.path(),
+        request(json!({"action":"discover","offset":40})),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(last["projects"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn electrical_estimates_and_missing_coverage() {
+    let text = r#"(kicad_pcb(net 1 "SIG")(net 2 "GND")(footprint "Q"(property "Reference" "Q1"))
+    (segment(start 0 0)(end 10 0)(layer "F.Cu")(net 1)(width 0.2))
+    (zone(net 2)(filled_polygon(layer "In1.Cu")(pts(xy -1 -1)(xy 5 -1)(xy 5 1)(xy -1 1)))))"#;
+    let cfg = json!({"copperUm":35,"currentA":{"SIG":1},"microstrip":[0.1,4],"pairs":[["SIG","MISSING",0.02]],"thermal":{"Q1":[30,2,50,120]},"reference":["GND","In1.Cu"]});
+    let text_out = electrical::analyse(text, Some(&cfg)).unwrap().to_string();
+    for expected in [
+        "24.629 mV",
+        "130.00 °C",
+        "over limit",
+        "plane gaps 21/41",
+        "incomplete",
+        "51.04",
+    ] {
+        assert!(text_out.contains(expected), "{text_out}")
+    }
+    assert!(electrical::analyse(text, Some(&json!({"microstrip":[0,4]}))).is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires RGB4 and KiCad"]
+async fn route_revision() {
+    let src = PathBuf::from(std::env::var_os("AIROOM_REVIEW_FIXTURE").unwrap());
+    let path = "RGB4/RGB4.kicad_pro";
+    let ws = tempfile::tempdir().unwrap();
+    let d = Design::open(&src, path).unwrap();
+    for (key, text) in d.files {
+        let dest = ws.path().join(key);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, text).unwrap()
+    }
+    let root = ws.path();
+    let list = query(root, request(json!({"action":"route","path":path})), false)
+        .await
+        .unwrap();
+    let req = json!({"action":"route","path":path,"revision":list["revision"],"plan":{"uuid":list["rows"][0][2],"width":0.29}});
+    let r = query(root, request(req.clone()), true).await.unwrap();
+    assert_eq!(r["ready"], false);
+    assert!(r["rows"]
+        .to_string()
+        .contains("footprint_symbol_field_mismatch"));
+    assert!(r.get("proposal").is_none());
+    let export = request(json!({"action":"export","path":path,"revision":list["revision"]}));
+    let pack = query(root, export, false).await.unwrap();
+    assert_eq!(pack["pads"], 70);
+    proposal::finish(root, None, pack["proposal"].as_str().unwrap(), false).unwrap();
+    let duplicate = request(
+        json!({"action":"native","path":path,"revision":list["revision"],"plan":{"board":[{"import_netlist":{"match_mode":"uuid"}}]}}),
+    );
+    assert!(query(root, duplicate, false).await.is_err());
+    let sync=query(root,request(json!({"action":"native","path":path,"revision":list["revision"],"plan":{"board":[{"import_netlist":{"match_mode":"reference"}}]}})),false).await.unwrap();
+    assert_eq!(sync["drc"]["errors"], 0, "{}", sync["drc"]["rows"][0]);
+    proposal::finish(root, None, sync["proposal"].as_str().unwrap(), true).unwrap();
+    let mut req = req;
+    req["path"] = sync["project"].clone();
+    req["revision"] = json!(
+        Design::open(root, req["path"].as_str().unwrap())
+            .unwrap()
+            .revision
+    );
+    let file = query(root, request(req), false).await.unwrap();
+    assert_eq!(file["ready"], true, "{}", file["rows"]);
+    proposal::finish(root, None, file["proposal"].as_str().unwrap(), true).unwrap();
+    let new = Design::open(root, file["project"].as_str().unwrap()).unwrap();
+    assert_ne!(new.revision, list["revision"]);
+    assert_eq!(Design::open(root, path).unwrap().revision, list["revision"]);
+}
+
+#[tokio::test]
+#[ignore = "requires CAD and SolidCraft"]
+async fn case_features() {
+    let ws = tempfile::tempdir().unwrap();
+    let path = "Board.kicad_pcb";
+    for irregular in [false, true] {
+        let mut board = MECH_BOARD.to_string();
+        if irregular {
+            board=board.replace("gr_rect(start 100 80)(end 144 124)","gr_poly(pts(xy 100 80)(xy 144 80)(xy 144 104)(xy 130 104)(xy 130 124)(xy 100 124))")
+        }
+        fs::write(ws.path().join(path), board).unwrap();
+        let r = query(
+            ws.path(),
+            request(json!({"action":"mechanical","path":path})),
+            false,
+        )
+        .await
+        .unwrap();
+        let mut plan = r["plan"].clone();
+        plan["snaps"] = json!(!irregular);
+        plan["timeline"] = json!(!irregular);
+        let saved=query(ws.path(),request(json!({"action":"save_enclosure","path":path,"plan":plan,"cad":true,"revision":r["revision"]})),false).await.unwrap();
+        assert_eq!(
+            ws.path()
+                .join(saved["folder"].as_str().unwrap())
+                .join("lid.sc")
+                .exists(),
+            !irregular
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires RGB4, KiCad STEP and OCP"]
+async fn translated_probe() {
+    let root = PathBuf::from(std::env::var_os("AIROOM_REVIEW_FIXTURE").unwrap());
+    let mut v = json!({"action":"mechanical","path":"RGB4/RGB4.kicad_pro"});
+    v["plan"] = query(&root, request(v.clone()), true).await.unwrap()["plan"].clone();
+    v["plan"]["motion"] = json!({"from":[-6,-16,6],"to":[5,-17,5],"size":[1,1,1]});
+    let blocked = query(&root, request(v.clone()), true).await.unwrap();
+    assert!(
+        blocked["issues"].to_string().contains("motion/tray"),
+        "{blocked}"
+    );
+    assert_eq!(blocked["coverage"]["included"], 0);
+    v["plan"]["motion"] = json!({"from":[22,-3.5,20],"to":[22,-3.5,4],"size":[1,1,1]});
+    let free = query(&root, request(v.clone()), true).await.unwrap();
+    assert_eq!(free["issues"], json!([]), "{free}");
+    assert_eq!(free["interference"]["checks"]["motion/pcba"], 0.);
+    v["plan"]["motion"]["to"] = json!([22, -3.5, 0.5]);
+    v["plan"]["motion"]["from"] = json!([22, -3.5, 5]);
+    let conflict = query(&root, request(v), false).await.unwrap();
+    assert!(
+        conflict["issues"].to_string().contains("motion/pcba"),
+        "{conflict}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires KiCad and simulation engine"]
+async fn linear_simulation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut plan: Value = serde_json::from_str(include_str!("native-example.json")).unwrap();
+    let mut op = plan["schematic"][1].clone();
+    op.as_object_mut().unwrap().remove("sheet");
+    op["add"][0]["symbol"]["pins"] = json!({"1":"VIN","2":"LED_A"});
+    op["add"][1]["symbol"]["pins"] = json!({"1":"LED_A","2":"GND"});
+    plan["schematic"] = json!([op]);
+    plan["board"].as_array_mut().unwrap().pop();
+    let r = query(root, request(json!({"action":"native","plan":plan})), false)
+        .await
+        .unwrap();
+    proposal::finish(root, None, r["proposal"].as_str().unwrap(), true).unwrap();
+    let run = |v: Value| {
+        query(
+            root,
+            request(json!({"action":"simulate","path":r["project"],"plan":v})),
+            false,
+        )
+    };
+    let mut params = json!({"models":{"R1":["R",["1","2"],1000],"R2":["R",["1","2"],1000]},"ground":"GND","sources":[["V","/VIN","GND",5]],"target":["/LED_A",2.5],"vary":1,"sweep":[0.5,1,2]});
+    let r = run(params.clone()).await.unwrap();
+    assert_eq!(r["rows"][0][3], "2.5 V");
+    params["models"].as_object_mut().unwrap().remove("R2");
+    assert!(run(params).await.is_err());
+    let r = run(
+        json!({"parts":[["V",1,0,5],["R",1,2,1000],["C",2,0,1e-6]],"pulse":1,"tran":[5e-5,0.01]}),
+    )
+    .await
+    .unwrap();
+    let wave = &r["waves"][1];
+    assert!(wave["volts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v.as_f64().unwrap() > 4.9));
+    assert_eq!(
+        wave["time"].as_array().unwrap().len(),
+        wave["volts"].as_array().unwrap().len()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires RGB4 and ngspice"]
+async fn rgb4_model_mapping() {
+    let root = PathBuf::from(std::env::var_os("AIROOM_REVIEW_FIXTURE").unwrap());
+    let mut models = json!({"C1":["C",["1","2"],1e-5],"C2":["C",["1","2"],1e-7],"J1":"port"});
+    for i in 1..=18 {
+        let ohms = match i {
+            1..=4 => 390,
+            5..=8 => 330,
+            9..=12 => 270,
+            13..=15 => 1000,
+            _ => 47000,
+        };
+        models[format!("R{i}")] = json!(["R", ["1", "2"], ohms]);
+    }
+    for i in 1..=3 {
+        models[format!("Q{i}")] = json!(["NMOS", ["3", "1", "2"], [1.5, 1.0]])
+    }
+    for i in 1..=4 {
+        models[format!("D{i}")] = json!([
+            ["D", ["1", "2"], [1e-24, 2, 1]],
+            ["D", ["1", "3"], [1e-18, 2, 1]],
+            ["D", ["1", "4"], [1e-24, 2, 1]]
+        ])
+    }
+    let params = json!({"models":models,"ground":"/GND","sources":[["V","/V5_IN","/GND",5],["V","/R_IN","/GND",3.3],["V","/G_IN","/GND",0],["V","/B_IN","/GND",0]],"probe":["/R_GATE","/R_SINK","/D1_RK"]});
+    let r = query(
+        &root,
+        request(json!({"action":"simulate","path":"RGB4/RGB4.kicad_pro","plan":params})),
+        true,
+    )
+    .await
+    .unwrap();
+    let read = |name: &str| {
+        r["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v[0] == name)
+            .unwrap()[1]
+            .as_str()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    assert!((read("/R_GATE") - 3.3 * 47. / 48.).abs() < 1e-5);
+    assert!(read("/R_SINK") < read("/D1_RK"));
+}
+
+#[tokio::test]
+#[ignore = "requires OCP and standard model library"]
+async fn loaded_component_blocks_motion() {
+    let ws = tempfile::tempdir().unwrap();
+    let file = "Assembly.kicad_pcb";
+    fs::write(ws.path().join(file),r#"(kicad_pcb(version 20241229)(generator "pcbnew")
+ (general(thickness 1.6))(layers(0 "F.Cu" signal)(2 "B.Cu" signal)(25 "Edge.Cuts" user))
+ (gr_rect(start 0 0)(end 15 10)(stroke(width 0.05)(type default))(fill no)(layer "Edge.Cuts"))
+ (footprint "Resistor_SMD:R_0805_2012Metric"(layer "F.Cu")(at 6 5 90)
+ (property "Reference" "R1"(at 0 0 0)(layer "F.SilkS")(effects(font(size 1 1))))
+ (pad "1" smd rect(at -1 0 90)(size 1 1.2)(layers "F.Cu"))
+ (pad "2" smd rect(at 1 0 90)(size 1 1.2)(layers "F.Cu"))
+ (model "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0805_2012Metric.step"(offset(xyz 0 0 0))(scale(xyz 1 1 1))(rotate(xyz 0 0 0)))))"#).unwrap();
+    let mut p = json!({"action":"mechanical","path":file});
+    p["plan"] = query(ws.path(), request(p.clone()), false).await.unwrap()["plan"].clone();
+    p["plan"]["motion"] = json!({"from":[6,-5,4],"to":[6,-5,1.85],"size":[0.3,0.3,0.2]});
+    let result = query(ws.path(), request(p), true).await.unwrap();
+    assert_eq!(result["coverage"]["included"], 1);
+    assert!(
+        result["issues"].to_string().contains("motion/pcba"),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn native_edit_requires_revision_and_rejects_unsafe_names() {
+    let ws = tempfile::tempdir().unwrap();
+    fs::write(ws.path().join("old.kicad_pcb"), "(kicad_pcb)").unwrap();
+    for req in [
+        json!({"action":"native","path":"old.kicad_pcb","plan":{"board":[{"find":{"kind":"track"}}]}}),
+        json!({"action":"native","plan":{"create":{"name":"../escape"}}}),
+        json!({"action":"native","path":"old.kicad_pcb","plan":{"create":{"name":"overwrite"}}}),
+    ] {
+        assert!(query(ws.path(), request(req), true).await.is_err())
+    }
+}
+
+#[tokio::test]
+#[ignore = "Backplane KiCad bp.17.3 and sibling airoom-kedit"]
+async fn native_hierarchy_route_and_approval() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let sample: Value = serde_json::from_str(include_str!("native-example.json")).unwrap();
+    let preview = |plan: Value| request(json!({"action":"native","plan":plan}));
+    let user = |req| scoped_query(root, req, false, Some("design"));
+    let result = user(preview(sample)).await.unwrap();
+    assert_eq!(result["components"], 2);
+    assert_eq!(result["nets"], 2);
+    assert_eq!(result["erc"]["errors"], 0);
+    assert_eq!(result["drc"]["errors"], 0);
+    assert_eq!(result["drc"]["schematic_parity_checked"], true);
+    assert_eq!(result["views"].as_array().unwrap().len(), 4);
+    let publish = || request(json!({"action":"publish","proposal":result["proposal"]}));
+    assert!(scoped_query(root, publish(), true, Some("design"))
+        .await
+        .is_err());
+    assert!(scoped_query(root, publish(), false, Some("other"))
+        .await
+        .is_err());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+    user(publish()).await.unwrap();
+    assert!(user(publish()).await.is_err());
+    let path = result["project"].as_str().unwrap();
+    let d = Design::open(root, path).unwrap();
+    assert!(cli::native(&d));
+    assert_eq!(d.pages.len(), 2);
+    let pcb = d.board.as_ref().unwrap();
+    assert!(d.files[pcb].contains("(segment"));
+    let edit = |plan: Value| {
+        request(json!({"action":"native","path":path,"revision":d.revision,"plan":plan}))
+    };
+    let dry = edit(json!({"board":[{"import_netlist":{"dry_run":true}}]}));
+    let inspection = query(root, dry, true).await.unwrap();
+    assert_eq!(inspection["status"], "inspection");
+    assert!(inspection.get("proposal").is_none());
+    let plan = json!({"schematic":[{"set":"R1","sheet":"Power","value":"470"}],"board":[{"import_netlist":{"match_mode":"uuid"}}]});
+    let second = user(edit(plan)).await.unwrap();
+    assert_eq!(second["bom"]["added"]["count"], 1);
+    assert_eq!(second["drc"]["errors"], 0);
+    assert_eq!(Design::open(root, path).unwrap().revision, d.revision);
+    fs::write(root.join(pcb), format!("{}\n", d.files[pcb])).unwrap();
+    assert!(user(request(
+        json!({"action":"publish","proposal":second["proposal"]})
+    ))
+    .await
+    .is_err());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and bundled STM32G4 library"]
+async fn native_mcu_and_failed_batch() {
+    let ws = tempfile::tempdir().unwrap();
+    let plan = json!({"create":{"name":"Mcu","size":[60,45],"layers":4},
+      "schematic":[{"add":[{"sheet":{"name":"CPU","file":"cpu.kicad_sch","at":[50.8,50.8],"size":[32,24]}}]},
+        {"sheet":"CPU","add":[{"symbol":{"lib":"MCU_ST_STM32G4:STM32G431RBTx","ref":"U1","value":"STM32G431RBTx","footprint":"Package_QFP:LQFP-64_10x10mm_P0.5mm","at":[127,88.9]}}]}],
+      "board":[{"import_netlist":true},{"move":"U1","to":[130,122.5]}]});
+    let result = query(
+        ws.path(),
+        request(json!({"action":"native","plan":plan})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["components"], 1);
+    assert!(result["erc"]["errors"].as_u64().unwrap() > 0);
+    let publish = request(json!({"action":"publish","proposal":result["proposal"]}));
+    query(ws.path(), publish, false).await.unwrap();
+    let path = result["project"].as_str().unwrap();
+    let d = Design::open(ws.path(), path).unwrap();
+    let text = &d.files[d.board.as_ref().unwrap()];
+    assert_eq!(
+        sexpr::Node::parse(text)
+            .unwrap()
+            .get("footprint")
+            .unwrap()
+            .all("pad")
+            .count(),
+        64
+    );
+    let edit = |plan: Value| {
+        request(json!({"action":"native","plan":plan,"revision":d.revision,"path":path}))
+    };
+    let remove = json!({"delete":{"kind":"symbol","ref":"U1"},"sheet":"CPU"});
+    let failed = edit(json!({"schematic":[remove],"board":[{"move":"U99","by":[1,2]}]}));
+    let error = query(ws.path(), failed, false).await.unwrap_err();
+    assert!(error.to_string().contains("U99"), "{error}");
+    let deleted = query(
+        ws.path(),
+        edit(json!({"schematic":[remove],"board":[{"delete":{"kind":"footprint","ref":"U1"}}]})),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(deleted["components"], 0);
+    assert!(deleted.get("proposal").is_none());
+    assert_eq!(Design::open(ws.path(), path).unwrap().revision, d.revision);
+    assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn retired_operations_are_unavailable() {
+    let spec = spec();
+    for old in ["draft", "preflight", "example", "trial", "save_route"] {
+        assert!(serde_json::from_value::<Request>(json!({"action":old})).is_err());
+        assert!(!spec["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == old));
+    }
+}
+#[tokio::test]
+#[ignore = "requires Backplane KiCad and Gerber worker"]
+async fn native_delivery() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let sample: Value = serde_json::from_str(include_str!("native-example.json")).unwrap();
+    let preview = query(
+        root,
+        request(json!({"action":"native","plan":sample})),
+        false,
+    )
+    .await
+    .unwrap();
+    let publish =
+        |v: &Value| proposal::finish(root, None, v["proposal"].as_str().unwrap(), true).unwrap();
+    publish(&preview);
+    let path = preview["project"].as_str().unwrap();
+    let d = Design::open(root, path).unwrap();
+    let mechanical = query(
+        root,
+        request(json!({"action":"mechanical","path":path})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(mechanical["board"]["parts"].as_array().unwrap().len(), 2);
+    assert_eq!(mechanical["board"]["size"][0], 45.);
+    let export = || request(json!({"action":"export","path":path,"revision":d.revision}));
+    assert!(query(root, export(), true).await.is_err());
+    let package = query(root, export(), false).await.unwrap();
+    assert_eq!(package["copper"], "matched");
+    assert_eq!(package["layers"], 4);
+    let folder = root.join(package["folder"].as_str().unwrap());
+    assert!(!folder.exists());
+    publish(&package);
+    assert!(folder.join("fab/NativeDemo-B_Paste.gbr").is_file());
+    assert!(folder.join("board.step").is_file());
+    let batch = json!({"action":"revise","path":path,"revision":d.revision,"note":"new values","edits":[{"reference":"R1","before":"1k","after":"470"},{"reference":"R2","before":"1k","after":"330"}]});
+    let diff = query(root, request(batch), false).await.unwrap();
+    assert_eq!(diff["bom"]["added"]["count"], 2);
+    publish(&diff);
+    let saved = Design::open(root, diff["project"].as_str().unwrap()).unwrap();
+    assert!(saved.files[saved.board.as_ref().unwrap()].contains(r#""330""#));
+    let list = query(root, request(json!({"action":"route","path":path})), false)
+        .await
+        .unwrap();
+    let tune=query(root,request(json!({"action":"route","path":path,"revision":d.revision,"plan":{"uuid":list["rows"][0][2],"width":0.2,"extra":0.25,"bends":3}})),false).await.unwrap();
+    assert_eq!(tune["ready"], true, "{}", tune["rows"]);
+    publish(&tune);
+    let saved = Design::open(root, tune["project"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        reroute::plan(&saved, None).unwrap().0["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+    assert_eq!(Design::open(root, path).unwrap().revision, d.revision);
+    let stale = query(root, export(), false).await.unwrap();
+    let pcb = d.board.as_ref().unwrap();
+    fs::write(root.join(pcb), format!("{}\n", d.files[pcb])).unwrap();
+    assert!(proposal::finish(root, None, stale["proposal"].as_str().unwrap(), true).is_err());
+    assert!(!root.join(stale["folder"].as_str().unwrap()).exists());
+}
+#[tokio::test]
+#[ignore = "requires a legacy Planes project"]
+async fn native_legacy() {
+    let root = PathBuf::from(std::env::var_os("AIROOM_REVIEW_FIXTURE").unwrap());
+    let path = "hw-Planes/Planes.kicad_pro";
+    let original = Design::open(&root, path).unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().to_owned();
+    assert_eq!(cli::stage(&original, &root).unwrap(), 0);
+    let d = Design::open(&root, path).unwrap();
+    let archive = query(
+        &root,
+        request(json!({"action":"blueprint","path":path})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(archive["readOnly"], true);
+    let value = &archive["plan"]["parts"][1]["value"];
+    let preview=query(&root,request(json!({"action":"revise","path":path,"revision":d.revision,"edit":{"reference":"R1","before":value,"after":"330"}})),false).await.unwrap();
+    proposal::finish(&root, None, preview["proposal"].as_str().unwrap(), true).unwrap();
+    let saved = Design::open(&root, preview["project"].as_str().unwrap()).unwrap();
+    assert!(saved.blueprint.is_none());
+    assert!(saved.files.keys().any(|k| k.ends_with("Air.kicad_sym")));
+    assert!(saved
+        .files
+        .keys()
+        .any(|k| k.extension().is_some_and(|s| s == "kicad_mod")));
+    assert_eq!(Design::open(&root, path).unwrap().revision, d.revision);
+}
+
+#[test]
+fn native_net_intent_rejects_aliases_missing_extra_and_unexpected_pins() {
+    for invalid in [
+        json!({}),
+        json!({"A":["R1"]}),
+        json!({"A":[]}),
+        json!({"A":["R1.1"],"B":["R1.1"]}),
+        json!({"A":["R1.1"],"/A":["R2.1"]}),
+    ] {
+        assert!(intent::expected(&invalid).is_err());
+    }
+    let expected = intent::expected(&json!({"A":["R1.1","R2.1"]})).unwrap();
+    let mut actual = json!({"rows":[["net","/A","R2.1 · R1.1"],["net","NC","J1.1"]]});
+    assert_eq!(
+        intent::compare(&actual, &expected).unwrap()["matched"],
+        true
+    );
+    actual["rows"][0][2] = json!("R1.2 · R2.1");
+    actual["rows"][1][2] = json!("J1.1 · R1.1");
+    assert_eq!(intent::compare(&actual, &expected).unwrap()["total"], 3);
+}
+
+#[tokio::test]
+#[ignore = "Backplane bp.17.3 and Gerber worker"]
+async fn native_block_design_and_constraints() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let trial = |plan: Value| query(root, request(json!({"action":"native","plan":plan})), false);
+    let sample = query(
+        root,
+        request(json!({"action":"native_example","index":1})),
+        true,
+    )
+    .await
+    .unwrap();
+    let pins = trial(json!({"pins":{"symbols":"MCU_ST_STM32G4:STM32G431RBTx","rot":90}}))
+        .await
+        .unwrap();
+    assert_eq!(
+        pins["operations"]["pins"][0]["units"][0]["pins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        64
+    );
+    let mut malformed = sample.clone();
+    malformed["plan_apply"]["blocks"][0]["parts"][0]["lib"] = json!("Unknown:Part");
+    let fail = trial(malformed).await.unwrap();
+    assert_eq!(fail["status"], "blocked");
+    assert!(fail.get("proposal").is_none());
+    let mut wrong = sample.clone();
+    wrong["expect"] = json!({"TEST_A":["R1.1","R2.2"],"TEST_B":["R1.2","R2.1"]});
+    let check = trial(json!({"plan_check":wrong["plan_apply"],"expect":wrong["expect"]}))
+        .await
+        .unwrap();
+    assert_eq!(check["operations"]["planning"]["clean"], false);
+    assert!(
+        check["operations"]["planning"]["counts"]["net_split"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    let mut short = sample.clone();
+    short["constraints"]["maxLength"]["/TEST_A"] = json!(1);
+    let violation = trial(short).await.unwrap();
+    assert_eq!(violation["status"], "blocked");
+    assert_eq!(violation["pcb"]["total"], 1);
+    assert!(violation.get("proposal").is_none());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+    let preview = trial(sample).await.unwrap();
+    assert_eq!(preview["operations"]["planning"]["clean"], true);
+    assert_eq!(preview["operations"]["audit"]["sheets"], 1);
+    assert_eq!(preview["intent"]["matched"], true);
+    assert_eq!(preview["pcb"]["checks"], 4);
+    assert_eq!(preview["pcb"]["vias"], 1);
+    assert_eq!(preview["pcb"]["filled"], 1);
+    for key in ["erc", "drc"] {
+        assert_eq!(preview[key]["total"], 0, "{}", preview[key])
+    }
+    proposal::finish(root, None, preview["proposal"].as_str().unwrap(), true).unwrap();
+    let path = preview["project"].as_str().unwrap();
+    let design = Design::open(root, path).unwrap();
+    let pcb = design.board.as_ref().unwrap();
+    assert!(design.files[&pcb.with_extension("kicad_dru")].contains("MinTrace"));
+    assert!(design.files[&pcb.with_extension("kicad_pro")].contains("Test"));
+    assert!(design.files[pcb].contains("ENIG"));
+    let run = |plan: Value| {
+        query(
+            root,
+            request(json!({"action":"native","path":path,"revision":design.revision,"plan":plan})),
+            false,
+        )
+    };
+    let audit = run(json!({"audit":true,"expect":wrong["expect"]}))
+        .await
+        .unwrap();
+    assert_eq!(audit["intent"]["total"], 4);
+    assert!(audit.get("proposal").is_none());
+    assert!(
+        run(json!({"board":[{"place_board":{"fixed":["R1"],"near":[["R2.1","R1.1",4,3]]}}]}))
+            .await
+            .is_err()
+    );
+    let fab = query(
+        root,
+        request(json!({"action":"export","path":path,"revision":design.revision})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(fab["layers"], 6);
+    assert_eq!(fab["copper"], "matched");
+    proposal::finish(root, None, fab["proposal"].as_str().unwrap(), false).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "Backplane bp.17.3"]
+async fn native_guided_layout_and_stackup() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let mut plan: Value = serde_json::from_str(include_str!("native-example.json")).unwrap();
+    plan["board"].as_array_mut().unwrap().pop();
+    plan["schematic"].as_array_mut().unwrap().extend([
+        json!({"lib_items":{"library":"Device","query":"R","limit":2}}),
+        json!({"lib_item":{"id":"Device:R"}}),
+        json!({"page_settings":"A3"}),
+        json!({"title_block":{"title":"Study"}}),
+    ]);
+    let base = query(root, request(json!({"action":"native","plan":plan})), false)
+        .await
+        .unwrap();
+    proposal::finish(root, None, base["proposal"].as_str().unwrap(), true).unwrap();
+    let path = base["project"].as_str().unwrap();
+    let d = Design::open(root, path).unwrap();
+    let run = |plan: Value| {
+        query(
+            root,
+            request(json!({"action":"native","path":path,"revision":d.revision,"plan":plan})),
+            false,
+        )
+    };
+    let mut layout = json!({"board":[{"place_board":{"fixed":["R1"],"near":[["R2.1","R1.1",4,3]]},"dry_run":true}],"constraints":{"fixed":["R1"]}});
+    let dry = run(layout.clone()).await.unwrap();
+    assert!(dry.get("proposal").is_none());
+    assert_eq!(
+        dry["operations"]["board"]["results"][0]["proposed"][0]["ref"],
+        "R2"
+    );
+    layout["board"][0]["dry_run"] = json!(false);
+    let placed = run(layout).await.unwrap();
+    assert_eq!(placed["pcb"]["moves"][0][0], "R2");
+    assert_eq!(placed["pcb"]["moved"], 1);
+    assert!(placed["proposal"].is_string());
+    proposal::finish(root, None, placed["proposal"].as_str().unwrap(), false).unwrap();
+    let moved = run(json!({"board":[{"move":"R1","by":[1,0]}],"constraints":{"fixed":["R1"]}}))
+        .await
+        .unwrap();
+    assert_eq!(moved["status"], "blocked");
+    assert!(moved.get("proposal").is_none());
+    let swap = run(json!({"board":[{"set":"R1","footprint":"Package_TO_SOT_SMD:SOT-23"}]}))
+        .await
+        .unwrap_err();
+    assert!(
+        swap.to_string().contains("Incompatible numbered pads"),
+        "{swap}"
+    );
+    let eight = run(json!({"board":[{"stackup":{"copper_layers":8}}]}))
+        .await
+        .unwrap();
+    assert_eq!(eight["pcb"]["layers"], 8);
+    proposal::finish(root, None, eight["proposal"].as_str().unwrap(), true).unwrap();
+    let more=run(json!({"board":[{"place":{"R2":"R1.1"},"within":6},{"flip":"R2"},{"place_footprint":{"lib":"MountingHole:MountingHole_3.2mm_M3","ref":"H1","at":[105,105]}}]})).await.unwrap();
+    assert_eq!(more["pcb"]["footprints"], 3);
+    assert_eq!(more["pcb"]["moves"][0][2][2], "B.Cu");
+    proposal::finish(root, None, more["proposal"].as_str().unwrap(), false).unwrap();
+    assert_eq!(Design::open(root, path).unwrap().revision, d.revision);
+}

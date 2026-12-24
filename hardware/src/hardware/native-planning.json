@@ -1,0 +1,237 @@
+{
+  "create": {
+    "name": "BlockDemo",
+    "size": [
+      45,
+      30
+    ],
+    "layers": 6
+  },
+  "plan_apply": {
+    "paper": "auto",
+    "title": "Native layout study",
+    "blocks": [
+      {
+        "title": "Input",
+        "parts": [
+          {
+            "lib": "Device:R",
+            "ref": "R1",
+            "at": [
+              0,
+              0
+            ],
+            "value": "1k",
+            "mpn": "DEMO-1K",
+            "fp": "Resistor_SMD:R_0805_2012Metric"
+          }
+        ],
+        "labels": [
+          {
+            "net": "TEST_A",
+            "pin": "R1.1",
+            "stub": 4
+          },
+          {
+            "net": "TEST_B",
+            "pin": "R1.2",
+            "stub": 4
+          }
+        ]
+      },
+      {
+        "title": "Output",
+        "parts": [
+          {
+            "lib": "Device:R",
+            "ref": "R2",
+            "at": [
+              0,
+              0
+            ],
+            "value": "1k",
+            "mpn": "DEMO-1K",
+            "fp": "Resistor_SMD:R_0805_2012Metric"
+          }
+        ],
+        "labels": [
+          {
+            "net": "TEST_A",
+            "pin": "R2.1",
+            "stub": 4
+          },
+          {
+            "net": "TEST_B",
+            "pin": "R2.2",
+            "stub": 4
+          }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "TEST_A": [
+      "R1.1",
+      "R2.1"
+    ],
+    "TEST_B": [
+      "R1.2",
+      "R2.2"
+    ]
+  },
+  "board": [
+    {
+      "stackup": {
+        "finish": "ENIG",
+        "impedance_controlled": true
+      }
+    },
+    {
+      "import_netlist": {
+        "match_mode": "uuid"
+      }
+    },
+    {
+      "move": "R1",
+      "to": [
+        118,
+        115
+      ],
+      "rot": 90
+    },
+    {
+      "move": "R2",
+      "to": [
+        127,
+        115
+      ],
+      "rot": 90
+    },
+    {
+      "netclass": {
+        "name": "Test",
+        "clearance": 0.2,
+        "track_width": 0.25,
+        "patterns": [
+          "/TEST_A"
+        ]
+      }
+    },
+    {
+      "rule": {
+        "name": "MinTrace",
+        "condition": "A.NetClass == 'Test'",
+        "constraints": [
+          {
+            "type": "track_width",
+            "min": 0.15
+          }
+        ]
+      }
+    },
+    {
+      "corridor": {
+        "from": [
+          122,
+          110
+        ],
+        "to": [
+          122,
+          120
+        ],
+        "layer": "F.Cu",
+        "net": "/TEST_A"
+      }
+    },
+    {
+      "check": {
+        "vias": [
+          {
+            "at": [
+              118,
+              109
+            ],
+            "size": 0.6,
+            "drill": 0.3,
+            "net": "/TEST_A"
+          }
+        ]
+      }
+    },
+    {
+      "route": [
+        "R1"
+      ],
+      "atomic": true
+    },
+    {
+      "optimize": "/TEST_A"
+    },
+    {
+      "add": [
+        {
+          "via": {
+            "at": [
+              118,
+              109
+            ],
+            "size": 0.6,
+            "drill": 0.3,
+            "net": "/TEST_A"
+          }
+        },
+        {
+          "zone": {
+            "net": "/TEST_A",
+            "layers": [
+              "F.Cu",
+              "B.Cu"
+            ],
+            "outline": [
+              [
+                101,
+                101
+              ],
+              [
+                144,
+                101
+              ],
+              [
+                144,
+                129
+              ],
+              [
+                101,
+                129
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "refill": true
+    },
+    {
+      "stackup": "get"
+    }
+  ],
+  "constraints": {
+    "minWidth": {
+      "/TEST_A": 0.25
+    },
+    "maxLength": {
+      "/TEST_A": 10
+    },
+    "maxVias": {
+      "/TEST_A": 1
+    },
+    "matchLength": [
+      [
+        "/TEST_A",
+        "/TEST_B",
+        0.1
+      ]
+    ]
+  }
+}

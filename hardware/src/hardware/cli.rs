@@ -1,0 +1,245 @@
+use super::*;
+use std::{fs, process::Stdio, time::Duration};
+use tokio::{process::Command, time::timeout};
+
+pub(super) fn command() -> Result<Command> {
+    let exe = if cfg!(windows) {
+        "kicad-cli.exe"
+    } else {
+        "kicad-cli"
+    };
+    if let Some(path) = std::env::var_os("PATH") {
+        if let Some(bin) = std::env::split_paths(&path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(exe))
+            .find(|p| p.is_file())
+        {
+            return Ok(Command::new(bin));
+        }
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if let Some(dir) = dirs::data_local_dir() {
+        let prefix = dir.join("dev.airoom.desktop/kicad/usr");
+        let bin = prefix.join("bin").join(exe);
+        if bin.is_file() {
+            let mut cmd = Command::new(bin);
+            cmd.env("LD_LIBRARY_PATH", prefix.join("lib/x86_64-linux-gnu"));
+            return Ok(cmd);
+        }
+    }
+    Err(invalid("KiCad CLI unavailable"))
+}
+
+pub async fn version() -> Option<String> {
+    let mut cmd = command().ok()?;
+    let output = timeout(
+        Duration::from_secs(4),
+        cmd.arg("version").kill_on_drop(true).output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let version = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (!version.is_empty() && version.len() < 100).then_some(version)
+}
+
+pub(super) const BP: &str = "10.99.0-bp.17.3";
+
+pub(super) fn native(d: &Design) -> bool {
+    d.files.iter().any(|(key, text)| {
+        matches!(
+            key.extension().and_then(|x| x.to_str()),
+            Some("kicad_pcb" | "kicad_sch")
+        ) && text
+            .split_whitespace()
+            .take(6)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|v| {
+                v[0] == "(version"
+                    && v[1]
+                        .trim_end_matches(')')
+                        .parse::<u32>()
+                        .is_ok_and(|n| n > 20250114)
+            })
+    })
+}
+pub(super) fn for_design(d: &Design, root: &Path) -> Result<Command> {
+    if !native(d) {
+        return command();
+    }
+    let mut cmd = Command::new(
+        runtime("bp-17.3/bin/kicad-cli").ok_or_else(|| invalid("Backplane KiCad required"))?,
+    );
+    cmd.env("KICAD_CONFIG_HOME", root.join("config"));
+    Ok(cmd)
+}
+pub async fn run(design: &Design, action: Action, idx: usize) -> Result<Value> {
+    if !design.issues.is_empty() {
+        return Err(invalid("Incomplete sheet hierarchy"));
+    }
+    let board = matches!(action, Action::Front | Action::Back | Action::Drc);
+    let source = if board {
+        &design.board
+    } else {
+        &design.schematic
+    };
+    let source = source
+        .as_ref()
+        .ok_or_else(|| invalid("Missing KiCad input"))?;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let skipped = stage(design, &root.join("input"))?;
+    let parity = matches!(action, Action::Drc) && design.schematic.is_some();
+    let mut cmd = for_design(design, root)?;
+    let mut output = root.join("report");
+    match action {
+        Action::Front | Action::Back => {
+            let layers = if matches!(action, Action::Front) {
+                "F.Cu,F.Silkscreen,Edge.Cuts"
+            } else {
+                "B.Cu,B.Silkscreen,Edge.Cuts"
+            };
+            cmd.args([
+                "pcb",
+                "export",
+                "svg",
+                "--mode-single",
+                "--page-size-mode",
+                "2",
+                "--layers",
+                layers,
+            ]);
+            output.set_extension("svg");
+        }
+        Action::Schematic => {
+            cmd.args(["sch", "export", "svg"]);
+        }
+        Action::Bom => {
+            cmd.args(["sch", "export", "bom"]);
+        }
+        Action::Netlist => {
+            cmd.args(["sch", "export", "netlist", "--format", "kicadxml"]);
+        }
+        Action::Erc | Action::Drc => {
+            cmd.args(if board {
+                ["pcb", "drc"]
+            } else {
+                ["sch", "erc"]
+            })
+            .args(["--format", "json", "--severity-all"]);
+            if parity {
+                cmd.arg("--schematic-parity");
+            }
+        }
+        _ => return Err(invalid("Unsupported KiCad operation")),
+    }
+    cmd.arg("-o")
+        .arg(&output)
+        .arg(root.join("input").join(source))
+        .current_dir(root)
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let status = timeout(Duration::from_secs(30), cmd.status())
+        .await
+        .map_err(|_| invalid("KiCad timed out"))??;
+    if !status.success() {
+        return Err(invalid(
+            "KiCad failed. Check file compatibility and CLI version",
+        ));
+    }
+    let mut names = vec![];
+    if matches!(action, Action::Schematic) {
+        let mut files = vec![];
+        for entry in fs::read_dir(&output)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() && entry.path().extension().is_some_and(|e| e == "svg")
+            {
+                files.push(entry.path())
+            }
+        }
+        if files.len() != design.pages.len() {
+            return Err(invalid("Incomplete schematic export"));
+        }
+        files.sort_by_key(|p| (p.file_stem() != source.file_stem(), p.clone()));
+        names = files
+            .iter()
+            .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect();
+        output = files
+            .get(idx)
+            .ok_or_else(|| invalid("No such SVG page"))?
+            .clone();
+    }
+    let text = project::read(&output)?;
+    match action {
+        Action::Bom => report::bom(&text),
+        Action::Netlist => report::netlist(&text),
+        Action::Erc | Action::Drc => {
+            let mut r = report::parse_check(&text, !board, design.pages.len(), parity)?;
+            r["skippedLibraries"] = json!(skipped);
+            Ok(r)
+        }
+        _ if text.contains("<svg") => Ok(json!({"svg":text,"names":names})),
+        _ => Err(invalid("Invalid SVG output")),
+    }
+}
+
+pub(super) fn runtime(relative: &str) -> Option<PathBuf> {
+    dirs::data_local_dir()
+        .map(|p| p.join("dev.airoom.desktop").join(relative))
+        .filter(|p| p.exists())
+}
+
+pub(super) fn stage(design: &Design, dir: &Path) -> Result<usize> {
+    let mut skipped = 0;
+    for (path, text) in &design.files {
+        let target = dir.join(path);
+        fs::create_dir_all(target.parent().unwrap())?;
+        let table = match path.file_name().and_then(|n| n.to_str()) {
+            Some("sym-lib-table") => Some(("sym", "kicad_sym")),
+            Some("fp-lib-table") => Some(("fp", "pretty")),
+            _ => None,
+        };
+        if let Some((kind, ext)) = table {
+            // Never forward arbitrary library URIs or plugin options to KiCad.
+            let parsed = sexpr::Node::parse(text)?;
+            let mut clean = format!("({kind}_lib_table (version 7)");
+            for lib in parsed.all("lib") {
+                let name = lib.field("name");
+                let uri = lib.field("uri");
+                let file = uri.strip_prefix("${KIPRJMOD}/").unwrap_or("");
+                let valid = |s: &str| {
+                    !s.is_empty()
+                        && s.chars()
+                            .all(|c| c.is_alphanumeric() || " ._+-".contains(c))
+                };
+                if lib.field("type") == "KiCad"
+                    && valid(name)
+                    && valid(file)
+                    && file.ends_with(&format!(".{ext}"))
+                    && design
+                        .files
+                        .keys()
+                        .any(|k| k.starts_with(path.with_file_name(file)))
+                {
+                    clean.push_str(&format!(
+                        r#"(lib (name "{name}")(type "KiCad")(uri "{uri}")(options "")(descr ""))"#
+                    ))
+                } else {
+                    skipped += 1
+                }
+            }
+            clean.push(')');
+            fs::write(target, clean)?;
+        } else {
+            fs::write(target, text)?
+        }
+    }
+    Ok(skipped)
+}

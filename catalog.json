@@ -1,0 +1,23 @@
+[
+  {
+    "id": "serial",
+    "title": "Serial tools",
+    "description": "Serial monitor, port control and authorized agent tools.",
+    "entry": "./components/SerialPanel",
+    "exports": "SerialPanel"
+  },
+  {
+    "id": "terminal",
+    "title": "Terminal",
+    "description": "Interactive project and worktree shell.",
+    "entry": "./components/ProjectTerminal",
+    "exports": "ProjectTerminal"
+  },
+  {
+    "id": "hardware",
+    "title": "Hardware design",
+    "description": "KiCad editing, simulation, enclosures and fabrication checks.",
+    "entry": "./components/HardwarePanel",
+    "exports": "HardwarePanel"
+  }
+]
