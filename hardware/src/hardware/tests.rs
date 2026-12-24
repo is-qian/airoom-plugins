@@ -1746,3 +1746,45 @@ async fn factory_export_uses_the_selected_rules_and_preserves_the_source() {
     }
     assert_eq!(run(inspect).await.unwrap()["revision"], rev);
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad, kedit, SolidCraft and Open CASCADE"]
+async fn solid_pcba_gap_overlap_coverage_and_revision() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let run = |v| query(root, request(v), false);
+    let design = run(json!({"action":"native","plan":native::example(7).unwrap()}))
+        .await
+        .unwrap();
+    run(json!({"action":"publish","proposal":design["proposal"]}))
+        .await
+        .unwrap();
+    let path = design["project"].as_str().unwrap();
+    let d = Design::open(root, path).unwrap();
+    let mut req = json!({"action":"solid","path":path,"revision":d.revision,
+        "plan":{"clearance":0.5,"parts":[{"name":"Foot","at":[3,-8,-4],"features":[
+        {"op":"new","kind":"box","at":[0,0,0],"size":[4,4,3]}]}]}});
+    let free = run(req.clone()).await.unwrap();
+    assert_eq!(free["coverage"]["included"], 2);
+    assert_eq!(free["checks"][0]["gap"], 1.);
+    assert!(free["checks"][0]["minimum"].as_f64().unwrap() >= 0.5);
+    req["plan"]["parts"][0]["at"][2] = json!(-2);
+    let hit = run(req.clone()).await.unwrap();
+    assert!((hit["checks"][0]["overlap"].as_f64().unwrap() - 16.).abs() < 1e-5);
+    assert!(hit.get("proposal").is_none());
+    let pcb = root.join(d.board.unwrap());
+    let text = fs::read_to_string(&pcb).unwrap();
+    let missing = text.replacen(".step\"", "-absent.step\"", 1);
+    assert_ne!(text, missing);
+    fs::write(pcb, missing).unwrap();
+    assert!(run(json!({"action":"publish","proposal":free["proposal"]}))
+        .await
+        .is_err());
+    assert!(!root.join(free["folder"].as_str().unwrap()).exists());
+    req["revision"] = json!(Design::open(root, path).unwrap().revision);
+    req["plan"]["parts"][0]["at"][2] = json!(-4);
+    let partial = run(req).await.unwrap();
+    assert_eq!(partial["coverage"]["included"], 1);
+    assert_eq!(partial["status"], "blocked");
+    assert!(partial.get("proposal").is_none());
+}
