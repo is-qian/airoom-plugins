@@ -20,6 +20,7 @@ mod report;
 mod reroute;
 mod review;
 mod revision;
+mod routing;
 mod sexpr;
 
 use crate::error::{AiRoomError, Result};

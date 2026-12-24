@@ -234,6 +234,14 @@ pub(super) async fn run(
             return Err(invalid("Design changed during editing. Refresh first"));
         }
     }
+    if let Some(reason) = routing::failures(&engine) {
+        result["routing"] = reason;
+        result["status"] = json!("blocked");
+        if agent && result.to_string().len() > 32000 {
+            result["operations"] = json!({"truncated":true})
+        }
+        return Ok(result);
+    }
     if engine["blocked"] == true {
         result["status"] = json!("blocked");
         return Ok(result);
