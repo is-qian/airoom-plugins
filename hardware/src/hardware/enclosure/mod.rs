@@ -7,6 +7,7 @@ mod geometry;
 mod profile;
 mod sketch;
 pub(in crate::hardware) mod solid;
+mod tooling;
 use board::Board;
 use geometry::Plan;
 

@@ -1,4 +1,5 @@
 """Cross-check SolidCraft parts and assemble their STEP solids in the PCB frame."""
+from decimal import Decimal
 import itertools
 import json
 import math
@@ -17,7 +18,7 @@ from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader, STEPControl_Writer, STEPControl_AsIs
-from OCP.TopAbs import TopAbs_SOLID, TopAbs_FACE
+from OCP.TopAbs import TopAbs_SOLID, TopAbs_FACE, TopAbs_REVERSED, TopAbs_FORWARD
 from OCP.TopExp import TopExp_Explorer
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
@@ -70,7 +71,8 @@ def verify(shape, expected, size):
 
 
 def axis(part, body, index):
-    x, y, _ = part["features"][index-1]["at"]
+    feature = part["features"][index-1]
+    x, y, _ = (0, 0, 0) if feature["kind"] == "fastener" else feature["at"]
     faces = TopExp_Explorer(body, TopAbs_FACE)
     while faces.More():
         surface = BRepAdaptor_Surface(TopoDS.Face(faces.Current()))
@@ -132,11 +134,71 @@ def contact_area(first, second, plane):
     return area
 
 
+def surfaces(name, index, inside):
+    part, body = local[name]
+    x, y = axis(part, body, index)
+    feature = part["features"][index-1]
+    center = gp_Pnt(x, y, 0).Transformed(poses[name])
+    faces = TopExp_Explorer(bodies[name], TopAbs_FACE)
+    while faces.More():
+        face = TopoDS.Face(faces.Current())
+        faces.Next()
+        surf = BRepAdaptor_Surface(face)
+        if surf.GetType() != GeomAbs_Cylinder or face.Orientation() != (TopAbs_REVERSED if inside else TopAbs_FORWARD):
+            continue
+        cylinder = surf.Cylinder()
+        ax = cylinder.Axis()
+        if abs(ax.Direction().Z()) < 1-1e-9 or not near(ax.Location().Coord()[:2], center.Coord()[:2], 1e-6):
+            continue
+        if feature["kind"] == "cylinder" and (abs(2*cylinder.Radius()-feature["diameter"]) > 1e-6
+                                               or (feature["op"] == "cut") != inside):
+            continue
+        if abs(surf.LastUParameter()-surf.FirstUParameter()-math.tau) < 1e-6:
+            yield 2*cylinder.Radius(), bounds(face)[2::3]
+
+
+def fit_check(parent, child, mate):
+    fit = mate["fit"]
+    (b0, b1), (s0, s1), (lo, hi) = ([Decimal(str(n)) for n in fit[k]] for k in ("bore", "shaft", "required"))
+    low, high = b0-s1, b1-s0
+    result = dict(**fit, measured=[float(low), float(high)], margin=float(min(low-lo, hi-high)))
+    i, j = mate["axes"]
+    pairs = [(b, s) for b, s in itertools.product(surfaces(parent, i, True), surfaces(child, j, False))
+             if min(b[1][1], s[1][1])-max(b[1][0], s[1][0]) > 1e-5]
+    if len(pairs) != 1:
+        return dict(result, status="ambiguous_geometry")
+    (bore, _), (shaft, _) = pairs[0]
+    result.update(nominal=[bore, shaft])
+    if any(not a-1e-6 <= n <= b+1e-6 for n, (a, b) in zip((bore, shaft), (fit["bore"], fit["shaft"]))):
+        return dict(result, status="outside_limits")
+    return dict(result, status="clear" if lo <= low and high <= hi else "out_of_range")
+
+
+def hardware_bom(parts):
+    refs = {"socket_head_cap_screw": "ISO 4762", "washer": "ISO 7089", "hex_nut": "ISO 4032",
+            "brass_standoff": "05.03.103"}
+    rows = {}
+    for part in parts:
+        feature = part["features"][0]
+        if feature["kind"] != "fastener":
+            continue
+        family, size, length = feature["family"], feature["size"], feature.get("length")
+        row = rows.setdefault((family, size, length), dict(family=family, size=size, length=length,
+                              reference=refs[family], occurrences=[], quantity=0, simplified=True))
+        row["occurrences"].append(part["name"])
+        row["quantity"] += 1
+    return list(rows.values())
+
+
 job = json.loads(Path("job.json").read_text())
 poses, bodies, local = {}, {}, {}
 plan = job["plan"]
 gap = plan.get("clearance", 0)
 report = {"parts": [], "checks": [], "issues": [], "clearance": gap}
+bom = hardware_bom(plan["parts"])
+if bom:
+    report["hardware"] = bom
+    Path("hardware-bom.json").write_text(json.dumps(bom, indent=2))
 writer = STEPControl_Writer()
 for index, part in enumerate(plan["parts"], 1):
     name = part["name"]
@@ -192,6 +254,11 @@ for a, b in itertools.combinations(bodies, 2):
     check = dict(pair=[a, b], minimum=minimum, overlap=overlap, gap=actual)
     if b in local and local[b][0].get("parent") == a:
         mate = local[b][0].get("mate") or {}
+        if mate.get("fit"):
+            fit = fit_check(a, b, mate)
+            check["fit"] = fit
+            if status == "clear" and fit["status"] != "clear":
+                status = "fit"
         if mate.get("contact"):
             area = contact_area(first, second, mate["plane"]) if actual <= 1e-6 else 0
             check["contactArea"] = area

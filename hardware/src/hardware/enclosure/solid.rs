@@ -35,11 +35,17 @@ struct Mate {
     angle: f64,
     #[serde(default)]
     contact: bool,
+    fit: Option<tooling::Fit>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Feature {
+    Fastener {
+        family: String,
+        size: String,
+        length: Option<u16>,
+    },
     Box {
         at: Point,
         size: Point,
@@ -95,6 +101,26 @@ pub fn example() -> Value {
             {"kind":"revolve","op":"new","at":[0,0,0],"points":[[0,0],[3,0],[3,5],[5,5],[5,7],[0,7]]}]}]})
 }
 
+pub fn joint(post: bool) -> Value {
+    let mut v = json!({"parts":[
+        {"name":"Plate","at":[0,0,0],"features":[
+            {"kind":"box","op":"new","size":[32,18,4],"at":[0,0,0]},
+            {"kind":"cylinder","op":"cut","diameter":3.4,"height":6,"at":[12,9,-1]}]},
+        {"name":"Screw","parent":"Plate","features":[
+            {"kind":"fastener","family":"socket_head_cap_screw","size":"M3","length":8}],
+            "mate":{"axes":[2,1],"plane":"above","distance":-7.5,"angle":0,
+            "fit":{"bore":[3.4,3.5],"shaft":[2.95,3],"required":[0.4,0.55],"source":"Test coupon"}}},
+        {"name":"Washer","parent":"Plate","mate":{"axes":[2,1],"plane":"above","angle":0,"distance":0,"contact":true},"features":[{"kind":"fastener","family":"washer","size":"M3"}]},
+        {"name":"Nut","parent":"Plate","mate":{"axes":[2,1],"plane":"below","angle":0,"distance":0,"contact":true},"features":[{"kind":"fastener","family":"hex_nut","size":"M3"}]}
+    ]});
+    if post {
+        v["parts"][3]["name"] = json!("Post");
+        v["parts"][3]["features"] =
+            json!([{"kind":"fastener","family":"brass_standoff","size":"M3","length":10}]);
+    }
+    v
+}
+
 fn positive(n: f64) -> bool {
     (0.01..=1000.).contains(&n)
 }
@@ -106,7 +132,7 @@ impl Part {
     fn has_axis(&self, index: usize) -> bool {
         matches!(
             index.checked_sub(1).and_then(|i| self.features.get(i)),
-            Some(Feature::Cylinder { .. } | Feature::Revolve { .. })
+            Some(Feature::Cylinder { .. } | Feature::Revolve { .. } | Feature::Fastener { .. })
         )
     }
 
@@ -118,6 +144,14 @@ impl Part {
             return Err(invalid("Expected a valid at/turn pose"));
         };
         let parent = parent.ok_or_else(|| invalid("A mate needs an earlier parent"))?;
+        if m.fit
+            .as_ref()
+            .is_some_and(|fit| !fit.valid() || m.axes.is_none())
+        {
+            return Err(invalid(
+                "Fit needs coaxial datums, ordered mm limits and a source",
+            ));
+        }
         if self.at.is_some()
             || self.turn.is_some()
             || !matches!(m.plane.as_str(), "top" | "bottom" | "above" | "below")
@@ -134,6 +168,14 @@ impl Part {
     }
 
     fn script(&self) -> Result<Value> {
+        if let [Feature::Fastener {
+            family,
+            size,
+            length,
+        }] = self.features.as_slice()
+        {
+            return tooling::insert(family, size, *length);
+        }
         let mut steps = vec![];
         for (i, f) in self.features.iter().enumerate() {
             let err = || {
@@ -261,7 +303,7 @@ fn compile(plan: &Value) -> Result<Vec<Value>> {
     Ok(scripts)
 }
 
-async fn invoke(exe: &Path, dir: &Path, args: &[&str], label: &str) -> Result<()> {
+pub(super) async fn invoke(exe: &Path, dir: &Path, args: &[&str], label: &str) -> Result<()> {
     let mut cmd = tokio::process::Command::new(exe);
     cmd.current_dir(dir)
         .args(args)
@@ -278,7 +320,7 @@ async fn invoke(exe: &Path, dir: &Path, args: &[&str], label: &str) -> Result<()
     Ok(())
 }
 
-fn artifact(dir: &Path, name: &str) -> Result<Vec<u8>> {
+pub(super) fn artifact(dir: &Path, name: &str) -> Result<Vec<u8>> {
     let p = dir.join(name);
     let meta = fs::symlink_metadata(&p)?;
     if !meta.is_file() || !(1..=16 * 1024 * 1024).contains(&meta.len()) {
@@ -353,14 +395,23 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
             &format!("SolidCraft {stem} features"),
         )
         .await?;
+        let part = &plan["parts"][i];
+        let saved = sc.clone();
+        if part["features"][0]["kind"] == "fastener" {
+            if !paths.iter().any(|s| s == "hardware-bom.json") {
+                paths.push("hardware-bom.json".to_owned());
+            }
+            paths.extend([input, sc, step]);
+        } else {
+            paths.extend([input, sc, step, stl]);
+        }
         invoke(
             &exe,
             dir,
-            &["eval", &sc, "--quiet", "--json-out", &data],
+            &["eval", &saved, "--quiet", "--json-out", &data],
             &format!("SolidCraft {stem} readback"),
         )
         .await?;
-        paths.extend([input, sc, step, stl]);
     }
     fs::write(dir.join("job.json"), serde_json::to_vec(&job)?)?;
     invoke(
@@ -654,5 +705,80 @@ mod tests {
         assert!((area - 5. * std::f64::consts::PI).abs() < 1e-5);
         p["clearance"] = json!(0.1);
         assert!(compile(&p).is_err());
+    }
+
+    #[test]
+    fn fastener_whitelist_and_fit_limits() {
+        let plan = joint(true);
+        let ops = compile(&plan).unwrap();
+        assert_eq!(ops[1][0]["command"], "parts.insert");
+        assert_eq!(ops[3][4]["params"]["diameter"], 3);
+        for (key, bad) in [
+            ("/parts/1/mate/axes", Value::Null),
+            ("/parts/1/mate/fit/source", json!(" ")),
+            ("/parts/1/mate/fit/bore", json!([3.5, 3.4])),
+            ("/parts/1/mate/fit/shaft", json!([-1, 3])),
+            ("/parts/1/mate/fit/required", json!([0.6, 0.4])),
+            ("/parts/1/features/0/family", json!("unknown")),
+            ("/parts/1/features/0/length", json!(1)),
+            ("/parts/2/features/0/size", json!("M35")),
+            ("/parts/3/features/0/length", json!(12)),
+        ] {
+            let mut p = plan.clone();
+            *p.pointer_mut(key).unwrap() = bad;
+            assert!(compile(&p).is_err(), "{key}");
+        }
+        let mut mixed = plan;
+        mixed["parts"][1]["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"fillet","radius":1,"edges":[[0,0,0]]}));
+        assert!(compile(&mixed).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_joint_bom_and_fit_gate() {
+        let ws = tempfile::tempdir().unwrap();
+        let preview = |plan: Value, agent| {
+            query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                agent,
+            )
+        };
+        let mut plan = joint(true);
+        plan["parts"].as_array_mut().unwrap().push(json!({"name":"Nut","at":[45,9,0],"features":[{"kind":"fastener","family":"hex_nut","size":"M3"}]}));
+        let mut copy = plan["parts"][2].clone();
+        copy["name"] = json!("Spare");
+        copy["mate"]["distance"] = json!(10);
+        copy["mate"]["contact"] = json!(false);
+        plan["parts"].as_array_mut().unwrap().push(copy);
+        let ok = preview(plan.clone(), false).await.unwrap();
+        assert_eq!(ok["status"], "clear");
+        assert_eq!(ok["hardware"][1]["quantity"], 2);
+        assert_eq!(ok["checks"][0]["fit"]["measured"], json!([0.4, 0.55]));
+        let req =
+            serde_json::from_value(json!({"action":"publish","proposal":ok["proposal"]})).unwrap();
+        query(ws.path(), req, false).await.unwrap();
+        let dest = ws.path().join(ok["folder"].as_str().unwrap());
+        assert!(!dest.join("part2.stl").exists());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(dest.join("hardware-bom.json")).unwrap())
+                .unwrap(),
+            ok["hardware"]
+        );
+        plan["parts"].as_array_mut().unwrap().truncate(2);
+        for (key, val, status) in [
+            ("/parts/1/mate/fit/required/0", json!(0.41), "out_of_range"),
+            ("/parts/1/mate/fit/bore/0", json!(3.45), "outside_limits"),
+            ("/parts/1/mate/distance", json!(1), "ambiguous_geometry"),
+        ] {
+            let mut p = plan.clone();
+            *p.pointer_mut(key).unwrap() = val;
+            let report = preview(p, false).await.unwrap();
+            assert_eq!(report["checks"][0]["fit"]["status"], status);
+            assert!(report.get("proposal").is_none());
+        }
     }
 }
