@@ -1407,4 +1407,15 @@ async fn exact_cross_probe_and_private_notes() {
     assert_eq!(found["rows"][0][4], "30");
     assert_eq!(found["rows"][1][5], "10");
     assert_eq!(query(root, req("R"), true).await.unwrap()["matches"], 0);
+    let notes = || {
+        request(json!({"action":"annotations","path":"A.kicad_sch","revision":found["revision"]}))
+    };
+    assert!(query(root, notes(), true).await.is_err());
+    assert!(query(
+        root,
+        request(json!({"action":"annotations","path":"A.kicad_sch","revision":"stale"})),
+        false
+    )
+    .await
+    .is_err());
 }

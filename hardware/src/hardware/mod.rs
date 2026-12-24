@@ -1,3 +1,4 @@
+mod annotations;
 mod bom_edit;
 mod catalog;
 mod cli;
@@ -67,6 +68,7 @@ enum Action {
     ComponentPins,
     ComponentReview,
     CrossProbe,
+    Annotations,
     ComponentFetch,
     ComponentImport,
     ProjectImport,
@@ -183,7 +185,7 @@ pub async fn scoped_query(
     if agent
         && matches!(
             req.action,
-            Action::Source | Action::Front | Action::Back | Action::Schematic
+            Action::Annotations | Action::Source | Action::Front | Action::Back | Action::Schematic
         )
     {
         return Err(invalid("Unsupported agent operation"));
@@ -207,6 +209,12 @@ pub async fn scoped_query(
     let stale = || invalid("Design changed. Refresh the project");
     if req.revision.as_ref().is_some_and(|r| r != &design.revision) {
         return Err(stale());
+    }
+    if matches!(req.action, Action::Annotations) {
+        let room = room.map(str::to_owned);
+        return tokio::task::spawn_blocking(move || annotations::run(&root, room.as_deref(), req))
+            .await
+            .map_err(|_| invalid("Cannot access review data"))?;
     }
     if matches!(req.action, Action::Mechanical | Action::SaveEnclosure) {
         return enclosure::run(root, design, req, agent).await;
