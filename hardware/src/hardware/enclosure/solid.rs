@@ -10,6 +10,7 @@ type Point = [f64; 3];
 #[serde(deny_unknown_fields)]
 struct Assembly {
     parts: Vec<Part>,
+    drawings: Option<bool>,
     #[serde(default)]
     clearance: f64,
 }
@@ -102,7 +103,7 @@ pub fn example() -> Value {
 }
 
 pub fn joint(post: bool) -> Value {
-    let mut v = json!({"parts":[
+    let mut v = json!({"drawings":true,"parts":[
         {"name":"Plate","at":[0,0,0],"features":[
             {"kind":"box","op":"new","size":[32,18,4],"at":[0,0,0]},
             {"kind":"cylinder","op":"cut","diameter":3.4,"height":6,"at":[12,9,-1]}]},
@@ -266,6 +267,13 @@ fn compile(plan: &Value) -> Result<Vec<Value>> {
     if !(1..=8).contains(&a.parts.len()) || !(0.0..=20.).contains(&a.clearance) {
         return Err(invalid("Use 1–8 parts and clearance 0–20 mm"));
     }
+    if a.drawings == Some(true)
+        && a.parts
+            .iter()
+            .all(|p| matches!(p.features.first(), Some(Feature::Fastener { .. })))
+    {
+        return Err(invalid("Drawings need a custom part"));
+    }
     let mut names = HashSet::new();
     let mut scripts = vec![];
     for p in &a.parts {
@@ -368,6 +376,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         _ => return Err(invalid("Supply PCB path and revision together")),
     };
     let mut paths = vec!["assembly.step".to_owned(), "assembly.json".to_owned()];
+    let mut drawings = vec![];
     for (i, script) in scripts.iter().enumerate() {
         let stem = format!("part{}", i + 1);
         let input = format!("{stem}.json");
@@ -403,6 +412,12 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
             }
             paths.extend([input, sc, step]);
         } else {
+            if plan["drawings"] == true {
+                drawings.push(
+                    tooling::drawing(&exe, dir, &stem, part["name"].as_str().unwrap()).await?,
+                );
+                paths.push(format!("{stem}.pdf"));
+            }
             paths.extend([input, sc, step, stl]);
         }
         invoke(
@@ -428,6 +443,9 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         }
         report["revision"] = json!(rev);
         report["coverage"] = job["coverage"].clone();
+    }
+    if !drawings.is_empty() {
+        report["drawings"] = json!(drawings);
     }
     let clear = report["issues"].as_array().is_some_and(Vec::is_empty);
     report["status"] = json!(if clear { "clear" } else { "blocked" });
@@ -714,6 +732,7 @@ mod tests {
         assert_eq!(ops[1][0]["command"], "parts.insert");
         assert_eq!(ops[3][4]["params"]["diameter"], 3);
         for (key, bad) in [
+            ("/drawings", json!("yes")),
             ("/parts/1/mate/axes", Value::Null),
             ("/parts/1/mate/fit/source", json!(" ")),
             ("/parts/1/mate/fit/bore", json!([3.5, 3.4])),
@@ -738,7 +757,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires SolidCraft and Open CASCADE"]
-    async fn solid_joint_bom_and_fit_gate() {
+    async fn solid_joint_drawing_bom_and_fit_gate() {
         let ws = tempfile::tempdir().unwrap();
         let preview = |plan: Value, agent| {
             query(
@@ -758,10 +777,14 @@ mod tests {
         assert_eq!(ok["status"], "clear");
         assert_eq!(ok["hardware"][1]["quantity"], 2);
         assert_eq!(ok["checks"][0]["fit"]["measured"], json!([0.4, 0.55]));
+        assert_eq!(ok["drawings"][0]["dimensions"], 4);
         let req =
             serde_json::from_value(json!({"action":"publish","proposal":ok["proposal"]})).unwrap();
         query(ws.path(), req, false).await.unwrap();
         let dest = ws.path().join(ok["folder"].as_str().unwrap());
+        assert!(fs::read(dest.join("part1.pdf"))
+            .unwrap()
+            .starts_with(b"%PDF-"));
         assert!(!dest.join("part2.stl").exists());
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(dest.join("hardware-bom.json")).unwrap())
@@ -769,6 +792,7 @@ mod tests {
             ok["hardware"]
         );
         plan["parts"].as_array_mut().unwrap().truncate(2);
+        plan["drawings"] = json!(false);
         for (key, val, status) in [
             ("/parts/1/mate/fit/required/0", json!(0.41), "out_of_range"),
             ("/parts/1/mate/fit/bore/0", json!(3.45), "outside_limits"),
