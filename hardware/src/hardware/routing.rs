@@ -223,7 +223,7 @@ impl RoutePlan {
         } else {
             path::measure(&mut self.report, &lines, &holes)?;
             if self.report["detour"].is_object() {
-                path::verify_detour(&mut self.report, &pcb, &lines)?;
+                path::verify_detour(&mut self.report, &pcb)?;
             }
             Ok(())
         }

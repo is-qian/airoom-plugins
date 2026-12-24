@@ -5,7 +5,7 @@ pub(super) fn example(index: usize) -> Result<Value> {
     let mut plan: Value = serde_json::from_str(match index {
         0 | 2 => include_str!("native-example.json"),
         1 => include_str!("native-planning.json"),
-        3 | 4 | 6 | 7 => include_str!("native-pair.json"),
+        3 | 4 | 6..=8 => include_str!("native-pair.json"),
         5 => return routing::Escape::example(),
         _ => return Err(invalid("Unknown native example")),
     })?;
@@ -26,6 +26,28 @@ pub(super) fn example(index: usize) -> Result<Value> {
             }
         }
         plan["expect"] = json!({"DATA1":["R1.1","R2.1"],"DATA2":["R1.2","R2.2"]});
+    }
+    if index == 8 {
+        plan["create"]["name"] = json!("LayerCoupon");
+        for (reference, y) in [("TP1", 115), ("TP2", 122)] {
+            plan["plan_apply"]["blocks"].as_array_mut().unwrap().push(json!({
+                "title":reference,
+                "parts":[{"at":[0,0],"fp":"TestPoint:TestPoint_Pad_D3.0mm","lib":"Connector:TestPoint",
+                    "ref":reference,"value":"TestPoint","mpn":"DEMO-TP"}],
+                "labels":[{"net":"TEST","pin":format!("{reference}.1"),"stub":4}]
+            }));
+            plan["board"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"move":reference,"to":[122,y]}));
+        }
+        plan["board"].as_array_mut().unwrap().push(
+            json!({"route":["/TEST"],"layers":["F.Cu"],"width":0.2,"vias":false,"atomic":true}),
+        );
+        plan["expect"]["TEST"] = json!(["TP1.1", "TP2.1"]);
+        plan["constraints"]["matchGroups"][0]["timing"] =
+            json!({"psPerMm":{"F.Cu":6,"In1.Cu":7},"viaPs":5,"maxSkewPs":1});
+        plan["routePair"]["detour"] = json!({"step":0.5,"maxOffset":1,"clearance":0.3,"via":{"to":"In1.Cu","size":0.6,"drill":0.3}});
     }
     if index == 6 {
         plan["create"]["name"] = json!("ObstacleCoupon");
@@ -270,7 +292,7 @@ pub(super) async fn run(
         }
         if plan["describe"] == "routePair" {
             return Ok(
-                json!({"routePair":example(4)?["routePair"],"alternative":example(6)?["routePair"],"scope":"Two unrouted pads per net. For aligned rows use detour instead of guide and tune. Use step >= width + gap, maxOffset 1–32 steps, clearance from fab rules. Single layer only. Omit guide for parallel or perpendicular rows. Up to 32 guide points in board mm, turns up to 45 degrees. Paired through vias on straight runs only. Optional tune adds signed extra mm to both traces. Width and edge gap in mm. Requires clean board DRC and parity."}),
+                json!({"routePair":example(4)?["routePair"],"alternative":example(6)?["routePair"],"layerSearch":example(8)?["routePair"],"scope":"Two unrouted pads per net. For aligned rows use detour instead of guide and tune. Use step >= width + gap, maxOffset 1–32 steps, clearance from fab rules. Optional detour.via allows an alternate copper layer and paired through vias. Prefer fewer transitions. Omit guide for parallel or perpendicular rows. Up to 32 guide points in board mm, turns up to 45 degrees. Paired through vias on straight runs only. Optional tune adds signed extra mm to both traces. Width and edge gap in mm. Requires clean board DRC and parity."}),
             );
         }
         let mut help = execute(dir, "", plan).await?;

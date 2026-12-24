@@ -1656,3 +1656,35 @@ async fn local_reroute_checks_scope_constraints_and_source_revision() {
     assert!(run(r).await.is_err());
     assert_eq!(run(inspect).await.unwrap()["revision"], rev);
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn alternate_layer_routes_under_surface_pad_only() {
+    let ws = tempfile::tempdir().unwrap();
+    let run = |plan| {
+        query(
+            ws.path(),
+            request(json!({"action":"native","plan":plan})),
+            true,
+        )
+    };
+    let mut plan = native::example(8).unwrap();
+    let result = run(plan.clone()).await.unwrap();
+    assert_eq!(result["pair"]["verified"], true);
+    assert_eq!(result["intent"]["matched"], true);
+    assert_eq!(result["intent"]["expected"], 3);
+    assert_eq!(result["erc"]["total"], 0);
+    assert_eq!(result["pair"]["layers"], json!(["F.Cu", "In1.Cu", "F.Cu"]));
+    assert_eq!(result["pcb"]["vias"], 4);
+    assert!(result["pair"]["deltaMm"].as_f64().unwrap() < 1e-6);
+    assert!(result["pair"]["detour"]["observedMm"].as_f64().unwrap() >= 0.3);
+    let mut hole = native::example(6).unwrap();
+    hole["routePair"]["detour"] = plan["routePair"]["detour"].clone();
+    assert!(run(hole).await.is_err());
+    plan["routePair"]["detour"]
+        .as_object_mut()
+        .unwrap()
+        .remove("via");
+    assert!(run(plan).await.is_err());
+    assert_eq!(fs::read_dir(ws.path()).unwrap().count(), 0);
+}

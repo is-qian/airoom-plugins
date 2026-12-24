@@ -279,8 +279,15 @@ impl Pair {
             tracks.extend(holes);
         }
 
+        if self.detour.is_some() {
+            layers.extend(
+                path.iter()
+                    .filter_map(|g| g.via.as_ref().map(|v| v.to.as_str())),
+            );
+        }
         let detour = self.detour.as_ref().map(|s| {
             json!({"clearance":s.clearance,"step":s.step,"maxOffset":s.max_offset,
+            "changes":path.iter().filter_map(|g|g.via.as_ref().map(|v|json!({"at":g.at,"to":v.to,"size":v.size,"drill":v.drill}))).collect::<Vec<_>>(),
             "guide":path[1..last].iter().map(|p|p.at).collect::<Vec<_>>()})
         });
         Ok(RoutePlan {
