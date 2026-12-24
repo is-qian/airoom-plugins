@@ -89,6 +89,11 @@ def placement(part, body):
     mate = part.get("mate")
     angle = mate["angle"] if mate else part.get("turn") or 0
     pose.SetRotation(gp_Ax1(gp_Pnt(), gp_Dir(0, 0, 1)), math.radians(angle))
+    if part.get("tilt"):
+        for direction, degrees in zip(((0, 1, 0), (1, 0, 0)), reversed(part["tilt"])):
+            rotation = gp_Trsf()
+            rotation.SetRotation(gp_Ax1(gp_Pnt(), gp_Dir(*direction)), math.radians(degrees))
+            pose.Multiply(rotation)
     if mate:
         parent, base = local[part["parent"]]
         a = b = (0, 0)
@@ -134,12 +139,12 @@ def contact_area(first, second, plane):
     return area
 
 
-def surfaces(name, index, inside):
+def surfaces(name, index, inside, frame):
     part, body = local[name]
     x, y = axis(part, body, index)
     feature = part["features"][index-1]
-    center = gp_Pnt(x, y, 0).Transformed(poses[name])
-    faces = TopExp_Explorer(bodies[name], TopAbs_FACE)
+    center = gp_Pnt(x, y, 0).Transformed(frame.Multiplied(poses[name]))
+    faces = TopExp_Explorer(transformed(bodies[name], frame), TopAbs_FACE)
     while faces.More():
         face = TopoDS.Face(faces.Current())
         faces.Next()
@@ -163,7 +168,8 @@ def fit_check(parent, child, mate):
     low, high = b0-s1, b1-s0
     result = dict(**fit, measured=[float(low), float(high)], margin=float(min(low-lo, hi-high)))
     i, j = mate["axes"]
-    pairs = [(b, s) for b, s in itertools.product(surfaces(parent, i, True), surfaces(child, j, False))
+    frame = poses[parent].Inverted()
+    pairs = [(b, s) for b, s in itertools.product(surfaces(parent, i, True, frame), surfaces(child, j, False, frame))
              if min(b[1][1], s[1][1])-max(b[1][0], s[1][0]) > 1e-5]
     if len(pairs) != 1:
         return dict(result, status="ambiguous_geometry")
@@ -188,6 +194,51 @@ def hardware_bom(parts):
         row["occurrences"].append(part["name"])
         row["quantity"] += 1
     return list(rows.values())
+
+
+def transformed(shape, pose):
+    return BRepBuilderAPI_Transform(shape, pose, True).Shape()
+
+
+def measure(a, b, first, second):
+    common = BRepAlgoAPI_Common(first, second)
+    require(common.IsDone())
+    overlap = volume(common.Shape())
+    distance = BRepExtrema_DistShapeShape(first, second)
+    require(distance.IsDone())
+    actual = distance.Value()
+    minimum = gap + (margin if b == "PCBA" else 0)
+    status = "overlap" if overlap > 1e-6 else "gap" if actual + 1e-6 < minimum else "clear"
+    return dict(pair=[a, b], status=status, minimum=minimum, overlap=overlap, gap=actual)
+
+
+def motion_check(m):
+    moving = []
+    for part in plan["parts"]:
+        if part["name"] == m["part"] or part.get("parent") in moving:
+            moving.append(part["name"])
+    fixed = [name for name in bodies if name not in moving]
+    require(moving and fixed)
+    axis = gp_Ax1(gp_Pnt(*m["pivot"]), gp_Dir(*m["axis"]))
+    frames = []
+    for step in range(m["steps"]+1):
+        t = step/m["steps"]
+        angle = m["angle"]*t
+        rotation, shift = gp_Trsf(), gp_Trsf()
+        rotation.SetRotation(axis, math.radians(angle))
+        shift.SetTranslation(gp_Vec(*(v*t for v in m["travel"])))
+        pose = shift.Multiplied(rotation)
+        checks = []
+        for a in moving:
+            body = transformed(bodies[a], pose)
+            for b in fixed:
+                checks.append(measure(a, b, body, bodies[b]))
+        worst = min(checks, key=lambda row: (row["status"] != "overlap", row["gap"]-row["minimum"], -row["overlap"]))
+        frames.append(dict(worst, step=step, angle=angle, violations=sum(c["status"] != "clear" for c in checks)))
+    failed = [f for f in frames if f["violations"]]
+    if failed:
+        report["issues"].append(f'Motion: {len(failed)} sampled poses failed')
+    return dict(spec=m, moving=moving, fixed=fixed, frames=frames, failed=len(failed), sampled=True)
 
 
 job = json.loads(Path("job.json").read_text())
@@ -243,15 +294,8 @@ if "board" in job:
 
 for a, b in itertools.combinations(bodies, 2):
     first, second = bodies[a], bodies[b]
-    common = BRepAlgoAPI_Common(first, second)
-    require(common.IsDone())
-    overlap = volume(common.Shape())
-    distance = BRepExtrema_DistShapeShape(first, second)
-    require(distance.IsDone())
-    actual = distance.Value()
-    minimum = gap + (margin if b == "PCBA" else 0)
-    status = "overlap" if overlap > 1e-6 else "gap" if actual + 1e-6 < minimum else "clear"
-    check = dict(pair=[a, b], minimum=minimum, overlap=overlap, gap=actual)
+    check = measure(a, b, first, second)
+    actual, status = check["gap"], check["status"]
     if b in local and local[b][0].get("parent") == a:
         mate = local[b][0].get("mate") or {}
         if mate.get("fit"):
@@ -260,12 +304,16 @@ for a, b in itertools.combinations(bodies, 2):
             if status == "clear" and fit["status"] != "clear":
                 status = "fit"
         if mate.get("contact"):
-            area = contact_area(first, second, mate["plane"]) if actual <= 1e-6 else 0
+            frame = poses[a].Inverted()
+            area = contact_area(transformed(first, frame), transformed(second, frame), mate["plane"]) if actual <= 1e-6 else 0
             check["contactArea"] = area
             if status == "clear" and area <= 1e-6:
                 status = "no_contact"
     report["checks"].append(dict(check, status=status))
     if status != "clear":
         report["issues"].append(f"{a}/{b}: {status}")
+
+if plan.get("motion"):
+    report["motion"] = motion_check(plan["motion"])
 
 Path("result.json").write_text(json.dumps(report, allow_nan=False))

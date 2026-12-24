@@ -11,13 +11,26 @@ type Point = [f64; 3];
 struct Assembly {
     parts: Vec<Part>,
     drawings: Option<bool>,
+    motion: Option<Motion>,
     #[serde(default)]
     clearance: f64,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Motion {
+    part: String,
+    pivot: Point,
+    axis: Point,
+    angle: f64,
+    travel: Point,
+    steps: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Part {
+    tilt: Option<[f64; 2]>,
     name: String,
     #[serde(default)]
     parent: Option<String>,
@@ -103,6 +116,16 @@ pub fn example() -> Value {
             {"kind":"revolve","op":"new","at":[0,0,0],"points":[[0,0],[3,0],[3,5],[5,5],[5,7],[0,7]]}]}]})
 }
 
+pub fn lever() -> Value {
+    json!({"clearance":0.2,"motion":{"part":"Arm","pivot":[0,0,0],"axis":[0,-1,0],"angle":90,"travel":[0,0,0],"steps":12},
+    "parts":[
+      {"name":"Arm","at":[0,0,0],"features":[{"kind":"extrude","op":"new","at":[0,0,-2],"height":4,
+        "points":[[-4,-4],[30,-4],[30,4],[-4,4]],"dimensions":[{"edge":1,"radius":3,"angle":0},{"edge":2,"radius":3},{"edge":3,"radius":3},{"edge":4,"radius":3}]},
+        {"kind":"cylinder","op":"cut","at":[0,0,-3],"height":6,"diameter":3}]},
+      {"name":"Stop","at":[14,7,14],"tilt":[90,0],"features":[{"kind":"cylinder","op":"new","at":[0,0,0],"height":14,"diameter":4}]}
+    ]})
+}
+
 pub fn joint(post: bool) -> Value {
     let mut v = json!({"drawings":true,"parts":[
         {"name":"Plate","at":[0,0,0],"features":[
@@ -140,10 +163,13 @@ impl Part {
 
     fn check_pose(&self, parent: Option<&Part>) -> Result<()> {
         let Some(m) = &self.mate else {
-            if self.at.as_ref().is_some_and(valid) && self.turn.unwrap_or_default().abs() <= 360. {
+            if self.tilt.is_none_or(|t| t.iter().all(|x| x.abs() <= 360.))
+                && self.at.as_ref().is_some_and(valid)
+                && self.turn.unwrap_or_default().abs() <= 360.
+            {
                 return Ok(());
             }
-            return Err(invalid("Expected a valid at/turn pose"));
+            return Err(invalid("Expected a valid at/turn/tilt pose"));
         };
         let parent = parent.ok_or_else(|| invalid("A mate needs an earlier parent"))?;
         if m.fit
@@ -154,7 +180,8 @@ impl Part {
                 "Fit needs coaxial datums, ordered mm limits and a source",
             ));
         }
-        if self.at.is_some()
+        if self.tilt.is_some()
+            || self.at.is_some()
             || self.turn.is_some()
             || !matches!(m.plane.as_str(), "top" | "bottom" | "above" | "below")
             || m.distance.abs() > 1000.
@@ -163,7 +190,7 @@ impl Part {
                 .is_some_and(|[a, b]| !parent.has_axis(a) || !self.has_axis(b))
         {
             return Err(invalid(
-                "Check mate planes and cylinder/revolve axes. Omit at and turn",
+                "Check mate planes and cylinder/revolve axes. Omit at, turn and tilt",
             ));
         }
         Ok(())
@@ -258,7 +285,12 @@ impl Part {
     }
 }
 
+#[cfg(test)]
 fn compile(plan: &Value) -> Result<Vec<Value>> {
+    scripts_for(plan, false)
+}
+
+fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
     if plan.to_string().len() > 32768 {
         return Err(invalid("Mechanical plan exceeds 32 KiB"));
     }
@@ -314,6 +346,34 @@ fn compile(plan: &Value) -> Result<Vec<Value>> {
         }
         scripts.push(p.script()?);
     }
+    if let Some(m) = &a.motion {
+        if !a.parts.iter().any(|p| p.name == m.part && p.mate.is_none())
+            || !valid(&m.axis)
+            || !valid(&m.pivot)
+            || !valid(&m.travel)
+            || m.axis.iter().all(|x| x.abs() < 1e-6)
+            || m.angle.abs() > 360.
+            || (m.angle.abs() < 1e-6 && m.travel.iter().all(|x| x.abs() < 1e-6))
+            || !(2..=48).contains(&m.steps)
+        {
+            return Err(invalid("Motion needs a free part, nonzero axis and displacement, 2–48 intervals, up to 360 degrees"));
+        }
+        let mut moving = HashSet::new();
+        for part in &a.parts {
+            if part.name == m.part
+                || part
+                    .parent
+                    .as_ref()
+                    .is_some_and(|parent| moving.contains(parent))
+            {
+                moving.insert(&part.name);
+            }
+        }
+        let pairs = moving.len() * (a.parts.len() - moving.len() + usize::from(linked));
+        if pairs == 0 || pairs * (m.steps + 1) > 240 {
+            return Err(invalid("Select stationary geometry and limit moving/fixed pair checks to 240 across all samples"));
+        }
+    }
     Ok(scripts)
 }
 
@@ -353,7 +413,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     let plan = req
         .plan
         .ok_or_else(|| invalid("Supply a solid plan or request solid_example"))?;
-    let scripts = compile(&plan)?;
+    let scripts = scripts_for(&plan, !req.path.is_empty())?;
     let exe =
         cli::runtime("sc-0.67/solidcraft-cli").ok_or_else(|| invalid("SolidCraft unavailable"))?;
     let python = worker().ok_or_else(|| invalid("CAD runtime unavailable"))?;
@@ -730,6 +790,7 @@ mod tests {
         assert_eq!(r["checks"][0]["status"], "no_contact");
         assert!(r.get("proposal").is_none());
         p["parts"][0]["features"][2]["diameter"] = json!(4);
+        p["parts"][0]["tilt"] = json!([25, -30]);
         let ok = preview(p.clone()).await.unwrap();
         assert!(ok["proposal"].is_string());
         let area = ok["checks"][0]["contactArea"].as_f64().unwrap();
@@ -780,6 +841,7 @@ mod tests {
             )
         };
         let mut plan = joint(true);
+        plan["parts"][0]["tilt"] = json!([30, 0]);
         plan["parts"][0]["process"] = json!({"kind":"sheet","thickness":4});
         plan["parts"].as_array_mut().unwrap().push(json!({"name":"Nut","at":[45,9,0],"features":[{"kind":"fastener","family":"hex_nut","size":"M3"}]}));
         let mut copy = plan["parts"][2].clone();
@@ -916,5 +978,69 @@ mod tests {
             let actual = r["parts"][i]["volume"].as_f64().unwrap();
             assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
         }
+    }
+
+    #[test]
+    fn solid_rejects_invalid_motion_and_mated_tilt() {
+        let mut isolated = lever();
+        isolated["parts"].as_array_mut().unwrap().truncate(1);
+        assert!(compile(&isolated).is_err());
+        assert!(scripts_for(&isolated, true).is_ok());
+        for i in 1..=5 {
+            let mut item = lever()["parts"][1].clone();
+            item["name"] = json!(format!("Post{i}"));
+            isolated["parts"].as_array_mut().unwrap().push(item);
+        }
+        isolated["motion"]["steps"] = json!(47);
+        assert!(compile(&isolated).is_ok());
+        isolated["motion"]["steps"] = json!(48);
+        assert!(compile(&isolated).is_err());
+        for (field, bad) in [
+            ("/motion/part", json!("Missing")),
+            ("/motion/axis", json!([0, 0, 0])),
+            ("/motion/steps", json!(49)),
+            ("/motion/steps", json!(1)),
+            ("/motion/angle", json!(0)),
+            ("/motion/travel", json!([0, 1001, 0])),
+            ("/parts/1/tilt", json!([361, 0])),
+        ] {
+            let mut p = lever();
+            *p.pointer_mut(field).unwrap() = bad;
+            assert!(compile(&p).is_err());
+        }
+        let mut p = coupled();
+        p["parts"][1]["tilt"] = json!([0, 90]);
+        assert!(compile(&p).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_motion_checks_intermediate_collision_and_subtree() {
+        let ws = tempfile::tempdir().unwrap();
+        let preview = |plan: Value, agent| {
+            query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                agent,
+            )
+        };
+        let mut p = lever();
+        p["parts"].as_array_mut().unwrap().push(json!({"name":"Tip","parent":"Arm","at":[24,0,4],"features":[{"kind":"box","op":"new","at":[0,0,0],"size":[2,2,2]}]}));
+        let r = preview(p.clone(), false).await.unwrap();
+        assert!(r.get("proposal").is_none());
+        assert_eq!(r["motion"]["moving"], json!(["Arm", "Tip"]));
+        let frames = &r["motion"]["frames"];
+        assert_eq!(frames[0]["status"], "clear");
+        assert_eq!(frames[12]["status"], "clear");
+        assert_eq!(frames[6]["status"], "overlap");
+        assert!((frames[6]["overlap"].as_f64().unwrap() - 32. * std::f64::consts::PI).abs() < 1e-4);
+        p["parts"][1]["at"] = json!([30, 7, 30]);
+        let ok = preview(p.clone(), false).await.unwrap();
+        assert_eq!(ok["motion"]["failed"], 0);
+        assert!(ok["proposal"].is_string());
+        p["motion"]["angle"] = json!(0);
+        p["motion"]["travel"] = json!([0, 0, 26]);
+        let shifted = preview(p, true).await.unwrap();
+        assert_eq!(shifted["motion"]["frames"][12]["status"], "gap");
     }
 }
