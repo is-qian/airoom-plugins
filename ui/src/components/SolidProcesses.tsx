@@ -1,6 +1,6 @@
 import type {Plan, Process} from '../solid';
 
-const field='rounded border border-slate-700 bg-slate-950 p-1.5 min-w-0 w-full';
+const field='rounded border border-slate-700 bg-slate-950 text-slate-100 p-1.5 min-w-0 w-full';
 const presets:Record<string,Process>={
   print:{kind:'print',angle:45},
   cnc:{kind:'cnc',radius:1.5,wall:1.5,ratio:5},
@@ -44,7 +44,7 @@ export function ProcessReview({row,zh}:{row:Inspection;zh:boolean}){
   const {limits:p,status}=row;
   const label=zh?{screened:'未见超限',review:'需要复核',unverified:'未能核实'}:{screened:'No issues reported',review:'Review',unverified:'Unverified'};
   const name={print:zh?'打印':'Print',cnc:'CNC',sheet:zh?'钣金':'Sheet'};
-  return <div className="rounded bg-slate-950 p-2">
+  return <div className="rounded bg-slate-950 text-slate-100 p-2">
     <strong className={status==='screened'?'text-teal-300':'text-amber-300'}>{row.part} · {name[p.kind]} · {label[status]}</strong>
     {p.kind==='print'&&row.area!=null&&<p>{zh?'悬垂面积':'Overhang area'} (+Z, {p.angle}°) · {row.area.toFixed(3)} mm²</p>}
     {p.kind==='cnc'&&row.summary&&<p>{zh?'三轴问题数':'3-axis findings'} · {row.summary.total_issues} {row.issues?.map(i=>i.kind).join(', ')}</p>}

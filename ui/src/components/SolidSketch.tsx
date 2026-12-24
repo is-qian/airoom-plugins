@@ -159,7 +159,7 @@ export function Mates({plan,write,zh}:Props) {
     const a=axes(parent),b=axes(p);
     const contactAllowed=m && ['above','below'].includes(m.plane) && m.distance===0 && !plan.clearance;
     const change=(mate?:Mate)=>{
-      const {at,turn,mate:old,...base}=p;
+      const {at,turn,tilt,mate:old,...base}=p;
       plan.parts[i]=mate?{...base,mate}:{...base,at:[0,0,0],turn:0};
       write(plan);
     };

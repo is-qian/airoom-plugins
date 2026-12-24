@@ -8,9 +8,18 @@ export type Process={kind:'print';angle:number}|{kind:'cnc';radius:number;wall:n
 function validProcess(s:Process){
   return s && (s.kind==='print'?Number.isFinite(s.angle):s.kind==='cnc'?[s.radius,s.wall,s.ratio].every(Number.isFinite):s.kind==='sheet'&&Number.isFinite(s.thickness));
 }
-export type Piece = {process?:Process;name:string; parent?:string; features:{kind:string}[]} &
+type Vec=[number,number,number];
+export type Motion={part:string;pivot:Vec;axis:Vec;travel:Vec;angle:number;steps:number};
+export type MotionReport={spec:Motion;moving:string[];failed:number;frames:{
+  step:number;angle:number;status:'clear'|'gap'|'overlap';pair:string[];gap:number;minimum:number;overlap:number;violations:number;
+}[]};
+function validMotion(m:Motion) {
+  return typeof m?.part==='string' && Number.isFinite(m.angle) && Number.isInteger(m.steps)
+    && [m.pivot,m.axis,m.travel].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite));
+}
+export type Piece = {tilt?:[number,number];process?:Process;name:string; parent?:string; features:{kind:string}[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
-export type Plan = {drawings?:boolean;parts:Piece[]; clearance?:number};
+export type Plan = {motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
 
 function validMate(m:Mate) {
   if(m?.fit!==undefined){
@@ -34,10 +43,10 @@ export function profile(f:{kind:string}): f is Profile {
 export function solidPlan(text:string):Plan|undefined {
   try {
     const p=JSON.parse(text);
-    if ((p?.drawings!==undefined&&typeof p.drawings!=='boolean') || !Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
+    if ((p?.motion!==undefined&&!validMotion(p.motion)) || (p?.drawings!==undefined&&typeof p.drawings!=='boolean') || !Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
         (p.clearance!==undefined && !Number.isFinite(p.clearance))) return;
     for(const part of p.parts) {
-      if(typeof part?.name!=='string' || (part.process!==undefined && !validProcess(part.process)) || (part.mate!==undefined
+      if(typeof part?.name!=='string' || (part.tilt!==undefined && (part.mate || !Array.isArray(part.tilt) || part.tilt.length!==2 || !part.tilt.every(Number.isFinite))) || (part.process!==undefined && !validProcess(part.process)) || (part.mate!==undefined
           ? (!validMate(part.mate) || !part.parent || part.at!==undefined || part.turn!==undefined)
           : (!Array.isArray(part.at) || part.at.length!==3 || !part.at.every(Number.isFinite) ||
             (part.turn!==undefined && !Number.isFinite(part.turn)))) ||

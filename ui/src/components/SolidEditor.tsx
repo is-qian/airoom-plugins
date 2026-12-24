@@ -2,10 +2,12 @@ import {useState} from 'react';
 import {Processes,ProcessReview,type Inspection} from './SolidProcesses';
 import {Mates,SolidSketch} from './SolidSketch';
 import {SolidHardware} from './SolidHardware';
+import {Placement, MotionReview} from './SolidMotion';
 import {SolidViewer} from './SolidViewer';
-import {newSketch,solidPlan,solidRequest} from '../solid';
+import {type MotionReport,newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
+  motion?:MotionReport;
   process?:Inspection[];
   drawings?:{file:string;part:string;dimensions:number;findings:{kind:string;count:number}[]}[];
   hardware?:{reference:string;size:string;length:number|null;occurrences:string[];quantity:number}[];
@@ -28,6 +30,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
   const [past,remember]=useState<string[]>([]);
   const [future,redo]=useState<string[]>([]);
   const [linked,link]=useState(false);
+  const [index,seek]=useState(0);
   const [view,select]=useState('iso');
   const [busy,wait]=useState(false);
   const [report,show]=useState<Report>();
@@ -51,7 +54,12 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
     fail('');wait(true);save('');select('iso');
     try{
       if(action==='solid_example')write(await query({action,index}));
-      else if(action==='solid' && req)show(await query<Report>(req));
+      else if(action==='solid' && req){
+        const r=await query<Report>(req);
+        seek(r.motion?.frames.find(f=>f.violations)?.step??0);
+        if(r.motion && r.meshes)select('orbit');
+        show(r);
+      }
       else if(report?.proposal){
         const result=await query<{folder:string;published:boolean}>({action,proposal:report.proposal});
         if(result.published)save(result.folder);
@@ -72,6 +80,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
       {!report?.proposal && <>
         <div className="flex flex-wrap gap-2 items-center">
           <button className={button} onClick={()=>void run('solid_example')}>{zh?'载入底板与阶梯销示例':'Load plate and pin example'}</button>
+          <button className={button} onClick={()=>void run('solid_example',3)}>{zh?'载入摆臂干涉示例':'Load arm collision example'}</button>
           {!text.trim() && <>
             <button className={button} onClick={()=>write(newSketch('extrude'))}>{zh?'新建拉伸草图':'New extruded sketch'}</button>
             <button className={button} onClick={()=>write(newSketch('revolve'))}>{zh?'新建旋转草图':'New revolved sketch'}</button>
@@ -106,6 +115,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
                   if(j===3)p.turn=n;else p.at[j]=n;write(plan)}}/>)}
             </div>)}
           </div>
+          <Placement {...{plan,write,zh}}/>
           <Processes {...{plan,write,zh}}/>
           <Mates {...{plan,write,zh}}/>
           <SolidSketch {...{plan,write,zh}}/>
@@ -126,7 +136,8 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         </div>
         {views.length>1 && <div className="flex flex-wrap gap-1">{views.map(k=>
           <button key={k} aria-pressed={k===current} className={button+(k===current?' bg-teal-900 text-teal-100':'')} onClick={()=>select(k)}>{angles[k]}</button>)}</div>}
-        {current==='orbit' && report.meshes?<SolidViewer zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='orbit' && report.meshes?<SolidViewer motion={report.motion} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {report.motion && <MotionReview motion={report.motion} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
         {report.parts.map((p,i)=><div key={p.file} className="flex justify-between flex-wrap gap-1">
           <span>{p.name} · {p.file}.sc</span>
           <span>{p.bounds.slice(3).map((v,i)=>fmt(v-p.bounds[i])).join(' × ')} mm · {fmt(p.volume)} mm³</span>
@@ -156,14 +167,14 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           {!!report.coverage.missing.length && <p className="text-rose-300">{zh?'缺模型':'Missing models'} · {report.coverage.missing.join(', ')}</p>}
         </div>}
         {!!report.checks.length && <table className="w-full text-xs text-right">
-          <thead className="text-slate-400"><tr><th className="text-left">{zh?'检查对象':'Pair'}</th><th>{zh?'间隙 / 下限 mm':'Gap / min mm'}</th><th>{zh?'重叠 mm³':'Overlap mm³'}</th><th>{zh?'结果':'Result'}</th></tr></thead>
+          <thead className="text-slate-400"><tr><th className="text-left">{report.motion?(zh?'初始位置':'Initial pose'):(zh?'检查对象':'Pair')}</th><th>{zh?'间隙 / 下限 mm':'Gap / min mm'}</th><th>{zh?'重叠 mm³':'Overlap mm³'}</th><th>{zh?'结果':'Result'}</th></tr></thead>
           <tbody>{report.checks.map(c=><tr className="border-t border-slate-700" key={c.pair.join('/')}>
             <td className="text-left py-1.5 break-all">{c.pair.join(' / ')}
               {c.contactArea!==undefined && <small className="block">{zh?'贴合面积':'Contact'} · {fmt(c.contactArea)} mm²</small>}</td><td>{fmt(c.gap)} / {fmt(c.minimum)}</td><td>{fmt(c.overlap)}</td>
             <td className={c.status==='clear'?'text-teal-300':'text-rose-300'}>{labels[c.status]}</td>
           </tr>)}</tbody>
         </table>}
-        <p className="text-slate-400">{zh?'仅核对静态实体。装配 STEP 仅含机械零件，未指定公差、运动和实物配合待验证。':'Static solids only. Assembly STEP contains mechanical parts only. Verify unspecified tolerances, motion and physical fit.'}</p>
+        <p className="text-slate-400">{zh?'静态检查数据对应初始位置。装配 STEP 仅含机械零件，未指定公差和实物配合待验证。':'Static checks use the initial pose. Assembly STEP contains mechanical parts only. Verify unspecified tolerances, motion and physical fit.'}</p>
         {report.proposal && <div className="flex gap-2">
           <button className={button} onClick={()=>void run('discard')}>{zh?'返回修改':'Back to edit'}</button>
           <button className={button+' bg-teal-900 flex-1'} onClick={()=>void run('publish')}>{zh?'批准另存装配':'Approve and save assembly'}</button>

@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {addFastener,families,sizes,lengths,type Family,type Plan} from '../solid';
 
-const field='rounded border border-slate-700 bg-slate-950 p-1.5 min-w-0 w-full';
+const field='rounded border border-slate-700 bg-slate-950 text-slate-100 p-1.5 min-w-0 w-full';
 const button='rounded border border-slate-700 px-2 py-1.5 hover:border-teal-400 cursor-pointer disabled:opacity-40';
 export function SolidHardware({plan,zh,write,load}:{plan?:Plan;zh:boolean;write:(v:Plan)=>void;load:(index:number)=>void}){
   const [family,pick]=useState<Family>('socket_head_cap_screw');

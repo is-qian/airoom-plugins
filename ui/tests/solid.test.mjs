@@ -119,3 +119,16 @@ test('angled edges keep length, respect locks and propagate on drag',()=>{
   assert.equal(setCorner(f,0,'angle',361),undefined);
   assert.deepEqual(setCorner(f,0,'angle').dimensions,[]);
 });
+
+test('motion vectors and tilt are validated before rendering controls',()=>{
+  const p=newSketch('extrude');
+  const m={part:'Part1',axis:[0,-1,0],pivot:[1,2,3],travel:[0,0,0],angle:90,steps:12};
+  p.parts[0].tilt=[45,30];
+  const parse=motion=>solidPlan(JSON.stringify({...p,motion}));
+  assert.deepEqual(parse(m).motion,m);
+  for(const bad of [null,{}, {...m,pivot:[1,2]}, {...m,axis:null}, {...m,travel:[0,'0',0]}, {...m,steps:2.5}]){
+    assert.equal(parse(bad),undefined);
+  }
+  p.parts[0].tilt=[90];
+  assert.equal(parse(m),undefined);
+});
