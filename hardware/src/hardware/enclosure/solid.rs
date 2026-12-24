@@ -10,6 +10,7 @@ type Point = [f64; 3];
 #[serde(deny_unknown_fields)]
 struct Assembly {
     parts: Vec<Part>,
+    enclosure: Option<Plan>,
     drawings: Option<bool>,
     motion: Option<Motion>,
     #[serde(default)]
@@ -350,6 +351,13 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
     if !(1..=8).contains(&a.parts.len()) || !(0.0..=20.).contains(&a.clearance) {
         return Err(invalid("Use 1–8 parts and clearance 0–20 mm"));
     }
+    if let Some(shell) = &a.enclosure {
+        if !linked || shell.motion.is_some() || shell.timeline {
+            return Err(invalid(
+                "Link a PCB and use a static enclosure without a separate motion probe or timeline",
+            ));
+        }
+    }
     if a.drawings == Some(true)
         && a.parts
             .iter()
@@ -385,6 +393,7 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
         if !(1..=24).contains(&p.features.len())
             || !(1..=32).contains(&p.name.len())
             || p.name == "PCBA"
+            || (a.enclosure.is_some() && matches!(p.name.as_str(), "Tray" | "Lid"))
             || !p
                 .name
                 .chars()
@@ -422,7 +431,10 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
                 moving.insert(&part.name);
             }
         }
-        let pairs = moving.len() * (a.parts.len() - moving.len() + usize::from(linked));
+        let fixed = a.parts.len() - moving.len()
+            + usize::from(linked)
+            + 2 * usize::from(a.enclosure.is_some());
+        let pairs = moving.len() * fixed;
         if pairs == 0 || pairs * (m.steps + 1) > 240 {
             return Err(invalid(if m.adaptive {
                 "Select stationary geometry and reduce initial samples to fit the 240 pair sweep budget"
@@ -476,7 +488,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     let python = worker().ok_or_else(|| invalid("CAD runtime unavailable"))?;
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
-    let mut job = json!({"plan":plan});
+    let mut job = json!({"plan":plan,"preview":!agent});
     let parent = match (req.path.is_empty(), req.revision) {
         (true, None) => None,
         (false, Some(rev)) => {
@@ -485,7 +497,24 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
                 return Err(invalid("PCB changed or incomplete"));
             }
             let key = d.board.as_ref().ok_or_else(|| invalid("PCB required"))?;
-            let board = Board::parse(&d.files[key])?;
+            let mut board = Board::parse(&d.files[key])?;
+            if !plan["enclosure"].is_null() {
+                let shell: Plan = serde_json::from_value(plan["enclosure"].clone())?;
+                let (geometry, issues) = shell.evaluate(&mut board)?;
+                if !issues.is_empty() {
+                    return Err(invalid(&format!("Enclosure: {}", issues.join(", "))));
+                }
+                fs::write(dir.join("geometry.json"), serde_json::to_vec(&geometry)?)?;
+                fs::write(dir.join("options.json"), br#"{"pcba":false,"motion":null}"#)?;
+                export(dir, python.clone()).await?;
+                let check: Value =
+                    serde_json::from_str(&project::read(&dir.join("interference.json"))?)?;
+                if check.get("plug_mm3").is_some() {
+                    return Err(invalid(
+                        "Check the plug separately before linking a static enclosure",
+                    ));
+                }
+            }
             let refs = board
                 .parts
                 .iter()
@@ -582,7 +611,8 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     if agent {
         return Ok(report);
     }
-    let model = if parent.is_some() {
+    let parent_linked = parent.is_some();
+    let model = if parent_linked {
         "preview.step"
     } else {
         "assembly.step"
@@ -655,6 +685,27 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         report["proposal"] = json!(proposal::stage(root, room, parent, folder, files)?);
     }
     if meshes.len() == scripts.len() {
+        if parent_linked {
+            let names = if plan["enclosure"].is_null() {
+                &["PCBA"][..]
+            } else {
+                &["Tray", "PCBA", "Lid"][..]
+            };
+            let mut fixed = vec![];
+            for name in names {
+                let Ok(bytes) = artifact(dir, &format!("view-{name}.stl")) else {
+                    break;
+                };
+                if bytes.len() > remaining {
+                    break;
+                }
+                remaining -= bytes.len();
+                fixed.push(json!({"name":name,"mesh":STANDARD.encode(bytes)}));
+            }
+            if fixed.len() == names.len() {
+                report["fixedMeshes"] = json!(fixed);
+            }
+        }
         report["meshes"] = json!(meshes);
     }
     Ok(report)

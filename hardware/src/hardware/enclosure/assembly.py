@@ -208,7 +208,8 @@ def measure(a, b, first, second):
     distance = BRepExtrema_DistShapeShape(first, second)
     require(distance.IsDone())
     actual = distance.Value()
-    minimum = gap + (margin if b == "PCBA" else 0)
+    # The case seats on the PCB and lid. Only moving/custom parts need the requested gap.
+    minimum = gap + (margin if b == "PCBA" else 0) if a in local else 0
     status = "overlap" if overlap > 1e-6 else "gap" if actual + 1e-6 < minimum else "clear"
     return dict(pair=[a, b], status=status, minimum=minimum, overlap=overlap, gap=actual)
 
@@ -294,6 +295,18 @@ def refine(m, moving, fixed, axis, grid, samples, sample):
                 marginBound=lower if state == "clear" else None)
 
 
+def preview_mesh(name, shape):
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.StlAPI import StlAPI_Writer
+    mesh = BRepMesh_IncrementalMesh(shape, 0.05, False, 0.35, False)
+    require(mesh.IsDone())
+    stl = StlAPI_Writer()
+    stl.ASCIIMode = False
+    require(stl.Write(shape, "preview.stl"))
+    Path("preview.stl").rename(f"view-{name}.stl")
+
+
+
 job = json.loads(Path("job.json").read_text())
 poses, bodies, local = {}, {}, {}
 plan = job["plan"]
@@ -339,6 +352,12 @@ if "board" in job:
     require(frame[5] > 0)
     margin = max(0, t - frame[5])
     report["board"] = dict(nominal=t, exported=frame[5], margin=margin)
+    if plan.get("enclosure"):
+        for name in ("Tray", "Lid"):
+            shell, = solids(read(name.lower()+".step"))
+            bodies[name] = shell
+            require(writer.Transfer(shell, STEPControl_AsIs) == IFSelect_RetDone)
+        report["enclosure"] = ["Tray", "Lid"]
     bodies["PCBA"] = pcb
     require(writer.Transfer(pcb, STEPControl_AsIs) == IFSelect_RetDone)
     require(writer.Write("preview.step") == IFSelect_RetDone)
@@ -370,3 +389,11 @@ if plan.get("motion"):
     report["motion"] = motion_check(plan["motion"])
 
 Path("result.json").write_text(json.dumps(report, allow_nan=False))
+
+if job.get("preview") and "board" in job:
+    try:
+        for name in bodies.keys() - local.keys():
+            preview_mesh(name, bodies[name])
+    except Exception:
+        # The STEP snapshots remain usable if CAD mesh export is unavailable.
+        pass

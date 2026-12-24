@@ -1766,6 +1766,40 @@ async fn solid_pcba_gap_overlap_coverage_and_revision() {
         {"op":"new","kind":"box","at":[0,0,0],"size":[4,4,3]}]}]}});
     let free = run(req.clone()).await.unwrap();
     assert_eq!(free["coverage"]["included"], 2);
+    assert!(free["fixedMeshes"][0]["mesh"].as_str().unwrap().len() > 100);
+    let mut shell = req.clone();
+    shell["plan"]["enclosure"] = run(json!({"action":"mechanical","path":path}))
+        .await
+        .unwrap()["plan"]
+        .clone();
+    shell["plan"]["parts"][0]["at"][2] = json!(3);
+    let enclosed = run(shell.clone()).await.unwrap();
+    assert_eq!(enclosed["status"], "clear");
+    assert_eq!(enclosed["fixedMeshes"].as_array().unwrap().len(), 3);
+    assert!(enclosed["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["pair"] == json!(["Foot", "Lid"])));
+    shell["plan"]["parts"][0]["at"][2] = json!(9);
+    let conflict = run(shell).await.unwrap();
+    assert!(conflict.get("proposal").is_none());
+    assert!(conflict["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["pair"] == json!(["Foot", "Lid"]) && r["status"] == "overlap"));
+    let mut sweep = req.clone();
+    sweep["plan"]["motion"] = json!({"part":"Foot","pivot":[0,0,0],"axis":[0,0,1],"angle":0,
+        "travel":[0,0,16],"steps":2,"adaptive":true,"joint":{"kind":"slider","limits":[0,16]}});
+    let transit = query(root, request(sweep), true).await.unwrap();
+    assert_eq!(transit["motion"]["sweep"]["status"], "blocked");
+    assert!(transit.get("fixedMeshes").is_none());
+    assert!(transit["motion"]["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["status"] == "overlap" && f["pair"][1] == "PCBA"));
     assert_eq!(free["checks"][0]["gap"], 1.);
     assert!(free["checks"][0]["minimum"].as_f64().unwrap() >= 0.5);
     req["plan"]["parts"][0]["at"][2] = json!(-2);
