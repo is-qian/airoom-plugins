@@ -100,6 +100,26 @@ struct Trace {
     vias: usize,
     arcs: usize,
 }
+fn assembly_flags(board: &Node) -> BTreeMap<String, Vec<&'static str>> {
+    let mut result = BTreeMap::new();
+    for fp in board.all("footprint") {
+        let f = production::FootprintFlags::read(fp);
+        let flags: Vec<_> = [
+            (f.board_only, "boardOnly"),
+            (f.dnp, "dnp"),
+            (f.exclude_bom, "excludedFromBom"),
+            (f.exclude_pos, "excludedFromPlacement"),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, key)| enabled.then_some(key))
+        .collect();
+        if !flags.is_empty() {
+            result.insert(fp.prop("Reference").to_owned(), flags);
+        }
+    }
+    result
+}
+
 fn poses(board: &Node) -> Result<BTreeMap<String, Value>> {
     let mut result = BTreeMap::new();
     for fp in board.all("footprint") {
@@ -216,8 +236,12 @@ pub(super) fn board(d: &Design, old: Option<&Design>, rules: Option<&Value>) -> 
     }
     let new = poses(&pcb)?;
     let mut moves = vec![];
+    let flags = assembly_flags(&pcb);
+    let mut prior_flags = BTreeMap::new();
     if let Some(o) = old.filter(|o| o.board.is_some()) {
-        let prior = poses(&Node::parse(&o.files[o.board.as_ref().unwrap()])?)?;
+        let before = Node::parse(&o.files[o.board.as_ref().unwrap()])?;
+        let prior = poses(&before)?;
+        prior_flags = assembly_flags(&before);
         for r in cfg.fixed {
             checks += 1;
             if prior.get(&r).is_none_or(Value::is_null) || prior.get(&r) != new.get(&r) {
@@ -242,11 +266,23 @@ pub(super) fn board(d: &Design, old: Option<&Design>, rules: Option<&Value>) -> 
         .all("zone")
         .filter(|z| z.get("keepout").is_none())
         .collect::<Vec<_>>();
+    let mut changes = Vec::new();
+    for r in flags
+        .keys()
+        .chain(prior_flags.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        if prior_flags.get(r) != flags.get(r) {
+            changes.push(json!([r, prior_flags.get(r), flags.get(r)]));
+        }
+    }
+    let flag_count = changes.len();
+    changes.truncate(40);
     let total = issues.len();
     let moved = moves.len();
     issues.truncate(40);
     moves.truncate(32);
     Ok(
-        json!({"checks":checks,"issues":issues,"total":total,"moves":moves,"moved":moved,"layers":copper,"segments":pcb.all("segment").count(),"arcs":arcs,"vias":vias,"zones":zones.len(),"filled":zones.iter().filter(|z|z.get("filled_polygon").is_some()).count(),"lengthMm":layers,"footprints":pcb.all("footprint").count()}),
+        json!({"assemblyChanges":changes,"assemblyChanged":flag_count,"checks":checks,"issues":issues,"total":total,"moves":moves,"moved":moved,"layers":copper,"segments":pcb.all("segment").count(),"arcs":arcs,"vias":vias,"zones":zones.len(),"filled":zones.iter().filter(|z|z.get("filled_polygon").is_some()).count(),"lengthMm":layers,"footprints":pcb.all("footprint").count()}),
     )
 }

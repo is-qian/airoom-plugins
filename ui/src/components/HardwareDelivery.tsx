@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { assemblyGroups, type AssemblySummary } from '../assembly';
 
 type Delivery = {
+  assembly?: AssemblySummary;
   proposal: string; folder: string; layers: number; components: number; pads: number;
   checks:[string,string,number?][]; artifacts: {path: string; sha256: string}[];
 };
@@ -44,10 +46,15 @@ export function HardwareDelivery({path,revision,zh,query,enabled,blueprint,archi
       {insert && <button className={button} onClick={()=>insert((zh?'请将以下旧稿作为参考，核实引脚、封装和布局，使用原生 KiCad 提交 hardware-edit 提案。':'Use the archive below as a reference. Verify pins, footprints and layout. Submit a native hardware-edit proposal.')+'\n'+(archive?'':JSON.stringify({path,revision})+'\n')+text)}>{zh?'请员工迁移':'Request migration'}</button>}
     </details>}
     {pack && <div className="rounded border border-slate-700 p-2 space-y-2">
-      <strong className="text-teal-200">{zh?'生产包预览':'Package preview'} · {pack.layers} Cu · {pack.components} {zh?'器件':'parts'} · {pack.pads} {zh?'焊盘':'pads'}</strong>
-      <p>{zh?'ERC、DRC、一致性和铜层连通性检查通过。STEP 仅含板体，仍需核对工艺和装配。':'ERC, DRC, parity and copper connectivity checks passed. Board-only STEP. Verify process and assembly separately.'}</p>
+      <strong className="text-teal-200">{zh?'生产包预览':'Package preview'} · {pack.layers} Cu · {pack.components} {zh?'网表器件':'netlist parts'} · {pack.pads} {zh?'焊盘':'pads'}</strong>
+      {pack.assembly && <div className="space-y-1">
+        <p>BOM · {pack.assembly.bomCount} · {zh?'贴装位号':'Placement refs'} · {pack.assembly.placementCount}</p>
+        {assemblyGroups(pack.assembly,zh).map(({label,refs})=>
+          <p className="break-words text-amber-200" key={label}>{label} ({refs.length}) · {refs.join(', ')}</p>)}
+      </div>}
+      <p>{zh?'ERC、DRC、一致性和铜层连通性检查通过。STEP 仅含板体，仍需核对工艺、贴片机角度约定和极性。':'ERC, DRC, parity and copper connectivity checks passed. Board-only STEP. Verify process, machine rotation conventions and polarity separately.'}</p>
       {pack.checks.map(([name,state,count])=><p key={name} className={state==='clear'?'text-teal-200':'text-amber-200'}>
-        {name} · {zh ? ({clear:'未发现问题',incomplete:'未完成',skipped:'未执行',findings:'待复核'} as Record<string,string>)[state]??state : state} {count||''}</p>)}
+        {zh && name==='Placement' ? '贴装检查' : name} · {zh ? ({clear:'未发现问题',incomplete:'未完成',skipped:'未执行',findings:'待复核'} as Record<string,string>)[state]??state : state} {count||''}</p>)}
       <p className="break-all">{pack.folder}</p>
       <details><summary>{zh?'文件及校验值':'Files and hashes'} · {pack.artifacts.length} + review.json</summary>
         <div className="overflow-auto max-h-60">{pack.artifacts.map(f=><div className="text-xs break-all mt-1" key={f.path}>{f.path}<div className="text-slate-400 font-mono">{f.sha256}</div></div>)}</div>

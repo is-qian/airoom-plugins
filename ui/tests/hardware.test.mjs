@@ -254,3 +254,15 @@ test('guided layout targets an anchored pad and protects its position', async()=
   for(const args of [['U1','U1.1','U1.2',1],['','C1.1','U1.1',1],['U1','C1','U1.1',2],['J1','C1.1','U1.1',1],['U1','C1.1','U1.1',0]])
     assert.equal(placementPlan(...args,true),undefined);
 });
+
+test('assembly review separates BOM and placement exclusions in both languages', async () => {
+  const { assemblyGroups, assemblyLabel } = await import('../src/assembly.ts');
+  const summary = { bomCount: 1, placementCount: 2, boardOnly: ['H1'], dnp: [],
+    excludedFromBom: ['R2'], excludedFromPlacement: [] };
+  assert.deepEqual(assemblyGroups(summary, true), [
+    { label: '仅 PCB', refs: ['H1'] }, { label: '排除 BOM', refs: ['R2'] },
+  ]);
+  assert.equal(assemblyGroups(summary, false)[1].label, 'Excluded from BOM');
+  assert.equal(assemblyLabel('excludedFromPlacement', false), 'Excluded from placement');
+  assert.equal(assemblyLabel('dnp', true), '不装配');
+});

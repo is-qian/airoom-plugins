@@ -1219,3 +1219,91 @@ async fn native_guided_layout_and_stackup() {
     proposal::finish(root, None, more["proposal"].as_str().unwrap(), false).unwrap();
     assert_eq!(Design::open(root, path).unwrap().revision, d.revision);
 }
+
+#[test]
+fn placement_angles_wrap_and_reject_wrong_or_invalid_values() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("T.kicad_pcb"),r#"(kicad_pcb
+        (footprint (property Reference R1)(at 1 2 -90)(layer F.Cu)(pad 1 smd rect))
+        (footprint (property Reference R2)(transform (translate 3 4)(rotate 90))(layer B.Cu)(pad 1 smd rect)))"#).unwrap();
+    for (angle, status) in [
+        ("270", "clear"),
+        ("-90", "clear"),
+        ("90", "findings"),
+        ("NaN", "findings"),
+        ("", "findings"),
+    ] {
+        fs::write(
+            root.join("placement.csv"),
+            format!("Ref,PosX,PosY,Side,Rot\nR1,1,-2,top,{angle}\nR2,3,-4,bottom,-270"),
+        )
+        .unwrap();
+        let r = production::run(&Design::open(root, "T.kicad_pcb").unwrap()).unwrap();
+        assert_eq!(r["checks"][0][1], status, "{r}");
+        assert_eq!(r["placementRotation"], true);
+        if status == "findings" {
+            assert_eq!(r["rows"][0][0], "placement rotation");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "Backplane KiCad, mounting hole library and Gerber worker"]
+async fn native_assembly_exclusions_round_trip() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let plan = query(
+        root,
+        request(json!({"action":"native_example","index":2})),
+        true,
+    )
+    .await
+    .unwrap();
+    let preview = query(root, request(json!({"action":"native","plan":plan})), false)
+        .await
+        .unwrap();
+    assert_eq!(preview["drc"]["total"], 0, "{}", preview["drc"]);
+    assert_eq!(preview["pcb"]["assemblyChanged"], 5);
+    assert_eq!(
+        preview["pcb"]["assemblyChanges"][0],
+        json!([
+            "H1",
+            null,
+            ["boardOnly", "excludedFromBom", "excludedFromPlacement"]
+        ])
+    );
+    proposal::finish(root, None, preview["proposal"].as_str().unwrap(), true).unwrap();
+    let path = preview["project"].as_str().unwrap();
+    let d = Design::open(root, path).unwrap();
+    let inspect = json!({"action":"native","path":path,"revision":d.revision,
+        "plan":{"board":[{"find":{"kind":"footprint","board_only":true}}]}});
+    let result = query(root, request(inspect), true).await.unwrap();
+    let holes = result["operations"]["board"]["results"][0]["rows"]
+        .as_array()
+        .unwrap();
+    assert_eq!(holes.len(), 4);
+    assert!(holes
+        .iter()
+        .all(|r| r["board_only"] == true && r["in_pos"] == false && r["in_bom"] == false));
+    let pack = query(
+        root,
+        request(json!({"action":"export","path":path,"revision":d.revision})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        pack["assembly"],
+        json!({"boardOnly":["H1","H2","H3","H4"],"dnp":["R1"],"excludedFromBom":[],
+        "excludedFromPlacement":[],"bomCount":1,"placementCount":1})
+    );
+    proposal::finish(root, None, pack["proposal"].as_str().unwrap(), true).unwrap();
+    let dir = root.join(pack["folder"].as_str().unwrap());
+    for name in ["bom.csv", "placement.csv"] {
+        let data = fs::read_to_string(dir.join(name)).unwrap();
+        let rows = report::bom(&data).unwrap();
+        assert_eq!(rows["rows"][0][0], "R2");
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 1);
+    }
+}

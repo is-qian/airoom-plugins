@@ -36,6 +36,7 @@ pub(super) async fn prepare(
                 "sch",
                 "export",
                 "bom",
+                "--exclude-dnp",
                 "--fields",
                 "Reference,Value,Footprint,MPN",
                 "--labels",
@@ -45,7 +46,16 @@ pub(super) async fn prepare(
         ),
         (
             pcb,
-            vec!["pcb", "export", "pos", "--units", "mm", "--format", "csv"],
+            vec![
+                "pcb",
+                "export",
+                "pos",
+                "--units",
+                "mm",
+                "--format",
+                "csv",
+                "--exclude-dnp",
+            ],
             "placement.csv",
         ),
         (
@@ -56,7 +66,7 @@ pub(super) async fn prepare(
     ] {
         fabrication::output(&d, dir, source, &args, name).await?;
     }
-    let nets = report::netlist(&project::read(&dir.join("nets.xml"))?)?;
+    let (nets, flags) = report::netlist_with_flags(&project::read(&dir.join("nets.xml"))?)?;
     let refs = nets["rows"]
         .as_array()
         .ok_or_else(sexpr::bad)?
@@ -67,30 +77,24 @@ pub(super) async fn prepare(
     if refs.is_empty() || refs.len() as u64 != nets["components"] {
         return Err(invalid("Expected uniquely annotated components"));
     }
+    let board = sexpr::Node::parse(&d.files[pcb])?;
+    let assembly = Assembly::read(&board, &refs, &flags)?;
     let mut files = BTreeMap::<PathBuf, Vec<u8>>::new();
-    for name in ["bom.csv", "placement.csv"] {
-        let data = project::read(&dir.join(name))?;
-        let report = report::bom(&data)?;
-        let rows = report["rows"].as_array().ok_or_else(sexpr::bad)?;
-        let actual = rows
-            .iter()
-            .filter_map(|r| r[0].as_str())
-            .collect::<BTreeSet<_>>();
-        if rows.len() != actual.len() || actual != refs {
-            return Err(invalid(&format!(
-                "{name} references differ from netlist. Check grouping, DNP and exclusions"
-            )));
-        }
-        files.insert(name.into(), data.into_bytes());
-    }
-    // Check the freshly generated positions, even if the workspace has an older CSV.
-    d.files.insert(
-        pcb.with_file_name("placement.csv"),
-        project::read(&dir.join("placement.csv"))?,
-    );
+    let placement = project::read(&dir.join("placement.csv"))?;
+    let bom = project::read(&dir.join("bom.csv"))?;
+    verify_csv("bom.csv", &bom, &assembly.bom)?;
+    verify_csv("placement.csv", &placement, &assembly.placement)?;
+    let summary = assembly.summary();
+    files.insert("bom.csv".into(), bom.into_bytes());
+    files.insert("placement.csv".into(), placement.as_bytes().to_vec());
+    // Recheck the fresh export even if the project has an older placement file.
+    d.files
+        .insert(pcb.with_file_name("placement.csv"), placement);
     let checks = production::run(&d)?;
-    if checks["checks"][0][1] != "clear" {
-        return Err(invalid("Check placement references, coordinates and sides"));
+    if checks["checks"][0][1] != "clear" || checks["placementRotation"] != true {
+        return Err(invalid(
+            "Check placement references, coordinates, rotation and sides",
+        ));
     }
     files.insert(
         "production.json".into(),
@@ -131,6 +135,7 @@ pub(super) async fn prepare(
         cli::version().await
     };
     let mut report = json!({"schemaVersion":1,"checks":checks["checks"],"version":version,"artifacts":artifacts,"folder":folder,"source":path,"revision":d.revision,"status":"draft","manufacturing":"not_verified","step":"board_only","components":refs.len(),"layers":copper["layers"],"pads":copper["pads"],"copper":copper["status"]});
+    report["assembly"] = summary;
     files.insert("review.json".into(), serde_json::to_vec_pretty(&report)?);
     if snapshot(root.clone(), path.clone()).await?.revision != d.revision {
         return Err(invalid("Source changed during export"));
@@ -143,4 +148,163 @@ pub(super) async fn prepare(
         files
     )?);
     Ok(report)
+}
+
+#[derive(Default)]
+struct Assembly<'a> {
+    bom: BTreeSet<&'a str>,
+    placement: BTreeSet<&'a str>,
+    board_only: BTreeSet<&'a str>,
+    dnp: BTreeSet<&'a str>,
+    exclude_bom: BTreeSet<&'a str>,
+    exclude_pos: BTreeSet<&'a str>,
+}
+
+impl<'a> Assembly<'a> {
+    fn read(
+        pcb: &sexpr::Node<'a>,
+        refs: &BTreeSet<&str>,
+        flags: &report::NetlistFlags,
+    ) -> Result<Self> {
+        let mut result = Self::default();
+        let mut seen = BTreeSet::new();
+        for fp in pcb.all("footprint") {
+            let r = fp.prop("Reference");
+            if r.trim().is_empty() || r.ends_with('?') || !seen.insert(r) {
+                return Err(invalid(&format!(
+                    "Missing, unannotated or duplicate PCB reference {r}"
+                )));
+            }
+            let f = production::FootprintFlags::read(fp);
+            if f.board_only {
+                if refs.contains(r)
+                    || !f.exclude_pos
+                    || !f.exclude_bom
+                    || fp.all("pad").any(|p| {
+                        p.val(2) != "np_thru_hole" || !p.val(1).is_empty() || p.get("net").is_some()
+                    })
+                {
+                    return Err(invalid(&format!("{r}: only non-electrical PCB-only items explicitly excluded from BOM and placement can be exported")));
+                }
+                result.board_only.insert(r);
+                continue;
+            }
+            if !refs.contains(r) {
+                return Err(invalid(&format!(
+                    "PCB reference {r} missing from schematic netlist"
+                )));
+            }
+            if f.dnp != flags.dnp.contains(r) || f.exclude_bom != flags.exclude_bom.contains(r) {
+                return Err(invalid(&format!(
+                    "{r}: schematic and PCB DNP or BOM flags differ"
+                )));
+            }
+            if f.dnp {
+                result.dnp.insert(r);
+                continue;
+            }
+            if f.exclude_bom {
+                result.exclude_bom.insert(r);
+            } else {
+                result.bom.insert(r);
+            }
+            if f.exclude_pos {
+                result.exclude_pos.insert(r);
+            } else {
+                result.placement.insert(r);
+            }
+        }
+        if let Some(r) = refs.difference(&seen).next() {
+            return Err(invalid(&format!("Netlist reference {r} missing from PCB")));
+        }
+        Ok(result)
+    }
+
+    fn summary(&self) -> Value {
+        json!({
+            "bomCount": self.bom.len(), "placementCount": self.placement.len(),
+            "boardOnly": self.board_only, "dnp": self.dnp,
+            "excludedFromBom": self.exclude_bom, "excludedFromPlacement": self.exclude_pos,
+        })
+    }
+}
+
+fn verify_csv(name: &str, text: &str, expected: &BTreeSet<&str>) -> Result<()> {
+    let report = report::bom(text)?;
+    let rows = report["rows"].as_array().ok_or_else(sexpr::bad)?;
+    let mut actual = BTreeSet::new();
+    for row in rows {
+        let r = row[0].as_str().ok_or_else(sexpr::bad)?;
+        if !actual.insert(r) || !expected.contains(r) {
+            return Err(invalid(&format!(
+                "{name}: duplicate or unexpected reference {r}"
+            )));
+        }
+    }
+    if let Some(r) = expected.difference(&actual).next() {
+        return Err(invalid(&format!("{name}: missing reference {r}")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bom_and_placement_have_independent_exclusions() {
+        let xml = r#"<export><components>
+            <comp ref="R1"/><comp ref="R2"><property name="dnp"/></comp>
+            <comp ref="R3"><property name="exclude_from_bom"/></comp>
+            <comp ref="R4"/></components><nets/></export>"#;
+        let (_, flags) = report::netlist_with_flags(xml).unwrap();
+        let pcb = sexpr::Node::parse(r#"(kicad_pcb
+            (footprint (property Reference R1))
+            (footprint (property Reference R2)(attr smd dnp))
+            (footprint (property Reference R3)(attr exclude_from_bom))
+            (footprint (property Reference R4)(attr exclude_from_pos_files))
+            (footprint (property Reference H1)(attr board_only exclude_from_pos_files exclude_from_bom)
+                (pad "" np_thru_hole circle)))"#).unwrap();
+        let refs = BTreeSet::from(["R1", "R2", "R3", "R4"]);
+        let assembly = Assembly::read(&pcb, &refs, &flags).unwrap();
+        assert_eq!(
+            assembly.summary(),
+            json!({"boardOnly":["H1"],"dnp":["R2"],
+            "excludedFromBom":["R3"],"excludedFromPlacement":["R4"],"bomCount":2,"placementCount":2})
+        );
+        verify_csv("bom.csv", "Reference\nR4\nR1", &assembly.bom).unwrap();
+        verify_csv("placement.csv", "Ref\nR1\nR3", &assembly.placement).unwrap();
+        for rows in [
+            "R1",
+            "R1\nR3\nR3",
+            "R1\nR2",
+            "R1\nR4",
+            "R1\nH1",
+            "R1\nR3\nR5",
+        ] {
+            assert!(verify_csv(
+                "placement.csv",
+                &format!("Ref\n{rows}"),
+                &assembly.placement
+            )
+            .is_err());
+        }
+        assert!(Assembly::read(&pcb, &refs, &Default::default()).is_err());
+    }
+
+    #[test]
+    fn pcb_exclusions_cannot_hide_unmatched_electrical_parts() {
+        for extra in [
+            "(footprint (property Reference R1))",
+            "(footprint (property Reference R2)(attr dnp))",
+            "(footprint (property Reference H1)(attr board_only))",
+            "(footprint (property Reference J1)(attr board_only exclude_from_bom exclude_from_pos_files)(pad 1 smd rect))",
+        ] {
+            let text = format!("(kicad_pcb (footprint (property Reference R1)) {extra})");
+            let pcb = sexpr::Node::parse(&text).unwrap();
+            assert!(Assembly::read(&pcb,&BTreeSet::from(["R1"]),&Default::default()).is_err());
+        }
+        let pcb = sexpr::Node::parse("(kicad_pcb)").unwrap();
+        assert!(Assembly::read(&pcb, &BTreeSet::from(["R1"]), &Default::default()).is_err());
+    }
 }

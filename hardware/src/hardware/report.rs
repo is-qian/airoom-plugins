@@ -26,6 +26,17 @@ pub fn bom(text: &str) -> Result<Value> {
 }
 
 pub fn netlist(text: &str) -> Result<Value> {
+    Ok(netlist_with_flags(text)?.0)
+}
+
+#[derive(Default)]
+pub(super) struct NetlistFlags {
+    pub dnp: std::collections::BTreeSet<String>,
+    pub exclude_bom: std::collections::BTreeSet<String>,
+}
+
+pub(super) fn netlist_with_flags(text: &str) -> Result<(Value, NetlistFlags)> {
+    let mut flags = NetlistFlags::default();
     let doc = roxmltree::Document::parse(text).map_err(|_| bad())?;
     let root = doc.root_element();
     if !root.has_tag_name("export") {
@@ -48,9 +59,21 @@ pub fn netlist(text: &str) -> Result<Value> {
             .find(|n| n.has_tag_name("sheetpath"))
             .and_then(|n| n.attribute("names"))
             .unwrap_or("");
+        let reference = c.attribute("ref").ok_or_else(bad)?;
+        for prop in c.children().filter(|n| n.has_tag_name("property")) {
+            match prop.attribute("name") {
+                Some("dnp") => {
+                    flags.dnp.insert(reference.into());
+                }
+                Some("exclude_from_bom") => {
+                    flags.exclude_bom.insert(reference.into());
+                }
+                _ => {}
+            }
+        }
         rows.push(json!([
             "component",
-            c.attribute("ref").ok_or_else(bad)?,
+            reference,
             field("value"),
             field("footprint"),
             sheet
@@ -76,7 +99,10 @@ pub fn netlist(text: &str) -> Result<Value> {
             pins.join(" · ")
         ]));
     }
-    Ok(json!({"components":count,"nets":rows.len()-count,"rows":rows}))
+    Ok((
+        json!({"components":count,"nets":rows.len()-count,"rows":rows}),
+        flags,
+    ))
 }
 
 #[cfg(test)]

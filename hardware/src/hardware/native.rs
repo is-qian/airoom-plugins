@@ -1,6 +1,35 @@
 use super::*;
 use std::{collections::BTreeSet, fs, process::Stdio, time::Duration};
 
+pub(super) fn example(index: usize) -> Result<Value> {
+    let mut plan: Value = serde_json::from_str(match index {
+        0 | 2 => include_str!("native-example.json"),
+        1 => include_str!("native-planning.json"),
+        _ => return Err(invalid("Unknown native example")),
+    })?;
+    if index == 2 {
+        plan["create"]["name"] = json!("AssemblyDemo");
+        plan["schematic"]
+            .as_array_mut()
+            .ok_or_else(sexpr::bad)?
+            .push(json!({"sheet":"Power","set":"R1","dnp":true}));
+        let board = plan["board"].as_array_mut().ok_or_else(sexpr::bad)?;
+        for (reference, at) in [
+            ("H1", [107, 108]),
+            ("H2", [138, 108]),
+            ("H3", [107, 122]),
+            ("H4", [138, 122]),
+        ] {
+            board.push(json!({"place_footprint":{"lib":"MountingHole:MountingHole_3.2mm_M3","ref":reference,"at":at}}));
+        }
+        board.push(
+            json!({"set":["H1","H2","H3","H4"],"board_only":true,"in_bom":false,"in_pos":false}),
+        );
+        board.push(json!({"set":"R1","dnp":true}));
+    }
+    Ok(plan)
+}
+
 pub(super) fn available() -> bool {
     cfg!(unix)
         && fabrication::sibling("airoom-kedit").is_some()

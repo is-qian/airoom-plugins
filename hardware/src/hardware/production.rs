@@ -21,6 +21,25 @@ struct Part {
     lifecycle: String,
 }
 
+pub(super) struct FootprintFlags {
+    pub board_only: bool,
+    pub dnp: bool,
+    pub exclude_bom: bool,
+    pub exclude_pos: bool,
+}
+
+impl FootprintFlags {
+    pub fn read(part: &Node) -> Self {
+        let has = |key: &str| part.get("attr").is_some_and(|a| a.values.contains(&key));
+        Self {
+            board_only: has("board_only"),
+            dnp: has("dnp") || part.field("dnp") == "yes",
+            exclude_bom: has("exclude_from_bom"),
+            exclude_pos: has("exclude_from_pos_files"),
+        }
+    }
+}
+
 pub fn run(d: &Design) -> Result<Value> {
     let path = d.board.as_ref().ok_or_else(|| invalid("Select a PCB"))?;
     let pcb = Node::parse(&d.files[path])?;
@@ -30,14 +49,8 @@ pub fn run(d: &Design) -> Result<Value> {
     let mut duplicate = BTreeSet::new();
     for part in pcb.all("footprint") {
         let r = part.prop("Reference");
-        if part.field("dnp") == "yes"
-            || part.get("attr").is_some_and(|a| {
-                a.values
-                    .iter()
-                    .any(|v| matches!(*v, "dnp" | "exclude_from_pos_files"))
-            })
-            || !part.all("pad").any(|p| !p.val(1).is_empty())
-        {
+        let flags = FootprintFlags::read(part);
+        if flags.dnp || flags.exclude_pos {
             continue;
         }
         if r.is_empty() || refs.insert(r, part).is_some() {
@@ -47,6 +60,7 @@ pub fn run(d: &Design) -> Result<Value> {
     if !duplicate.is_empty() {
         return Err(invalid("Missing or duplicate placement references"));
     }
+    let mut rotation = false;
     let pos = path.with_file_name("placement.csv");
     if let Some(text) = d.files.get(&pos) {
         let mut reader = csv::Reader::from_reader(text.as_bytes());
@@ -65,6 +79,8 @@ pub fn run(d: &Design) -> Result<Value> {
             index("PosY")?,
             index("Side")?,
         );
+        let rot = header.iter().position(|name| name == "Rot");
+        rotation = rot.is_some();
         let mut seen = BTreeSet::new();
         for row in reader.records() {
             let row = row.map_err(|_| invalid("Malformed placement row"))?;
@@ -84,6 +100,20 @@ pub fn run(d: &Design) -> Result<Value> {
             };
             if row.get(side) != Some(want) {
                 rows.push(json!(["placement side", r, &row[side], want]))
+            }
+            if let Some(col) = rot {
+                let degrees = part.rotation()?.to_degrees();
+                if !row[col].parse::<f64>().is_ok_and(|n| {
+                    let diff = (n - degrees).rem_euclid(360.);
+                    diff.min(360. - diff) <= 0.01 && diff.is_finite()
+                }) {
+                    rows.push(json!([
+                        "placement rotation",
+                        r,
+                        &row[col],
+                        format!("{degrees:.4}")
+                    ]));
+                }
             }
             let [a, b] = part.xy("at")?;
             for (col, v, axis) in [(x, a, "X"), (y, -b, "Y")] {
@@ -119,7 +149,7 @@ pub fn run(d: &Design) -> Result<Value> {
     let Some(text) = d.files.get(&key) else {
         checks.push(json!(["DFM", "skipped"]));
         checks.push(json!(["MPN", "skipped"]));
-        return Ok(json!({"rows":rows,"checks":checks,"profile":key}));
+        return Ok(json!({"rows":rows,"checks":checks,"placementRotation":rotation,"profile":key}));
     };
     let profile: Profile = serde_json::from_str(text)?;
     if !(0.001..=10.).contains(&profile.min_drill)
@@ -241,6 +271,6 @@ pub fn run(d: &Design) -> Result<Value> {
         rows.len() - start
     ]));
     Ok(
-        json!({"rows":rows,"checks":checks,"profile":key,"origin":profile.source,"asOf":profile.date,"scope":"Local snapshot, single board quantity. Straight track sums exclude vias and arcs. Placement assumes absolute KiCad mm, Y inverted. Rotation and polarity not checked."}),
+        json!({"rows":rows,"checks":checks,"placementRotation":rotation,"profile":key,"origin":profile.source,"asOf":profile.date,"scope":"Local snapshot, single board quantity. Straight track sums exclude vias and arcs. Placement assumes absolute KiCad mm, Y inverted. Rot is compared modulo 360 when provided. Verify machine conventions and polarity separately."}),
     )
 }

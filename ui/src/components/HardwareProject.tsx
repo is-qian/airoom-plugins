@@ -31,6 +31,7 @@ type Project = {
   pages: { path: string; name: string }[];
 };
 type Report = {
+  placementRotation?:boolean;
   waves?:Wave[]; scope?:string; ports?:string[];
   delta?: ReturnType<typeof compareFindings>;
   revision?:string;
@@ -81,7 +82,10 @@ function Rows({ lang, report, insert, locate }: { locate?:(ref:string)=>void; la
     </div>}
     {report.profile && <div className="space-y-1 text-slate-400">
       <p className="break-all">{report.profile} · {report.origin ?? (zh?'未配置':'Not configured')} {report.asOf}</p>
-      <p>{zh?'本地库存快照，按单板核对。检查线宽、孔径及直线段总长。贴装表需使用 KiCad 绝对坐标、毫米、Y 轴反向，未核对角度与极性。':'Local stock for one board. Width, drill and straight trace totals. KiCad absolute placement in mm with inverted Y. Rotation and polarity unchecked.'}</p>
+      <p>{zh?'本地库存快照，按单板核对。检查线宽、孔径及直线段总长。贴装表需使用 KiCad 绝对坐标、毫米、Y 轴反向。':'Local stock for one board. Width, drill and straight trace totals. KiCad absolute placement in mm with inverted Y.'}</p>
+      <p className={report.placementRotation?'':'text-amber-200'}>{report.placementRotation
+        ? (zh?'已按 KiCad 的 Rot 列检查角度，贴片机角度约定与极性仍需复核。':'Checked KiCad Rot values. Confirm machine conventions and polarity separately.')
+        : (zh?'没有贴装表或缺少 Rot 列，角度与极性未核对。':'Placement CSV or Rot column unavailable. Rotation and polarity unchecked.')}</p>
     </div>}
     {report.batchRevision && <p className="text-slate-400">{zh?'已保存的 fab 目录，仅核对铜层与钻孔':'Saved fab directory, copper and drills only'} · {report.batchRevision.slice(0,10)}</p>}
     {!report.batchRevision && !report.profile && (report.status || report.checks) && <p className="text-slate-400">{zh?'按当前工程重新导出铜层和钻孔，与原理图网表比对。未验证已交付批次、装配或实物。':'Fresh export against schematic. Existing batches, assembly and physical boards unchecked.'}</p>}

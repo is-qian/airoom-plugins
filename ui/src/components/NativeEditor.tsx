@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { assemblyLabel, type AssemblyChange, type AssemblyFlag } from '../assembly';
 import { placementPlan, type HardwareTarget } from '../hardware';
 import type { Lang } from '../i18n';
 import { Plot } from './HardwarePlot';
@@ -15,7 +16,7 @@ type Placement = {engine?:string; dry_run?:boolean; moves:number; fixed:number; 
 export type Preview = {
   status?:string;
   intent?:{matched:boolean;expected:number;total:number;issues:unknown[][]};
-  pcb?:{layers:number;footprints:number;segments:number;arcs:number;vias:number;zones:number;filled:number;lengthMm:Record<string,number>;checks:number;total:number;issues:unknown[][];moves:unknown[][];moved:number};
+  pcb?:{assemblyChanged:number;assemblyChanges:AssemblyChange[];layers:number;footprints:number;segments:number;arcs:number;vias:number;zones:number;filled:number;lengthMm:Record<string,number>;checks:number;total:number;issues:unknown[][];moves:unknown[][];moved:number};
 
   proposal?: string; project?: string; changed?: string[]; omitted?: string[];
   operations?: { planning?:Findings; audit?:Findings; board?:{results?:Placement[]} }; erc?: Check; drc?: Check; netlist?: Delta; bom?: Delta;
@@ -96,6 +97,9 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
             <button className={btn} onClick={()=>void run(async()=>{
               edit(pretty(await query({action:'native_example',index:1}))); keep(false);
             })}>{zh?'六层分块示例':'Six-layer block example'}</button>
+            <button className={btn} onClick={()=>void run(async()=>{
+              edit(pretty(await query({action:'native_example',index:2}))); keep(false);
+            })}>{zh?'安装孔与选装件示例':'Mounting holes and DNP example'}</button>
             {path && <button className={btn} onClick={()=>{edit(pretty({audit:true})); keep(false)}}>{zh?'审查当前图纸':'Audit current design'}</button>}
             {path && <button className={btn} onClick={()=>{
               edit(pretty({board:[{import_netlist:{dry_run:true,match_mode:'uuid'}}]})); keep(false);
@@ -144,6 +148,7 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
   lang:Lang; preview:Preview; reset:()=>void; save:()=>void; applyLayout?:()=>void; onInsert?:(text:string)=>void;
 }){
   const zh=lang==='zh-CN';
+  const flags = (keys: AssemblyFlag[] | null) => keys?.map(k => assemblyLabel(k, zh)).join(' · ') || '—';
   const [index,select]=useState(()=>Math.max(0,preview.views?.findIndex(v=>!v.before && v.board)??0));
   const view=preview.views?.[index];
   const summary={...preview,views:undefined,proposal:undefined};
@@ -183,6 +188,11 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
             <p>{zh?'各层线段总长（仅直线）':'Segments only'} · {Object.entries(pcb.lengthMm).map(([l,n])=>l+' '+n.toFixed(2)+' mm').join(' · ')}</p>
             <p>{zh?'位置变化或移除':'Moves or removals'} · {pcb.moved}</p>
             {pcb.moves.map((r,i)=><p key={i}>{detail(r)}</p>)}
+          </details>}
+          {!!pcb?.assemblyChanged && !layout?.dry_run && <details open className="text-amber-200">
+            <summary className="cursor-pointer">{zh?'装配标记变化':'Assembly flag changes'} · {pcb.assemblyChanged}</summary>
+            {pcb.assemblyChanges.map(([ref,from,to])=><p key={ref} className="break-words">{ref} · {flags(from)} → {flags(to)}</p>)}
+            {pcb.assemblyChanged > pcb.assemblyChanges.length && <p>{zh?'仅显示前 40 项':'Showing first 40 changes'}</p>}
           </details>}
           {!!pcb?.checks && !layout?.dry_run && <div className={pcb.total?'text-rose-300':'text-teal-300'}>
             <p>{zh?'布局布线约束':'PCB constraints'} · {pcb.checks-pcb.total}/{pcb.checks}</p>
