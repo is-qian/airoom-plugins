@@ -13,6 +13,11 @@ struct Spec {
 }
 
 pub(in crate::hardware) struct Local {
+    parts: Vec<Move>,
+    pub operations: Value,
+}
+
+struct Move {
     spec: Spec,
     from: Point,
     to: Point,
@@ -20,7 +25,6 @@ pub(in crate::hardware) struct Local {
     width: f64,
     before: Vec<f64>,
     candidates: usize,
-    pub operations: Value,
 }
 
 fn board(d: &Design) -> Result<Node<'_>> {
@@ -86,11 +90,13 @@ impl Spec {
     }
 }
 
-impl Local {
-    pub fn prepare(d: &Design, value: Value) -> Result<Self> {
-        let spec: Spec = serde_json::from_value(value)?;
-        spec.validate()?;
-        let pcb = board(d)?;
+impl Move {
+    fn plan<'a>(
+        pcb: &'a Node<'a>,
+        spec: Spec,
+        reserved: &mut Vec<(Copper<'a>, f64)>,
+        budget: &mut usize,
+    ) -> Result<(Self, [Value; 3])> {
         let grouped = pcb
             .all("group")
             .filter_map(|n| n.get("members"))
@@ -102,8 +108,7 @@ impl Local {
         let fp = matches
             .next()
             .ok_or_else(|| invalid("Reference not found"))?;
-        if d.schematic.is_none()
-            || matches.next().is_some()
+        if matches.next().is_some()
             || !unlocked(fp, &grouped)
             || !matches!(fp.field("layer"), "F.Cu" | "B.Cu")
             || pcb.get("arc").is_some()
@@ -116,7 +121,13 @@ impl Local {
         let from = fp.xy("at")?;
         let mut ids = vec![];
         let mut width = 0.;
-        let mut obstacles = vec![];
+        let mut obstacles = reserved
+            .iter()
+            .map(|&(mut pad, gap)| {
+                pad.radius += (gap - spec.clearance).max(0.);
+                pad
+            })
+            .collect::<Vec<_>>();
         for item in &pcb.children {
             match item.tag() {
                 "segment" if spec.index(item).is_some() => {
@@ -151,7 +162,7 @@ impl Local {
                 _ => (),
             }
         }
-        let before = spec.lengths(&pcb, &layer, width)?;
+        let before = spec.lengths(pcb, &layer, width)?;
         if ids.len() > 256 || !(0.05..=10.).contains(&width) {
             return Err(invalid(
                 "Use at most 256 local segments of width 0.05–10 mm",
@@ -190,9 +201,13 @@ impl Local {
             })
             .collect::<Result<Vec<_>>>()?;
         let span = (spec.radius / spec.step + 1e-8).floor() as i32;
-        if (2 * span + 1).pow(2) as usize * pads.len() * obstacles.len() > 8_000_000 {
-            return Err(invalid("Reduce local search radius or increase step"));
+        let cost = (2 * span + 1).pow(2) as usize * pads.len() * obstacles.len();
+        if cost > 8_000_000 || cost > *budget {
+            return Err(invalid(
+                "Reduce batch size or local search radius, or increase step",
+            ));
         }
+        *budget -= cost;
         let mut best = before.iter().sum::<f64>();
         let mut to = from;
         let mut candidates = 0;
@@ -228,26 +243,103 @@ impl Local {
                 "No shorter candidate with sufficient pad clearance in the search radius",
             ));
         }
-        let operations = json!([{"delete":ids},{"move":spec.reference,"to":to},
-            {"route":spec.nets,"layers":[layer],"width":width,"vias":false,"atomic":true,"budget":15}]);
-        Ok(Self {
-            spec,
-            from,
-            to,
-            layer,
-            width,
-            before,
-            candidates,
+        for (mut pad, _) in pads {
+            pad.a = [pad.a[0] + to[0] - from[0], pad.a[1] + to[1] - from[1]];
+            pad.b = pad.a;
+            reserved.push((pad, spec.clearance));
+        }
+        let operations = [
+            json!({"delete":ids}),
+            json!({"move":spec.reference,"to":to}),
+            json!({"route":spec.nets,"layers":[layer],"width":width,"vias":false,"atomic":true,"budget":15}),
+        ];
+        Ok((
+            Self {
+                spec,
+                from,
+                to,
+                layer,
+                width,
+                before,
+                candidates,
+            },
             operations,
+        ))
+    }
+
+    fn report(&self, b: &Node, clean: bool) -> Result<Value> {
+        let after = self.spec.lengths(b, &self.layer, self.width)?;
+        let saved = self.before.iter().sum::<f64>() - after.iter().sum::<f64>();
+        let members = self
+            .spec
+            .nets
+            .iter()
+            .enumerate()
+            .map(|(i, net)| json!({"net":net,"beforeMm":self.before[i],"afterMm":after[i]}))
+            .collect::<Vec<_>>();
+        Ok(
+            json!({"ref":self.spec.reference,"from":self.from,"to":self.to,"candidates":self.candidates,
+            "layer":self.layer,"width":self.width,"members":members,"savedMm":saved,"verified":clean && saved>EPS}),
+        )
+    }
+}
+
+impl Local {
+    pub fn prepare(d: &Design, value: Value) -> Result<Self> {
+        let specs: Vec<Spec> = match value {
+            Value::Array(values) if (2..=16).contains(&values.len()) => values
+                .into_iter()
+                .map(serde_json::from_value)
+                .collect::<std::result::Result<_, _>>()?,
+            Value::Object(_) => vec![serde_json::from_value(value)?],
+            _ => {
+                return Err(invalid(
+                    "Use one local placement object or an array of 2–16 objects",
+                ))
+            }
+        };
+        let mut references = BTreeSet::new();
+        let mut nets = BTreeSet::new();
+        for spec in &specs {
+            spec.validate()?;
+            if !references.insert(&spec.reference)
+                || spec.nets.iter().any(|n| !nets.insert(n))
+                || nets.len() > 32
+            {
+                return Err(invalid("Choose distinct parts and at most 32 independent nets, without shared endpoints"));
+            }
+        }
+        if d.schematic.is_none() {
+            return Err(invalid("Schematic required"));
+        }
+        let pcb = board(d)?;
+        let mut reserved = Vec::new();
+        let mut parts = Vec::new();
+        let mut budget = 32_000_000;
+        let mut operations = vec![];
+        let mut moves = vec![];
+        let mut routes = vec![];
+        for spec in specs {
+            let (part, [delete, mv, route]) = Move::plan(&pcb, spec, &mut reserved, &mut budget)?;
+            parts.push(part);
+            operations.push(delete);
+            moves.push(mv);
+            routes.push(route);
+        }
+        operations.extend(moves);
+        operations.extend(routes);
+        Ok(Self {
+            parts,
+            operations: Value::Array(operations),
         })
     }
 
     pub fn verify(&self, old: &Design, new: &Design, clean: bool) -> Result<Value> {
         let a = board(old)?;
         let b = board(new)?;
-        let after = self.spec.lengths(&b, &self.layer, self.width)?;
         let protected = |n: &&Node| {
-            matches!(n.tag(), "segment" | "arc" | "via") && self.spec.index(n).is_none()
+            matches!(n.tag(), "segment" | "arc" | "via")
+                && self.parts.iter().all(|m| m.spec.index(n).is_none())
         };
         let mut unchanged = BTreeMap::new();
         for n in a.children.iter().filter(protected) {
@@ -271,8 +363,12 @@ impl Local {
         }
         for f in b.all("footprint") {
             let old = parts.remove(f.field("uuid")).ok_or_else(sexpr::bad)?;
-            let expected = if old.prop("Reference") == self.spec.reference {
-                self.to
+            let expected = if let Some(part) = self
+                .parts
+                .iter()
+                .find(|m| m.spec.reference == old.prop("Reference"))
+            {
+                part.to
             } else {
                 old.xy("at")?
             };
@@ -289,18 +385,20 @@ impl Local {
         if !parts.is_empty() {
             return Err(invalid("Footprint missing on readback"));
         }
-        let saved = self.before.iter().sum::<f64>() - after.iter().sum::<f64>();
-        let members = self
-            .spec
-            .nets
+        let mut reports = self
+            .parts
             .iter()
-            .enumerate()
-            .map(|(i, net)| json!({"net":net,"beforeMm":self.before[i],"afterMm":after[i]}))
-            .collect::<Vec<_>>();
-        Ok(
-            json!({"ref":self.spec.reference,"from":self.from,"to":self.to,"candidates":self.candidates,
-            "layer":self.layer,"width":self.width,"members":members,"savedMm":saved,"verified":clean && saved>EPS}),
-        )
+            .map(|m| m.report(&b, clean))
+            .collect::<Result<Vec<_>>>()?;
+        if reports.len() == 1 {
+            return Ok(reports.remove(0));
+        }
+        let saved = reports
+            .iter()
+            .filter_map(|r| r["savedMm"].as_f64())
+            .sum::<f64>();
+        let verified = reports.iter().all(|r| r["verified"] == true);
+        Ok(json!({"parts":reports,"savedMm":saved,"verified":verified}))
     }
 }
 

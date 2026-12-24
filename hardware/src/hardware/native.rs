@@ -277,7 +277,7 @@ pub(super) async fn run(
     if plan.get("describe").is_some() {
         if plan["describe"] == "optimizeLocal" {
             return Ok(
-                json!({"optimizeLocal":{"ref":"R2","nets":["/DATA1","/DATA2"],"radius":4,"step":0.5,"clearance":0.25},"scope":"One unlocked SMD part. List all its independent two-pad nets, same layer and width. No differential pairs or tuned buses. Grid search up to 16 steps, radius ≤ 10 mm. Clearance screens moving pads. Native routing uses board rules. Requires shorter total tracks and clean DRC."}),
+                json!({"optimizeLocal":{"ref":"R2","nets":["/DATA1","/DATA2"],"radius":4,"step":0.5,"clearance":0.25},"scope":"One unlocked SMD part or an array of 2–16 such objects, up to 32 distinct nets total. List each part’s independent two-pad nets at one layer and width. Input order reserves moving pads. No differential pairs or tuned buses. Grid search up to 16 steps, radius ≤ 10 mm. Clearance screens moving pads. Native routing uses board rules. Each part must reduce total length. Requires clean DRC."}),
             );
         }
         if plan["describe"] == "escapeBga" {

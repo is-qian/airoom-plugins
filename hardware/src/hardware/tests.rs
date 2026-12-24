@@ -1648,6 +1648,24 @@ async fn local_reroute_checks_scope_constraints_and_source_revision() {
     run(json!({"action":"discard","proposal":out["proposal"]}))
         .await
         .unwrap();
+    let mut batch = r.clone();
+    batch["plan"]["constraints"]["fixed"] = json!(["R1", "R3"]);
+    batch["plan"]["optimizeLocal"] = json!([r["plan"]["optimizeLocal"],
+        {"ref":"R4","nets":["/FIX0","/FIX1"],"step":0.5,"radius":3,"clearance":0.25}]);
+    let multi = run(batch.clone()).await.unwrap();
+    assert_eq!(multi["local"]["parts"].as_array().unwrap().len(), 2);
+    assert_eq!(multi["local"]["verified"], true);
+    assert_eq!(multi["local"]["savedMm"], 14.);
+    assert_eq!(multi["drc"]["total"], 0);
+    run(json!({"action":"discard","proposal":multi["proposal"]}))
+        .await
+        .unwrap();
+    batch["plan"]["constraints"]["fixed"] = json!(["R4"]);
+    let rejected = run(batch.clone()).await.unwrap();
+    assert_eq!(rejected["status"], "blocked");
+    assert!(rejected.get("proposal").is_none());
+    batch["plan"]["optimizeLocal"][1]["nets"][0] = json!("/DATA1");
+    assert!(run(batch).await.is_err());
     r["plan"]["constraints"]["fixed"] = json!(["R2"]);
     let blocked = run(r.clone()).await.unwrap();
     assert_eq!(blocked["status"], "blocked");
