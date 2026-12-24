@@ -20,10 +20,21 @@ struct Part {
     name: String,
     #[serde(default)]
     parent: Option<String>,
-    at: Point,
-    #[serde(default)]
-    turn: f64,
+    at: Option<Point>,
+    turn: Option<f64>,
+    mate: Option<Mate>,
     features: Vec<Feature>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mate {
+    axes: Option<[usize; 2]>,
+    plane: String,
+    distance: f64,
+    angle: f64,
+    #[serde(default)]
+    contact: bool,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +103,36 @@ fn valid(p: &Point) -> bool {
 }
 
 impl Part {
+    fn has_axis(&self, index: usize) -> bool {
+        matches!(
+            index.checked_sub(1).and_then(|i| self.features.get(i)),
+            Some(Feature::Cylinder { .. } | Feature::Revolve { .. })
+        )
+    }
+
+    fn check_pose(&self, parent: Option<&Part>) -> Result<()> {
+        let Some(m) = &self.mate else {
+            if self.at.as_ref().is_some_and(valid) && self.turn.unwrap_or_default().abs() <= 360. {
+                return Ok(());
+            }
+            return Err(invalid("Expected a valid at/turn pose"));
+        };
+        let parent = parent.ok_or_else(|| invalid("A mate needs an earlier parent"))?;
+        if self.at.is_some()
+            || self.turn.is_some()
+            || !matches!(m.plane.as_str(), "top" | "bottom" | "above" | "below")
+            || m.distance.abs() > 1000.
+            || m.angle.abs() > 360.
+            || m.axes
+                .is_some_and(|[a, b]| !parent.has_axis(a) || !self.has_axis(b))
+        {
+            return Err(invalid(
+                "Check mate planes and cylinder/revolve axes. Omit at and turn",
+            ));
+        }
+        Ok(())
+    }
+
     fn script(&self) -> Result<Value> {
         let mut steps = vec![];
         for (i, f) in self.features.iter().enumerate() {
@@ -186,9 +227,22 @@ fn compile(plan: &Value) -> Result<Vec<Value>> {
     let mut names = HashSet::new();
     let mut scripts = vec![];
     for p in &a.parts {
-        if !valid(&p.at)
-            || p.turn.abs() > 360.
-            || !(1..=24).contains(&p.features.len())
+        if p.mate.as_ref().is_some_and(|m| {
+            m.contact
+                && (a.clearance != 0.
+                    || m.distance != 0.
+                    || !matches!(m.plane.as_str(), "above" | "below"))
+        }) {
+            return Err(invalid(
+                "Face contact requires above/below, zero offset and zero minimum clearance",
+            ));
+        }
+        p.check_pose(
+            a.parts[..scripts.len()]
+                .iter()
+                .find(|q| Some(&q.name) == p.parent.as_ref()),
+        )?;
+        if !(1..=24).contains(&p.features.len())
             || !(1..=32).contains(&p.name.len())
             || p.name == "PCBA"
             || !p
@@ -365,6 +419,17 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
             }
         }
     }
+    // Interactive meshes are for local display only. Keep them out of reports and MCP.
+    let mut meshes = vec![];
+    let mut remaining = 2 * 1024 * 1024;
+    for i in 1..=scripts.len() {
+        let bytes = artifact(dir, &format!("part{i}.stl"))?;
+        if bytes.len() > remaining {
+            break;
+        }
+        remaining -= bytes.len();
+        meshes.push(STANDARD.encode(bytes));
+    }
     if clear {
         let mut files = BTreeMap::new();
         let mut hashes = vec![];
@@ -389,6 +454,9 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         );
         report["folder"] = json!(folder);
         report["proposal"] = json!(proposal::stage(root, room, parent, folder, files)?);
+    }
+    if meshes.len() == scripts.len() {
+        report["meshes"] = json!(meshes);
     }
     Ok(report)
 }
@@ -491,4 +559,100 @@ mod tests {
         }
     }
 
+    fn coupled() -> Value {
+        let mut p = example();
+        let pin = &mut p["parts"][1];
+        pin.as_object_mut().unwrap().remove("at");
+        pin["mate"] = json!({"axes":[3,1],"plane":"bottom","distance":0,"angle":45});
+        p
+    }
+
+    #[test]
+    fn solid_rejects_conflicting_pose_and_invalid_datums() {
+        assert!(compile(&coupled()).is_ok());
+        for (field, v) in [
+            ("/mate/axes", json!([0, 1])),
+            ("/mate/axes", json!([1, 1])),
+            ("/mate/axes", json!([3, 2])),
+            ("/mate/distance", json!(1001)),
+            ("/mate/angle", json!(361)),
+            ("/mate/plane", json!("side")),
+            ("/parent", json!("Absent")),
+        ] {
+            let mut p = coupled();
+            *p["parts"][1].pointer_mut(field).unwrap() = v;
+            assert!(compile(&p).is_err());
+        }
+        for key in ["at", "turn"] {
+            let mut p = coupled();
+            p["parts"][1][key] = if key == "at" {
+                json!([0, 0, 0])
+            } else {
+                json!(0)
+            };
+            assert!(compile(&p).is_err());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_mate_tracks_hole_and_step_planes() {
+        let ws = tempfile::tempdir().unwrap();
+        let preview = |plan: Value, agent| {
+            query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                agent,
+            )
+        };
+        let mut p = coupled();
+        p["parts"][0]["turn"] = json!(90);
+        p["parts"][0]["features"][2]["at"][0] = json!(16);
+        let r = preview(p.clone(), false).await.unwrap();
+        assert_eq!(r["status"], "clear");
+        assert!(r["proposal"].is_string());
+        assert_eq!(r["meshes"].as_array().unwrap().len(), 2);
+        let pin = &r["parts"][1];
+        assert_eq!(pin["relative"]["at"][0], 16.);
+        assert!((pin["pose"][0][3].as_f64().unwrap() + 10.).abs() < 1e-6);
+        assert!((pin["pose"][1][3].as_f64().unwrap() - 16.).abs() < 1e-6);
+        assert!((pin["pose"][0][0].as_f64().unwrap() + 0.5f64.sqrt()).abs() < 1e-6);
+        assert!((r["checks"][0]["gap"].as_f64().unwrap() - 0.2).abs() < 1e-5);
+        p["parts"][1]["mate"]["plane"] = json!("above");
+        p["parts"][1]["mate"]["distance"] = json!(0.25);
+        let a = preview(p.clone(), true).await.unwrap();
+        assert!(a.get("meshes").is_none() && a.get("proposal").is_none());
+        assert!((a["parts"][1]["bounds"][2].as_f64().unwrap() - 4.25).abs() < 1e-5);
+        p["parts"][1]["mate"]["plane"] = json!("top");
+        p["parts"][1]["mate"]["distance"] = json!(0);
+        let hit = preview(p, true).await.unwrap();
+        assert_eq!(hit["checks"][0]["status"], "overlap");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_face_contact_requires_area_on_saved_parts() {
+        let ws = tempfile::tempdir().unwrap();
+        let preview = |plan: Value| {
+            query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                false,
+            )
+        };
+        let mut p = coupled();
+        p["clearance"] = json!(0);
+        p["parts"][1]["mate"] =
+            json!({"plane":"above","axes":[3,1],"distance":0,"angle":45,"contact":true});
+        let r = preview(p.clone()).await.unwrap();
+        assert_eq!(r["checks"][0]["status"], "no_contact");
+        assert!(r.get("proposal").is_none());
+        p["parts"][0]["features"][2]["diameter"] = json!(4);
+        let ok = preview(p.clone()).await.unwrap();
+        assert!(ok["proposal"].is_string());
+        let area = ok["checks"][0]["contactArea"].as_f64().unwrap();
+        assert!((area - 5. * std::f64::consts::PI).abs() < 1e-5);
+        p["clearance"] = json!(0.1);
+        assert!(compile(&p).is_err());
+    }
 }

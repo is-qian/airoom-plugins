@@ -4,6 +4,9 @@ import json
 import math
 from pathlib import Path
 
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+from OCP.TopoDS import TopoDS
 from OCP.Bnd import Bnd_Box
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBndLib import BRepBndLib
@@ -14,7 +17,7 @@ from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader, STEPControl_Writer, STEPControl_AsIs
-from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopAbs import TopAbs_SOLID, TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
@@ -66,8 +69,71 @@ def verify(shape, expected, size):
     return actual
 
 
+def axis(part, body, index):
+    x, y, _ = part["features"][index-1]["at"]
+    faces = TopExp_Explorer(body, TopAbs_FACE)
+    while faces.More():
+        surface = BRepAdaptor_Surface(TopoDS.Face(faces.Current()))
+        if surface.GetType() == GeomAbs_Cylinder:
+            ax = surface.Cylinder().Axis()
+            if abs(ax.Direction().Z()) > 1-1e-9 and near(ax.Location().Coord()[:2], (x, y), 1e-6):
+                return x, y
+        faces.Next()
+    raise ValueError("No surviving cylindrical datum")
+
+
+def placement(part, body):
+    pose = gp_Trsf()
+    mate = part.get("mate")
+    angle = mate["angle"] if mate else part.get("turn") or 0
+    pose.SetRotation(gp_Ax1(gp_Pnt(), gp_Dir(0, 0, 1)), math.radians(angle))
+    if mate:
+        parent, base = local[part["parent"]]
+        a = b = (0, 0)
+        if mate.get("axes"):
+            i, j = mate["axes"]
+            a, b = axis(parent, base, i), axis(part, body, j)
+        i, j = {"bottom": (2, 2), "top": (5, 5), "above": (5, 2), "below": (2, 5)}[mate["plane"]]
+        pivot = gp_Pnt(*b, bounds(body)[j]).Transformed(pose)
+        dest = gp_Pnt(*a, bounds(base)[i] + mate["distance"])
+        pose.SetTranslationPart(gp_Vec(pivot, dest))
+    else:
+        pose.SetTranslationPart(gp_Vec(*part["at"]))
+    at = pose.TranslationPart().Coord()
+    require(all(abs(v) <= 1000 for v in at))
+    if part.get("parent"):
+        pose = poses[part["parent"]].Multiplied(pose)
+    return pose, dict(at=at, turn=angle)
+
+
+
+def faces_on(shape, z):
+    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    while explorer.More():
+        face = TopoDS.Face(explorer.Current())
+        surface = BRepAdaptor_Surface(face)
+        if surface.GetType() == GeomAbs_Plane:
+            plane = surface.Plane()
+            if abs(plane.Axis().Direction().Z()) > 1-1e-10 and abs(plane.Location().Z()-z) <= 1e-6:
+                yield face
+        explorer.Next()
+
+
+def contact_area(first, second, plane):
+    z = bounds(first)[5 if plane == "above" else 2]
+    area = 0
+    for i, (a, b) in enumerate(itertools.product(faces_on(first, z), faces_on(second, z))):
+        require(i < 256)
+        common = BRepAlgoAPI_Common(a, b)
+        require(common.IsDone())
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(common.Shape(), props)
+        area += props.Mass()
+    return area
+
+
 job = json.loads(Path("job.json").read_text())
-poses, bodies = {}, {}
+poses, bodies, local = {}, {}, {}
 plan = job["plan"]
 gap = plan.get("clearance", 0)
 report = {"parts": [], "checks": [], "issues": [], "clearance": gap}
@@ -82,15 +148,12 @@ for index, part in enumerate(plan["parts"], 1):
     v = verify(body, native["volume_mm3"], bbox["min"] + bbox["max"])
     center = properties(body).CentreOfMass()
     require(near(center.Coord(), native["center_of_mass"]))
-    pose = gp_Trsf()
-    pose.SetRotation(gp_Ax1(gp_Pnt(), gp_Dir(0, 0, 1)), math.radians(part.get("turn", 0)))
-    pose.SetTranslationPart(gp_Vec(*part["at"]))
-    if part.get("parent"):
-        pose = poses[part["parent"]].Multiplied(pose)
+    pose, relative = placement(part, body)
+    local[name] = part, body
     poses[name] = pose
     placed = BRepBuilderAPI_Transform(body, pose, True).Shape()
     require(writer.Transfer(placed, STEPControl_AsIs) == IFSelect_RetDone)
-    report["parts"].append(dict(name=name, file=stem, volume=v, bounds=bounds(placed),
+    report["parts"].append(dict(name=name, file=stem, volume=v, bounds=bounds(placed), relative=relative,
                                 features=len(part["features"]), center=center.Transformed(pose).Coord(),
                                 pose=[[pose.Value(i, j) for j in range(1, 5)] for i in range(1, 4)]))
 
@@ -126,7 +189,15 @@ for a, b in itertools.combinations(bodies, 2):
     actual = distance.Value()
     minimum = gap + (margin if b == "PCBA" else 0)
     status = "overlap" if overlap > 1e-6 else "gap" if actual + 1e-6 < minimum else "clear"
-    report["checks"].append(dict(pair=[a, b], minimum=minimum, overlap=overlap, gap=actual, status=status))
+    check = dict(pair=[a, b], minimum=minimum, overlap=overlap, gap=actual)
+    if b in local and local[b][0].get("parent") == a:
+        mate = local[b][0].get("mate") or {}
+        if mate.get("contact"):
+            area = contact_area(first, second, mate["plane"]) if actual <= 1e-6 else 0
+            check["contactArea"] = area
+            if status == "clear" and area <= 1e-6:
+                status = "no_contact"
+    report["checks"].append(dict(check, status=status))
     if status != "clear":
         report["issues"].append(f"{a}/{b}: {status}")
 
