@@ -260,6 +260,45 @@
 - 全部省略材料时不生成质量报告。仅指定部分时，missing 列出缺项，不显示总质量、总重心或总惯量。质量属性随 review.json 保存。仅统计计划内均质实体，不计联查 PCBA、外壳、打印填充、表面处理和未建模结构。存在干涉时结果仅供诊断。材料库标称密度与简化紧固件模型不能替代实测。
 - 运行 `cargo test -p airoom-plugin-hardware --lib -- solid_named_topology solid_hole_resize solid_mass --ignored` 复查选面偏移、选边失效、材料缺项、旋转后惯量及平行轴换算。
 
+#### 整机质量与重心
+
+勾选「整机质量与重心检查」启用 `plan.systemMass`。旧计划省略此字段时沿用机械件分析，原有审批条件不变。开启后先在特征树为每个机械件及标准件指定材料。选择联查 PCB 后，可加入外壳并读取器件位号。下列数值仅用于复现，不代表材料规格或实测数据。
+
+```json
+{
+  "systemMass": {
+    "limitG": 20,
+    "boardDensityGcm3": 1.85,
+    "componentG": {"R1": 0.01, "R2": 0.02},
+    "trayDensityGcm3": 1.1,
+    "lidDensityGcm3": 1.1
+  },
+  "cables": [{
+    "points": [[5,-5,5],[30,-5,5],[30,-23,5]],
+    "diameter": 3, "radius": 6, "minRadius": 5, "allowance": 10,
+    "gramsPerMeter": 25
+  }]
+}
+```
+
+按 [Backplane 交付指南](https://github.com/BackplaneWorks/Backplane/blob/5670bc1dc2b1358d3552ac81504619eb2f25bbbe/deploy/skills/mechanical-cad/references/delivery.md)复核最终实体和实际安装数量。各项均取初始装配坐标，长度以 mm 计，质量以 g 计。总重心为各项重心按质量加权的平均值。
+
+| 装机项 | 输入与计算依据 |
+|---|---|
+| 机械件与紧固件 | 使用原生材料和装配 STEP 回读结果。按每个零件实例计一次，紧固件清单不再累加。外壳工具检查中的虚拟螺钉不计入 |
+| 底壳与上盖 | 分别用 trayDensityGcm3 和 lidDensityGcm3 乘对应 STEP 净体积。密度单位 g/cm³，体积从 mm³ 换算。可用已校准的均匀等效密度近似打印件 |
+| PCB 分项 | boardDensityGcm3 对应导出的板体 STEP。以实际导出厚度计算，可能不含全部铜层和阻焊。按板体有效密度校准，不能对全部器件模型统一套用板材密度 |
+| 器件 | componentG 按唯一位号给出单件质量。XY 取包络中心，Z 取标称板厚加半高，背面取负半高。按联查器件列表统计，排除 DNP、无焊盘封装。通孔件、偏心件和估算高度会影响精度 |
+| 整板输入 | 有整板实测数据时，用 `"pcba":{"massG":5,"x":20,"y":-13,"z":1.2}` 同时替换 boardDensityGcm3 和 componentG。XYZ 为装配坐标，板框左上角底面为原点，向下 −Y。换板或移动器件后重新核实输入 |
+| 线缆 | 每根 cables[].gramsPerMeter 乘中心线长度并换算到米。重心按直段和相切圆弧的线长积分求得。下料预留不计入，未建模的端子、胶和扎带需另行核对 |
+
+- `limitG` 可选。密度、线密度和质量必须为正数。分项支持最多 256 个唯一位号，超过时使用整板输入。粘贴 JSON 时不得混用两种板卡输入。切换方式会清除另一组数值，可撤销。
+- 报告 `systemMass.items` 列出每项的类别、名称、质量和重心。缺失、重复或未标注的位号和其他缺项见 `missing`，已失效的输入位号见 `unknownRefs`。此时状态为 `incomplete`，仅提供 `knownMassG` 小计，隐藏整机重心并阻止另存。清除旧位号时将对应数值留空。
+- 完整时查看 `massG`、`centerMm`、`marginG`。上限减去估算质量为余量，超限时状态为 `over_limit` 并阻止另存。质量检查通过后仍需核对顶层 status、器件模型覆盖和装配间隙。分项数据与整板输入不构成实物称量证明。
+- 三维黄色标记切换为整机重心，剖切、隔离、测量、爆炸、非初始运动位置及缺失参照网格时隐藏。版本对比单列整机质量与重心变化。原 `massProperties` 仍仅报告机械件及其惯量，不能解释为整机惯量。
+- 复测可运行 `cargo test -p airoom-plugin-hardware --lib system_mass` 及 `cargo test -p airoom-plugin-hardware --lib solid_system_mass -- --ignored`。后者需要 KiCad、kedit、SolidCraft 和 Open CASCADE。删除 R2 质量、保留失效位号或将上限降至总量以下，应无法另存。
+
+
 #### 图形化草图和尺寸
 
 参数框为空时选择「新建拉伸草图」或「新建旋转草图」。也可载入示例，切换 Plate 和 Pin 的轮廓。拖动顶点按 0.01、0.1、0.5、1 或 5 mm 吸附，数值框可直接输入。选中顶点后高亮从该点到下一点的边。插入中点会平分当前边，删除顶点需要先解锁相邻边。图形编辑最多撤销 30 次，直接改写 JSON 会清空操作历史。
@@ -372,7 +411,7 @@
 2. 将 P1、P2、P3 的 Z 坐标改为 10 mm，P4 保持不变。重建后中心线长约 59.8496 mm，下料长度约 69.8496 mm。将可用长度改成 65 mm、最小半径改成 7 mm，确认同时提示线长和半径不足。
 3. 恢复可用长度 80 mm、最小半径 5 mm 并重建。批准后可在新目录查看 `cable1.step`、`assembly.json` 和 `review.json`。装配主文件 `assembly.step` 仍只含机械零件。使用 `cargo test -p airoom-plugin-hardware --lib solid_cable -- --ignored` 复测。
 
-线缆固定在装配坐标系中。检查不覆盖软线随动、松弛下垂、未单独建模的端子和弯曲寿命。质量分析不计线缆。关闭自适应后仅能报告各采样点的结果。
+线缆固定在装配坐标系中。检查不覆盖软线随动、松弛下垂、未单独建模的端子和弯曲寿命。启用整机质量检查后按 gramsPerMeter 计入装机段。关闭自适应后仅能报告各采样点的结果。
 
 #### 拆卸顺序与反向装入
 

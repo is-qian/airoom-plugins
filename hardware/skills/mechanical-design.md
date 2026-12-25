@@ -15,6 +15,9 @@ description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装
 - 调整特征顺序时同步维护父子件 mate.axes，从 1 编号并计入 suppressed 特征。复核报告中的 parameters.suppressed，明确省略了哪些操作。不能通过抑制设计要求中的特征规避检查。交付完整 assembly.json 计划，保留公式与源特征。剖切和两点测量仅供目视复核。
 - offset_face 用面板选得的原生 face 和带符号的 distance，正值向外。保留 fillet 和 chamfer 的 edges 及已有 targets。几何更改导致选边失效时，请用户在特征树重新选边，不猜名称、不移除校验字段。修改后重查装配。
 - 已知材料时填写 parts[].material，例如 Aluminum、Steel 或 PLA。报告 massProperties 的 missing、质量 massG、重心 centerMm 和绕重心惯量 inertiaGmm2，单位 g、mm 和 g·mm²。未指定材料时不假定密度。说明估算限于初始位姿的均质计划零件，联查板卡、外壳、打印填充等不计入。
+- 整机估算启用 plan.systemMass。各机械件和紧固件指定材料，标准件按实例计一次。联查外壳输入 trayDensityGcm3 和 lidDensityGcm3，每根线缆输入 gramsPerMeter，仅计装机段。limitG 为可选的整机上限。未核实的数据列为缺项。
+- 联查板卡用 boardDensityGcm3 乘 STEP 板体体积，再按 componentG 逐位号计入克数。明确说明器件重心按包络估算。整板实测输入改用 pcba:{massG,x,y,z}，同时移除分项板卡输入。检查版本和坐标系。换板后不能直接沿用旧数据。
+- 核对 systemMass.items、missing、unknownRefs、massG、centerMm 和 marginG。incomplete 时 knownMassG 只是小计，over_limit 表示超重。两者均不能另存。保留质量与装配要求，检查顶层 status。整机估算不含未建模的辅料和端子。
 - 拉伸或旋转轮廓可用 dimensions 锁定有向边分量，例如 [{"edge":1,"dx":36,"dy":0}]。从 1 编号，末边闭合到首点。更新 points 并核对差值，旋转截面半径不得为负。
 - 子件可用 mate 替换 at 和 turn，例如 {"axes":[3,1],"plane":"bottom","distance":0,"angle":45}。axes 按父件和子件顺序引用圆柱或旋转特征，从 1 编号，省略表示 XY 原点对齐。bottom 或 top 对齐同侧 Z 边界，above 或 below 使子件位于父件上方或下方。distance 沿父件 +Z，angle 绕 Z。复核 relative 和全局 pose。
 - 明确要求平面贴合且允许零间隙时，使用 above 或 below、零 distance 和 contact:true，核实 contactArea 和 no_contact。不可只凭包围盒对齐宣称接触。交互 STL 与爆炸图仅辅助观察，不作为配合或运动依据。
@@ -22,7 +25,7 @@ description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装
 - 用 solid_example 的 index 4 或 5 获取齿轮比双摆臂或对心曲柄滑块示例。motion.joint 选 hinge，drives 中每组使用独立子树。gear 的 teeth 依次为主动与从动齿数，平行轴反向旋转。crank 从完全伸出起算，direction 垂直转轴，length 大于 radius，回缩为负。核对孔位、转轴、限位和初始相位，不能把运动参数当成已验证的啮合或销轴配合。
 - 要求覆盖运动区间时使用 adaptive:true。检查 frames[].outputs、failed 和 sweep.unresolved，报告超限与未核实区间。拆卸时在 plan.removal 依次指定 part 和 direction（±X、±Y、±Z）。逐件直线移出，子件留在原位。核实 removal.steps、skipped 和逆向装入顺序 insertion。另列线缆、工具、紧固件和实体缺失等未验证项。
 - 用 solid_example 的 index 9 复现固定线缆与滑块检查。plan.cables 最多 4 根，每根 points 为 2–12 个装配 XYZ 点。按实际数据填写外径 diameter、中心线半径 radius、规格下限 minRadius、两端总预留 allowance 和可选的可用长度 available。全部使用 mm。可用 formulas 关联 points.0.2 等尺寸。
-- 核对 cables[].length、required、spare、issues 和 Cable#序号 的静态、运动及拆卸结果。未提供 available 时说明余量未知。每根线缆单独导出 STEP。固定走线不覆盖软线随动、端子、预留段几何及线缆质量。
+- 核对 cables[].length、required、spare、issues 和 Cable#序号 的静态、运动及拆卸结果。未提供 available 时说明余量未知。每根线缆单独导出 STEP。固定走线不覆盖软线随动、端子、预留段几何。
 - 说明 assembly.step 仅含机械零件。核实基准、方向、材料配合、运动轨迹和实物试装，分开报告已测量结果和工程判断。
 
 ## PCB 外壳流程
