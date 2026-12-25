@@ -30,6 +30,8 @@ description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装
 - 基于返回的 plan 修订。尺寸单位 mm，板框左上为原点，向右下为正，Z 从板底面向上。board.size 为宽、深、厚。parts.rect 为估算包络中心 X、Y、宽、深。核对背面器件、焊脚、插拔方向与空间、螺钉头和工具可达性。
 - wall 壁厚 1–6，gap 单侧间隙 0.2–5，bottom 板下净空 1–60，headroom 板上净空 1–100。heights 用位号映射实际器件高度。除非有依据，否则保留估算并说明待确认项。
 - holes 按从上到下、从左到右列出圆形非金属化候选孔 [X,Y,直径]。mounts 是经核实的孔序号数组，从 1 开始，最多 12 个。postDiameter 柱外径 2–20，bore 盲导孔直径 0.8–8，径向壁厚至少 0.8。无支柱时另行说明板的固定方式。
+- holeRefs 与 holes 同序。只用非空且唯一的位号设置 mountRefs，例如 ["H1","H2"]。mounts 保留未关联的孔号，两者合计最多 12 个，不能重复。换版后重新检查 links.mounts，禁止用旧孔号替代失效关联。
+- ports 可按唯一位号跟随封装包络，例如 [{"reference":"J1","face":"south","clearance":0.6,"plug":{"width":9,"height":4,"projection":3}}]。核实朝向、单边余量和 heights。顶窗用 top，侧孔用矩形板四边，移除重复固定窗。可选的侧向 plug 按配对插头填宽、高和肩部至前端长度。复核 links.ports 的 rect、reach、clearancePerSide 和 spare。伸出长度未知时说明未核实。检查终点为器件包络面，不能据此认定插合成功。
 - openings 最多 12 个上盖窗口，每项 [中心X,中心Y,宽,深]。sides 最多 8 项，每项形如 {"face":"north","rect":[22,3,10,4]}。north、south、west、east 分别为板上、下、左、右边。rect 为沿边中心、中心 Z、宽、高，沿边从左或从上量。孔间隔至少 0.5。默认 D、J 位号开窗仅供参考，须核对真实器件。
 - 用 mechanical 再提交 path、revision、plan 检查。列出冲突、估算和未检查项。radius 是外圆角半径，范围 0 至壁厚。ribs 可加底柱加强筋。lidScrews 为 true 时在选定安装孔上方生成带贯穿孔的上盖压柱。核对螺钉长度、头径、导孔、板厚和顶部元件。默认合盖实体检查仅覆盖上下壳，未核对紧固件。包络检查不能验证实物装配、打印收缩、螺钉配合或散热。不可将模型生成等同试装成功。
 - 可添加 plug 对象检查顶部直插，含 reference、width、depth、stop。矩形插头以正面目标器件包络为中心沿 Z 轴移动，stop 是完全插入时插头下端距 PCB 上表面的高度。用配对插头尺寸，缺数据时明确标记估算。检查开窗、压柱和相邻器件，未核对配合面和线缆。
