@@ -214,54 +214,139 @@ def measure(a, b, first, second):
     return dict(pair=[a, b], status=status, minimum=minimum, overlap=overlap, gap=actual)
 
 
-def motion_check(m):
-    moving = []
+def transmission(m):
+    normal = gp_Vec(gp_Dir(*m["axis"]))
+    pivot = gp_Pnt(*m["pivot"])
+    omega = abs(math.radians(m["angle"]))
+    # Each entry gives the initial pivot, maximum angular and linear rates per unit t.
+    groups = {m["part"]: (pivot, omega, math.hypot(*m["travel"]))}
+    cranks = {}
+    for d in m.get("drives", []):
+        if d["kind"] == "gear":
+            a, b = d["teeth"]
+            groups[d["part"]] = (gp_Pnt(*d["pivot"]), omega*a/b, 0)
+        else:
+            r, length = d["radius"], d["length"]
+            side = normal.Crossed(gp_Vec(*d["direction"])).Normalized()
+            forward = side.Crossed(normal).Normalized()
+            cranks[d["rod"]] = (forward, side)
+            # |d asin(r sin(theta)/L)/d theta| <= r/L because L > r.
+            groups[d["rod"]] = (pivot.Translated(forward.Multiplied(r)), omega*r/length, omega*r)
+            groups[d["slider"]] = (pivot, 0, 2*omega*r)
+
+    def outputs(t):
+        angle = m["angle"]*t
+        theta = math.radians(angle)
+        state = {m["part"]: (angle, [v*t for v in m["travel"]])}
+        for d in m.get("drives", []):
+            if d["kind"] == "gear":
+                a, b = d["teeth"]
+                state[d["part"]] = (-angle*a/b, [0, 0, 0])
+            else:
+                forward, side = cranks[d["rod"]]
+                r, length = d["radius"], d["length"]
+                dx, dy = r*(math.cos(theta)-1), r*math.sin(theta)
+                shift = forward.Multiplied(dx).Added(side.Multiplied(dy))
+                stroke = dx + math.sqrt(length**2-dy**2)-length
+                state[d["rod"]] = (-math.degrees(math.asin(dy/length)), shift.Coord())
+                state[d["slider"]] = (0, forward.Multiplied(stroke).Coord())
+        return state
+
+    return groups, outputs
+
+
+def removal_check(sequence):
+    removed = []
+    steps = []
+    remaining = 240
+    for index, item in enumerate(sequence):
+        name, direction = item["part"], item["direction"]
+        dim, sign = "XYZ".index(direction[1]), 1 if direction[0] == "+" else -1
+        fixed = [other for other in bodies if other != name and other not in removed]
+        box = bounds(bodies[name])
+        # The trailing face must clear the farthest remaining extent along this axis.
+        near = sign*box[dim if sign > 0 else dim+3]
+        far = max(sign*bounds(bodies[other])[dim+3 if sign > 0 else dim] for other in fixed)
+        distance = max(box[dim+3]-box[dim], far-near+gap+margin)+1
+        travel = [0, 0, 0]
+        travel[dim] = sign*distance
+        m = dict(part=name, axis=[0, 0, 1], pivot=[0, 0, 0], angle=0, travel=travel, steps=2, adaptive=True)
+        # Reserve the endpoints and midpoint for every later extraction.
+        reserve = 3*sum(len(fixed)-j for j in range(1, len(sequence)-index))
+        step = motion_check(m, removed, remaining-reserve)
+        step.update(direction=direction, removed=removed.copy(), distance=distance)
+        steps.append(step)
+        remaining -= step["sweep"]["checks"]
+        if step["sweep"]["status"] != "clear":
+            break
+        removed.append(name)
+    complete = len(removed) == len(sequence)
+    return dict(steps=steps, checks=240-remaining, skipped=len(sequence)-len(steps),
+                insertion=list(reversed(removed)) if complete else [])
+
+
+def motion_check(m, removed=None, budget=240):
+    groups, outputs = transmission(m)
+    owners = {}
     for part in plan["parts"]:
-        if part["name"] == m["part"] or part.get("parent") in moving:
-            moving.append(part["name"])
-    fixed = [name for name in bodies if name not in moving]
-    require(moving and fixed)
-    axis = gp_Ax1(gp_Pnt(*m["pivot"]), gp_Dir(*m["axis"]))
+        name = part["name"]
+        if name in groups:
+            owners[name] = name
+        elif removed is None and part.get("parent") in owners:
+            owners[name] = owners[part["parent"]]
+    moving = list(owners)
+    fixed = [name for name in bodies if name not in owners and name not in (removed or [])]
+    pairs = [(a, b) for a in moving for b in fixed]
+    pairs.extend((a, b) for a, b in itertools.combinations(moving, 2) if owners[a] != owners[b])
+    require(pairs and len(pairs)*(m["steps"]+1) <= budget)
+    axes = {name: gp_Ax1(point, gp_Dir(*m["axis"])) for name, (point, _, _) in groups.items()}
     samples = {}
 
     def sample(t):
-        angle = m["angle"]*t
-        rotation, shift = gp_Trsf(), gp_Trsf()
-        rotation.SetRotation(axis, math.radians(angle))
-        shift.SetTranslation(gp_Vec(*(v*t for v in m["travel"])))
-        pose = shift.Multiplied(rotation)
-        checks = []
-        for a in moving:
-            body = transformed(bodies[a], pose)
-            for b in fixed:
-                checks.append(measure(a, b, body, bodies[b]))
+        state = outputs(t)
+        poses = {}
+        for root, (angle, travel) in state.items():
+            rotation, shift = gp_Trsf(), gp_Trsf()
+            rotation.SetRotation(axes[root], math.radians(angle))
+            shift.SetTranslation(gp_Vec(*travel))
+            poses[root] = shift.Multiplied(rotation)
+        placed = bodies.copy()
+        for name, root in owners.items():
+            placed[name] = transformed(bodies[name], poses[root])
+        checks = [measure(a, b, placed[a], placed[b]) for a, b in pairs]
         worst = min(checks, key=lambda row: (row["status"] != "overlap", row["gap"]-row["minimum"], -row["overlap"]))
-        samples[t] = dict(worst, t=t, angle=angle, violations=sum(c["status"] != "clear" for c in checks))
+        samples[t] = dict(worst, t=t, angle=m["angle"]*t, violations=sum(c["status"] != "clear" for c in checks))
+        if m.get("drives"):
+            samples[t]["outputs"] = [dict(part=root, angle=angle, travel=travel)
+                                     for root, (angle, travel) in state.items() if root != m["part"]]
 
     grid = [i/m["steps"] for i in range(m["steps"]+1)]
     for t in grid:
         sample(t)
     result = dict(spec=m, moving=moving, fixed=fixed, sampled=True)
+    if m.get("drives"):
+        result["groups"] = [dict(part=root, pivot=point.Coord(), members=[n for n in moving if owners[n] == root])
+                            for root, (point, _, _) in groups.items()]
     if m.get("adaptive"):
-        result["sweep"] = refine(m, moving, fixed, axis, grid, samples, sample)
+        speeds = {}
+        for name, root in owners.items():
+            point, angular, linear = groups[root]
+            normal = gp_Vec(axes[root].Direction())
+            box = bounds(bodies[name])
+            radius = max(gp_Vec(point, gp_Pnt(*corner)).Crossed(normal).Magnitude()
+                         for corner in itertools.product(*zip(box[:3], box[3:])))
+            speeds[name] = linear + angular*radius
+        # Two approaching bodies can close a gap at the sum of their speed bounds.
+        speed = max(speeds[a]+speeds.get(b, 0) for a, b in pairs)
+        result["sweep"] = refine(speed, len(pairs), grid, samples, sample, budget)
     frames = [dict(samples[t], step=i) for i, t in enumerate(sorted(samples))]
     failed = sum(bool(f["violations"]) for f in frames)
     if failed:
-        report["issues"].append(f"Motion: {failed} sampled poses failed")
+        report["issues"].append(f"{m['part']}: {failed} sampled poses failed")
     return dict(result, frames=frames, failed=failed)
 
 
-def refine(m, moving, fixed, axis, grid, samples, sample):
-    # Every point's path length is bounded by translation plus its outer arc.
-    radius = 0
-    normal = gp_Vec(axis.Direction())
-    for name in moving:
-        box = bounds(bodies[name])
-        for corner in itertools.product(*zip(box[:3], box[3:])):
-            r = gp_Vec(axis.Location(), gp_Pnt(*corner)).Crossed(normal).Magnitude()
-            radius = max(radius, r)
-    speed = math.hypot(*m["travel"]) + math.radians(abs(m["angle"])) * radius
-    pairs = len(moving)*len(fixed)
+def refine(speed, pairs, grid, samples, sample, budget):
     pending = deque((a, b, 0) for a, b in zip(grid, grid[1:]))
     unresolved = []
     covered = blocked = 0
@@ -271,7 +356,7 @@ def refine(m, moving, fixed, axis, grid, samples, sample):
         left, right = samples[a], samples[b]
         span = speed*(b-a)
         if left["violations"] or right["violations"]:
-            if (left["violations"] and right["violations"]) or span <= 0.01 or depth == 12 or (len(samples)+1)*pairs > 240:
+            if (left["violations"] and right["violations"]) or span <= 0.01 or depth == 12 or (len(samples)+1)*pairs > budget:
                 blocked += 1
                 continue
         else:
@@ -281,7 +366,7 @@ def refine(m, moving, fixed, axis, grid, samples, sample):
                 covered += 1
                 lower = bound if lower is None else min(lower, bound)
                 continue
-            if depth == 12 or (len(samples)+1)*pairs > 240:
+            if depth == 12 or (len(samples)+1)*pairs > budget:
                 unresolved.append(dict(start=a, end=b, reason="depth" if depth == 12 else "budget"))
                 continue
         mid = (a+b)/2
@@ -345,6 +430,7 @@ job = json.loads(Path("job.json").read_text())
 poses, bodies, local = {}, {}, {}
 plan = job["plan"]
 gap = plan.get("clearance", 0)
+margin = 0
 report = {"parts": [], "checks": [], "issues": [], "clearance": gap}
 bom = hardware_bom(plan["parts"])
 if bom:
@@ -421,6 +507,9 @@ for a, b in itertools.combinations(bodies, 2):
     report["checks"].append(dict(check, status=status))
     if status != "clear":
         report["issues"].append(f"{a}/{b}: {status}")
+
+if plan.get("removal"):
+    report["removal"] = removal_check(plan["removal"])
 
 if plan.get("motion"):
     report["motion"] = motion_check(plan["motion"])

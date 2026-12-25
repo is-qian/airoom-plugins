@@ -137,6 +137,9 @@ pub async fn scoped_query(
         Action::ComponentFetch | Action::ComponentDocument => {
             return components::documents::run(&req, agent).await
         }
+        Action::SolidExample if matches!(req.index, 4 | 5) => {
+            return Ok(enclosure::solid::transmission(req.index == 5))
+        }
         Action::SolidExample if req.index == 3 => return Ok(enclosure::solid::lever()),
         Action::SolidExample if matches!(req.index, 1 | 2) => {
             return Ok(enclosure::solid::joint(req.index == 2))

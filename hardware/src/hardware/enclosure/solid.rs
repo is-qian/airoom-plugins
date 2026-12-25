@@ -14,7 +14,16 @@ struct Assembly {
     drawings: Option<bool>,
     motion: Option<Motion>,
     #[serde(default)]
+    removal: Vec<Removal>,
+    #[serde(default)]
     clearance: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Removal {
+    part: String,
+    direction: String,
 }
 
 #[derive(Deserialize)]
@@ -29,6 +38,8 @@ struct Motion {
     #[serde(default)]
     adaptive: bool,
     joint: Option<Joint>,
+    #[serde(default)]
+    drives: Vec<Drive>,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +47,117 @@ struct Motion {
 enum Joint {
     Hinge { limits: [f64; 2] },
     Slider { limits: [f64; 2] },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+enum Drive {
+    Gear {
+        part: String,
+        pivot: Point,
+        teeth: [u16; 2],
+        limits: [f64; 2],
+    },
+    Crank {
+        rod: String,
+        slider: String,
+        direction: Point,
+        radius: f64,
+        length: f64,
+        limits: [f64; 2],
+    },
+}
+
+impl Motion {
+    fn pair_count(&self, parts: &[Part], external: usize) -> Result<usize> {
+        if !self.drives.is_empty() && !matches!(self.joint, Some(Joint::Hinge { .. })) {
+            return Err(invalid("Drives require a hinge with explicit limits"));
+        }
+        let mut roots = vec![self.part.as_str()];
+        for drive in &self.drives {
+            match drive {
+                Drive::Gear {
+                    part,
+                    pivot,
+                    teeth: [a, b],
+                    limits: [lo, hi],
+                } => {
+                    if !valid(pivot) || *a == 0 || *b == 0 {
+                        return Err(invalid("Check the gear pivot and positive tooth counts"));
+                    }
+                    let end = -self.angle * f64::from(*a) / f64::from(*b);
+                    if end.abs() > 360. || lo >= hi || *lo > end.min(0.) || *hi < end.max(0.) {
+                        return Err(invalid(
+                            "Gear limits must cover the driven angle up to one turn",
+                        ));
+                    }
+                    roots.push(part);
+                }
+                Drive::Crank {
+                    rod,
+                    slider,
+                    direction,
+                    radius: r,
+                    length: l,
+                    limits: [lo, hi],
+                } => {
+                    let norm = |v: Point| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                    let dot = direction
+                        .iter()
+                        .zip(self.axis)
+                        .map(|(x, y)| x * y)
+                        .sum::<f64>();
+                    if !valid(direction)
+                        || norm(*direction) < 1e-6
+                        || dot.abs() > 1e-9 * norm(*direction) * norm(self.axis)
+                        || *r < 0.001
+                        || *l - *r < 0.001
+                        || *l > 1000.
+                    {
+                        return Err(invalid("Crank needs a perpendicular slide direction and 0 < radius < rod length ≤ 1000 mm"));
+                    }
+                    // The furthest retraction can precede the final pose.
+                    let theta = self.angle.abs().min(180.).to_radians();
+                    let stroke =
+                        r * (theta.cos() - 1.) + (l * l - (r * theta.sin()).powi(2)).sqrt() - l;
+                    if lo >= hi || *hi < 0. || *lo > 0. || *lo > stroke + 1e-9 {
+                        return Err(invalid(
+                            "Slider limits must include zero and the full retraction",
+                        ));
+                    }
+                    roots.extend([rod.as_str(), slider.as_str()]);
+                }
+            }
+        }
+        let mut groups = BTreeMap::new();
+        let mut sizes = vec![0; roots.len()];
+        for part in parts {
+            let parent = part.parent.as_ref().and_then(|p| groups.get(p)).copied();
+            if let Some(i) = roots.iter().position(|name| *name == part.name) {
+                if parent.is_some() || part.mate.is_some() {
+                    return Err(invalid(
+                        "Driven parts need independent poses outside other moving groups",
+                    ));
+                }
+                groups.insert(part.name.clone(), i);
+                sizes[i] += 1;
+            } else if let Some(i) = parent {
+                groups.insert(part.name.clone(), i);
+                sizes[i] += 1;
+            }
+        }
+        if sizes.contains(&0) {
+            return Err(invalid("Every drive needs distinct existing parts"));
+        }
+        let mut remaining = parts.len() + external;
+        Ok(sizes
+            .into_iter()
+            .map(|n| {
+                remaining -= n;
+                n * remaining
+            })
+            .sum())
+    }
 }
 
 impl Motion {
@@ -174,6 +296,36 @@ pub fn example() -> Value {
             {"kind":"chamfer","edges":[[20,20,4]],"distance":0.6}]},
         {"name":"Pin","parent":"Plate","at":[12,10,0],"features":[
             {"kind":"revolve","op":"new","at":[0,0,0],"points":[[0,0],[3,0],[3,5],[5,5],[5,7],[0,7]]}]}]})
+}
+
+pub fn transmission(crank: bool) -> Value {
+    let mut plan = json!({"clearance":0.15,"motion":{"part":"Driver","pivot":[0,0,0],"axis":[0,0,1],
+        "angle":180,"travel":[0,0,0],"steps":8,"adaptive":true,"joint":{"kind":"hinge","limits":[0,180]}}});
+    let bar = |name: &str, x: i32, z: i32, length: i32| {
+        json!({"name":name,"at":[x,0,z],"features":[
+        {"kind":"extrude","op":"new","at":[0,0,0],"height":2,"points":[[-3,-3],[length+3,-3],[length+3,3],[-3,3]],
+         "dimensions":[{"edge":1,"radius":2.8},{"edge":2,"radius":2.8},{"edge":3,"radius":2.8},{"edge":4,"radius":2.8}]},
+        {"kind":"cylinder","op":"cut","at":[0,0,-1],"diameter":2.4,"height":4},
+        {"kind":"cylinder","op":"cut","at":[length,0,-1],"diameter":2.4,"height":4}]})
+    };
+    if crank {
+        plan["removal"] =
+            json!([{"part":"Slider","direction":"+Z"},{"part":"Rod","direction":"+Z"}]);
+        plan["parts"] = json!([bar("Driver",0,0,10),bar("Rod",10,5,24),
+            {"name":"Slider","at":[34,0,10],"features":[
+                {"kind":"box","op":"new","at":[-5,-5,0],"size":[10,10,4]},
+                {"kind":"cylinder","op":"cut","at":[0,0,-1],"diameter":2.4,"height":6}]}]);
+        plan["motion"]["drives"] = json!([{"kind":"crank","rod":"Rod","slider":"Slider","direction":[1,0,0],
+            "radius":10,"length":24,"limits":[-20,0]}]);
+    } else {
+        plan["parts"] = json!([bar("Driver", 0, 0, 10), bar("Follower", 28, 0, 14)]);
+        plan["parts"][0]["turn"] = json!(-45);
+        plan["parts"][1]["turn"] = json!(202.5);
+        plan["motion"]["steps"] = json!(2);
+        plan["motion"]["drives"] = json!([{"kind":"gear","part":"Follower","pivot":[28,0,0],
+            "teeth":[20,40],"limits":[-90,0]}]);
+    }
+    plan
 }
 
 pub fn lever() -> Value {
@@ -467,6 +619,21 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
         }
         scripts.push(p.script()?);
     }
+    if !linked && a.removal.len() >= a.parts.len() {
+        return Err(invalid(
+            "Leave a fixed part or link a PCB for removal checks",
+        ));
+    }
+    for step in &a.removal {
+        if !names.remove(&step.part)
+            || !matches!(
+                step.direction.as_str(),
+                "+X" | "-X" | "+Y" | "-Y" | "+Z" | "-Z"
+            )
+        {
+            return Err(invalid("Remove each part once along signed X, Y or Z"));
+        }
+    }
     if let Some(m) = &a.motion {
         if !a.parts.iter().any(|p| p.name == m.part && p.mate.is_none())
             || !valid(&m.axis)
@@ -480,26 +647,15 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
             return Err(invalid("Motion needs a free part, nonzero axis and displacement, 2–48 intervals, up to 360 degrees"));
         }
         m.check_joint()?;
-        let mut moving = HashSet::new();
-        for part in &a.parts {
-            if part.name == m.part
-                || part
-                    .parent
-                    .as_ref()
-                    .is_some_and(|parent| moving.contains(parent))
-            {
-                moving.insert(&part.name);
-            }
-        }
-        let fixed = a.parts.len() - moving.len()
-            + usize::from(linked)
-            + 2 * usize::from(a.enclosure.is_some());
-        let pairs = moving.len() * fixed;
+        let pairs = m.pair_count(
+            &a.parts,
+            usize::from(linked) + 2 * usize::from(a.enclosure.is_some()),
+        )?;
         if pairs == 0 || pairs * (m.steps + 1) > 240 {
             return Err(invalid(if m.adaptive {
-                "Select stationary geometry and reduce initial samples to fit the 240 pair sweep budget"
+                "Adaptive sweep needs independent groups and at most 240 initial pair checks"
             } else {
-                "Select stationary geometry and limit moving/fixed pair checks to 240 across all samples"
+                "Select independent groups and limit sampled pair checks to 240"
             }));
         }
     }
@@ -1399,6 +1555,142 @@ mod tests {
             let actual = r["parts"][i]["volume"].as_f64().unwrap();
             assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
         }
+    }
+
+    #[test]
+    fn solid_removal_requires_distinct_parts_and_a_base() {
+        let mut p = transmission(true);
+        for bad in [
+            json!([{"part":"Missing","direction":"+Z"}]),
+            json!([{"part":"Rod","direction":"Z"}]),
+            json!([{"part":"Rod","direction":"+Z"},{"part":"Rod","direction":"-Y"}]),
+            json!([{"part":"Rod","direction":"+Z"},{"part":"Slider","direction":"+Z"},{"part":"Driver","direction":"+X"}]),
+        ] {
+            p["removal"] = bad;
+            assert!(compile(&p).is_err());
+        }
+        assert!(scripts_for(&p, true).is_ok());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_removal_order_and_reverse_insertion() {
+        let ws = tempfile::tempdir().unwrap();
+        let preview = |plan: Value, agent| {
+            query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                agent,
+            )
+        };
+        let mut p = transmission(true);
+        let ok = preview(p.clone(), true).await.unwrap();
+        assert_eq!(ok["removal"]["insertion"], json!(["Rod", "Slider"]));
+        assert_eq!(ok["removal"]["steps"][1]["fixed"], json!(["Driver"]));
+        assert_eq!(ok["removal"]["steps"][1]["removed"], json!(["Slider"]));
+        p["removal"].as_array_mut().unwrap().reverse();
+        let blocked = preview(p, false).await.unwrap();
+        assert!(blocked.get("proposal").is_none());
+        assert_eq!(blocked["removal"]["skipped"], 1);
+        assert_eq!(blocked["removal"]["insertion"], json!([]));
+        let step = &blocked["removal"]["steps"][0];
+        assert_eq!(step["sweep"]["status"], "blocked");
+        assert!(step["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["pair"] == json!(["Rod", "Slider"]) && x["status"] == "overlap"));
+    }
+
+    #[test]
+    fn solid_drive_limits_groups_and_budget() {
+        let gear = transmission(false);
+        let crank = transmission(true);
+        assert!(compile(&gear).is_ok() && compile(&crank).is_ok());
+        for (path, bad) in [
+            ("/motion/drives/0/part", json!("Driver")),
+            ("/motion/drives/0/part", json!("Missing")),
+            ("/motion/drives/0/teeth", json!([1, 0])),
+            ("/motion/drives/0/teeth", json!([1.5, 2])),
+            ("/motion/drives/0/limits", json!([-89, 1])),
+            ("/motion/drives/0/pivot", json!([1001, 0, 0])),
+            ("/motion/joint", Value::Null),
+        ] {
+            let mut p = gear.clone();
+            *p.pointer_mut(path).unwrap() = bad;
+            assert!(compile(&p).is_err(), "{path}");
+        }
+        let mut p = gear;
+        p["parts"][1]["parent"] = json!("Driver");
+        assert!(compile(&p).is_err());
+        for (key, bad) in [
+            ("rod", json!("Slider")),
+            ("radius", json!(24)),
+            ("length", json!(9)),
+            ("direction", json!([1, 0, 1])),
+            ("direction", json!([0, 0, 0])),
+        ] {
+            let mut p = crank.clone();
+            p["motion"]["drives"][0][key] = bad;
+            assert!(compile(&p).is_err());
+        }
+        let mut p = crank;
+        p["motion"]["angle"] = json!(-360);
+        p["motion"]["joint"]["limits"] = json!([-360, 0]);
+        assert!(compile(&p).is_ok());
+        p["motion"]["drives"][0]["limits"] = json!([-19, 0]);
+        assert!(compile(&p).is_err());
+        p["motion"]["drives"][0]["limits"] = json!([-20, 0]);
+        p["parts"].as_array_mut().unwrap().push(json!({"name":"Tip","parent":"Rod","at":[0,0,6],"features":[{"kind":"box","op":"new","at":[0,0,0],"size":[1,1,1]}]}));
+        p["motion"]["steps"] = json!(47);
+        assert!(compile(&p).is_ok());
+        assert!(scripts_for(&p, true).is_err());
+        p["motion"]["steps"] = json!(48);
+        assert!(compile(&p).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SolidCraft and Open CASCADE"]
+    async fn solid_drives_cross_group_collision_and_crank_closure() {
+        let ws = tempfile::tempdir().unwrap();
+        let preview = |plan: Value, agent| {
+            query(
+                ws.path(),
+                serde_json::from_value(json!({"action":"solid","plan":plan})).unwrap(),
+                agent,
+            )
+        };
+        let p = transmission(false);
+        let hit = preview(p.clone(), false).await.unwrap();
+        assert!(hit.get("proposal").is_none());
+        assert_eq!(hit["motion"]["sweep"]["status"], "blocked");
+        let frames = hit["motion"]["frames"].as_array().unwrap();
+        for t in [0., 0.5, 1.] {
+            assert_eq!(
+                frames.iter().find(|x| x["t"] == t).unwrap()["status"],
+                "clear"
+            );
+        }
+        let mid = frames.iter().find(|x| x["t"] == 0.25).unwrap();
+        assert_eq!(mid["outputs"][0]["angle"], -22.5);
+        assert_eq!(mid["pair"], json!(["Driver", "Follower"]));
+        assert!((mid["overlap"].as_f64().unwrap() - 12.84152).abs() < 1e-4);
+        let mut safe = p;
+        safe["parts"][1]["turn"] = json!(0);
+        assert_eq!(preview(safe, true).await.unwrap()["status"], "clear");
+        let crank = preview(transmission(true), true).await.unwrap();
+        assert_eq!(crank["status"], "clear");
+        let frames = crank["motion"]["frames"].as_array().unwrap();
+        assert_eq!(crank["motion"]["sweep"]["checks"], frames.len() * 3);
+        for f in frames {
+            let out = &f["outputs"];
+            let angle = out[0]["angle"].as_f64().unwrap().to_radians();
+            let tip = |axis: usize| out[0]["travel"][axis].as_f64().unwrap();
+            let slide = out[1]["travel"][0].as_f64().unwrap();
+            assert!((tip(1) + 24. * angle.sin()).abs() < 1e-8);
+            assert!((10. + tip(0) + 24. * angle.cos() - 34. - slide).abs() < 1e-8);
+        }
+        assert_eq!(frames.last().unwrap()["outputs"][1]["travel"][0], -20.);
     }
 
     #[test]
