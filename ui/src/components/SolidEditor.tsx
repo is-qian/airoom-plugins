@@ -2,14 +2,17 @@ import {useState} from 'react';
 import {Processes,ProcessReview,type Inspection} from './SolidProcesses';
 import {Mates,SolidSketch} from './SolidSketch';
 import {SolidHardware} from './SolidHardware';
-import {Placement, MotionReview} from './SolidMotion';
+import {Placement, MotionReview, RemovalPlan, RemovalReview} from './SolidMotion';
 import {MassReview,SolidFeatures,type Mass} from './SolidFeatures';
+import {SolidParameters,type ParameterReport} from './SolidParameters';
 import {SolidViewer} from './SolidViewer';
-import {type Plan,type MotionReport,worstFrame,newSketch,solidPlan,solidRequest} from '../solid';
+import {type Plan,type RemovalReport,type MotionReport,worstFrame,newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
+  parameters?:ParameterReport;
   massProperties?:Mass;
   motion?:MotionReport;
+  removal?:RemovalReport;
   process?:Inspection[];
   drawings?:{file:string;part:string;dimensions:number;findings:{kind:string;count:number}[]}[];
   hardware?:{reference:string;size:string;length:number|null;occurrences:string[];quantity:number}[];
@@ -33,11 +36,19 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
   const [future,redo]=useState<string[]>([]);
   const [linked,link]=useState(false);
   const [index,seek]=useState(0);
+  const [stage,setStage]=useState(-1);
   const [view,select]=useState('iso');
   const [busy,wait]=useState(false);
   const [report,show]=useState<Report>();
   const [error,fail]=useState('');
   const [saved,save]=useState('');
+  const active=stage<0?report?.motion:report?.removal?.steps[stage];
+  function inspectMotion(r:Report,i:number){
+    const m=i<0?r.motion:r.removal?.steps[i];
+    setStage(i);
+    seek(m?.failed?worstFrame(m):0);
+    if((m||r.fixedMeshes)&&r.meshes)select('orbit');
+  }
   const plan=solidPlan(text);
   const req=solidRequest(text,linked,path,revision);
   const update=(v:string)=>{setText(v);fail('');save('');show(undefined)};
@@ -67,9 +78,15 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
     try{
       if(action==='solid_example')write(await query({action,index}));
       else if(action==='solid' && req){
+        const {plan,...context}=req;
+        if(plan.parameters||plan.enclosure?.formulas||plan.parts.some(p=>p.formulas||p.features.some(f=>f.formulas))){
+          const fresh=await query<{plan:Plan}>({...context,action:'solid_resolve',plan});
+          if(JSON.stringify(plan)!==JSON.stringify(fresh.plan))write(fresh.plan);
+          req.plan=fresh.plan;
+        }
         const r=await query<Report>(req);
-        seek(r.motion?.failed?worstFrame(r.motion):0);
-        if((r.motion||r.fixedMeshes) && r.meshes)select('orbit');
+        const blocked=r.removal?.steps.findIndex(s=>s.sweep?.status!=='clear')??-1;
+        inspectMotion(r,blocked>=0?blocked:r.motion||!r.removal?-1:0);
         show(r);
       }
       else if(report?.proposal){
@@ -92,7 +109,10 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
       {!report?.proposal && <>
         <div className="flex flex-wrap gap-2 items-center">
           <button className={button} onClick={()=>void run('solid_example')}>{zh?'载入底板与阶梯销示例':'Load plate and pin example'}</button>
+          <button className={button} onClick={()=>void run('solid_example',6)}>{zh?'参数化定位板示例':'Parametric plate example'}</button>
           <button className={button} onClick={()=>void run('solid_example',3)}>{zh?'载入摆臂干涉示例':'Load arm collision example'}</button>
+          <button className={button} onClick={()=>void run('solid_example',4)}>{zh?'齿轮比联动示例':'Geared arms example'}</button>
+          <button className={button} onClick={()=>void run('solid_example',5)}>{zh?'曲柄滑块示例':'Slider-crank example'}</button>
           {!text.trim() && <>
             <button className={button} onClick={()=>write(newSketch('extrude'))}>{zh?'新建拉伸草图':'New extruded sketch'}</button>
             <button className={button} onClick={()=>write(newSketch('revolve'))}>{zh?'新建旋转草图':'New revolved sketch'}</button>
@@ -120,6 +140,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         </div>}
         {linked && <p className="break-all text-slate-400">{path} · {revision?.slice(0,10)}<br/>{zh?'板框左上角底面为原点，向右 +X、向下 −Y、向上 +Z。':'Origin at bottom of top-left corner. Right +X, down −Y, up +Z.'}</p>}
         {plan && <div className="space-y-2">
+          <SolidParameters {...{plan,zh,write,query}} path={linked?path:undefined} revision={linked?revision:undefined}/>
           <label className="flex items-center gap-2">{zh?'最小间隙 (mm)':'Minimum gap (mm)'}
             <input className={field+' max-w-20'} type="number" defaultValue={plan.clearance??0} key={plan.clearance} step="any" min="0" max="20"
               onBlur={e=>{if(!Number.isFinite(e.target.valueAsNumber)){e.target.value=String(plan.clearance??0);return}if(e.target.valueAsNumber!==(plan.clearance??0))write({...plan,clearance:e.target.valueAsNumber})}}/>
@@ -128,13 +149,14 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
             {[zh?'相对位置':'Relative pose','X','Y','Z','Z°'].map(k=><span className="text-slate-400" key={k}>{k}</span>)}
             {plan.parts.map((p,i)=><div className="contents" key={i}>
               <strong className="break-all">{p.name}{p.parent && <small className="block text-slate-400">↳ {p.parent}</small>}</strong>
-              {p.mate?<span className="col-span-4 text-teal-300">{zh?'由约束定位':'Positioned by mate'}</span>:[...p.at,p.turn??0].map((v,j)=><input className={field} type="number" step="any" aria-label={p.name+' '+['X','Y','Z','Z°'][j]} key={j+'-'+v} defaultValue={v}
+              {p.mate?<span className="col-span-4 text-teal-300">{zh?'由约束定位':'Positioned by mate'}</span>:[...p.at,p.turn??0].map((v,j)=><input className={field} type="number" step="any" disabled={!!p.formulas?.['at.'+j]} title={p.formulas?.['at.'+j]} aria-label={p.name+' '+['X','Y','Z','Z°'][j]} key={j+'-'+v} defaultValue={v}
                 onBlur={e=>{const n=e.target.valueAsNumber;if(!Number.isFinite(n)){e.target.value=String(v);return}if(n===v)return;
                   if(j===3)p.turn=n;else p.at[j]=n;write(plan)}}/>)}
             </div>)}
           </div>
-          <SolidFeatures {...{plan,zh,write,query}}/>
+          <SolidFeatures {...{plan,zh,write,query}} path={linked?path:undefined} revision={linked?revision:undefined}/>
           <Placement {...{plan,write,zh}}/>
+          <RemovalPlan {...{plan,write,zh}}/>
           <Processes {...{plan,write,zh}}/>
           <Mates {...{plan,write,zh}}/>
           <SolidSketch {...{plan,write,zh}}/>
@@ -155,14 +177,20 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         </div>
         {views.length>1 && <div className="flex flex-wrap gap-1">{views.map(k=>
           <button key={k} aria-pressed={k===current} className={button+(k===current?' bg-teal-900 text-teal-100':'')} onClick={()=>select(k)}>{angles[k]}</button>)}</div>}
-        {current==='orbit' && report.meshes?<SolidViewer massCenter={report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={report.motion} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='orbit' && report.meshes?<SolidViewer key={stage} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
         {current==='orbit' && report.board && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
-        {report.motion && <MotionReview motion={report.motion} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
+        {report.removal && <RemovalReview report={report.removal} selected={stage} select={i=>inspectMotion(report,i)} zh={zh} hasMotion={!!report.motion}/>}
+        {active && <MotionReview motion={active} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
         {report.parts.map((p,i)=><div key={p.file} className="flex justify-between flex-wrap gap-1">
           <span>{p.name} · {p.file}.sc</span>
           <span>{p.bounds.slice(3).map((v,i)=>fmt(v-p.bounds[i])).join(' × ')} mm · {fmt(p.volume)} mm³</span>
           {plan?.parts[i]?.mate && p.relative && <span className="w-full text-teal-300">{zh?'相对位置':'Relative pose'} · {p.relative.at.map(fmt).join(', ')} mm · {fmt(p.relative.turn)}°</span>}
         </div>)}
+        {report.parameters&&<div className="rounded bg-slate-950 p-2">
+          <strong className="text-teal-300">{zh?'重建参数':'Build parameters'}</strong>
+          <p className="break-all">{Object.entries(report.parameters.values).map(([k,v])=>k+' = '+fmt(v)).join(' · ')}</p>
+          {!!report.parameters.suppressed.length&&<p className="text-amber-300">{zh?'已抑制':'Suppressed'} · {report.parameters.suppressed.join(', ')}</p>}
+        </div>}
         {report.massProperties&&<MassReview zh={zh} mass={report.massProperties}/>}
         {report.hardware && <div className="rounded border border-slate-700 p-2">
           <strong>{zh?'紧固件清单':'Fastener BOM'}</strong>
@@ -188,7 +216,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           {!!report.coverage.missing.length && <p className="text-rose-300">{zh?'缺模型':'Missing models'} · {report.coverage.missing.join(', ')}</p>}
         </div>}
         {!!report.checks.length && <table className="w-full text-xs text-right">
-          <thead className="text-slate-400"><tr><th className="text-left">{report.motion?(zh?'初始位置':'Initial pose'):(zh?'检查对象':'Pair')}</th><th>{zh?'间隙 / 下限 mm':'Gap / min mm'}</th><th>{zh?'重叠 mm³':'Overlap mm³'}</th><th>{zh?'结果':'Result'}</th></tr></thead>
+          <thead className="text-slate-400"><tr><th className="text-left">{active?(zh?'初始位置':'Initial pose'):(zh?'检查对象':'Pair')}</th><th>{zh?'间隙 / 下限 mm':'Gap / min mm'}</th><th>{zh?'重叠 mm³':'Overlap mm³'}</th><th>{zh?'结果':'Result'}</th></tr></thead>
           <tbody>{report.checks.map(c=><tr className="border-t border-slate-700" key={c.pair.join('/')}>
             <td className="text-left py-1.5 break-all">{c.pair.join(' / ')}
               {c.contactArea!==undefined && <small className="block">{zh?'贴合面积':'Contact'} · {fmt(c.contactArea)} mm²</small>}</td><td>{fmt(c.gap)} / {fmt(c.minimum)}</td><td>{fmt(c.overlap)}</td>

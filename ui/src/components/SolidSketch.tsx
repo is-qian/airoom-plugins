@@ -17,10 +17,11 @@ function NumberField({value,label,change}:{value:number;label:string;change:(v:n
 
 export function SolidSketch({plan,write,zh}:Props) {
   const [choice,choose]=useState('');
-  const profiles=plan.parts.flatMap((part,p)=>part.features.flatMap((f,i)=>profile(f)?
+  const profiles=plan.parts.flatMap((part,p)=>part.features.flatMap((f,i)=>profile(f)&&!f.suppressed?
     [{id:p+'-'+i,part,f,i}]:[]));
   const active=profiles.find(x=>x.id===choice)??profiles[0];
   if(!active)return null;
+  const linked=Object.keys(active.f.formulas??{}).some(k=>k.startsWith('points.'));
   return <div className="space-y-2 rounded-lg bg-slate-950 p-2 border border-slate-700">
     <div className="flex gap-2 items-center">
       <strong className="shrink-0 text-teal-300">{zh?'草图 · mm':'Sketch · mm'}</strong>
@@ -28,7 +29,10 @@ export function SolidSketch({plan,write,zh}:Props) {
         {profiles.map(({id,part,f,i})=><option key={id} value={id}>{part.name} · #{i+1} · {f.kind==='extrude'?(zh?'拉伸 XY':'Extrude XY'):(zh?'旋转 RZ':'Revolve RZ')}</option>)}
       </select>
     </div>
-    <Canvas key={active.id+active.f.kind} f={active.f} zh={zh} commit={f=>{active.part.features[active.i]=f;write(plan)}}/>
+    {linked&&<p className="text-teal-300">{zh?'顶点由公式控制，请在全局参数中修改。':'Edit formula-driven points under Parameters.'}</p>}
+    <fieldset disabled={linked} className="space-y-2 border-0 p-0 min-w-0">
+      <Canvas key={active.id+active.f.kind+linked} f={active.f} zh={zh} commit={f=>{active.part.features[active.i]=f;write(plan)}}/>
+    </fieldset>
   </div>;
 }
 
@@ -131,7 +135,7 @@ function Canvas({f,zh,commit}:{f:Profile; zh:boolean; commit:(v:Profile)=>void})
             onClick={()=>apply(setDimension(f,i,key,d?.[key]===undefined?delta:undefined))}>
             {d?.[key]!==undefined?(zh?'解锁':'Free'):(zh?'锁定':'Lock')}</button>
         </div>})}
-      {!lathe && Number.isFinite(f.height) && <NumberField label={zh?'拉伸高度':'Height'} value={f.height!} change={height=>apply({...f,height})}/>}
+      {!lathe && !f.formulas?.height && Number.isFinite(f.height) && <NumberField label={zh?'拉伸高度':'Height'} value={f.height!} change={height=>apply({...f,height})}/>}
     </div>
     <div className="flex items-end gap-2">
       <NumberField label={zh?'相切半径 mm':'Tangent radius mm'} value={d?.radius??0} change={r=>apply(setCorner(f,i,'radius',r||undefined))}/>
@@ -148,7 +152,7 @@ function Canvas({f,zh,commit}:{f:Profile; zh:boolean; commit:(v:Profile)=>void})
 }
 
 function axes(p:Piece) {
-  return p.features.flatMap((f,i)=>['cylinder','revolve','fastener'].includes(f.kind)?[i+1]:[]);
+  return p.features.flatMap((f,i)=>!f.suppressed&&['cylinder','revolve','fastener'].includes(f.kind)?[i+1]:[]);
 }
 
 export function Mates({plan,write,zh}:Props) {
@@ -166,9 +170,10 @@ export function Mates({plan,write,zh}:Props) {
     return <div className="rounded border border-slate-700 p-2 space-y-2" key={i}>
       <div className="flex gap-2 justify-between items-center">
         <strong className="break-all">{parent.name} → {p.name}</strong>
-        <button className={btn} onClick={()=>change(m?undefined:{plane:'bottom',angle:p.turn??0,distance:0,axes:a.length&&b.length?[a[0],b[0]]:undefined})}>
+        <button className={btn} disabled={!!Object.keys(p.formulas??{}).length} onClick={()=>change(m?undefined:{plane:'bottom',angle:p.turn??0,distance:0,axes:a.length&&b.length?[a[0],b[0]]:undefined})}>
           {m?(zh?'解除并归零':'Detach and reset'):(zh?'改用装配约束':'Use mate')}</button>
       </div>
+      {!!Object.keys(p.formulas??{}).length&&<p className="text-amber-300">{zh?'切换定位方式前，请先解除零件原点的尺寸关联。':'Unlink origin dimensions before changing placement mode.'}</p>}
       {m && <>
         <select className={field} aria-label={zh?'同轴基准':'Axis references'} value={m.axes?.join('/')??''}
           onChange={e=>change({...m,axes:e.target.value?e.target.value.split('/').map(Number) as [number,number]:undefined})}>
