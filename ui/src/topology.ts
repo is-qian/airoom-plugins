@@ -3,7 +3,7 @@ import type {Plan} from './solid';
 type Point=[number,number,number];
 export type Topology={
   positions:Point[];
-  faces:{name:string;surface:{type:string};triangles:Point[]}[];
+  faces:{name:string;surface:NativeSurface;triangles:Point[]}[];
   edges:{name:string;curve:{type:string};path:number[];bounds:{between?:number[]}}[];
 };
 export type Operation='shell'|'offset_face'|'fillet'|'chamfer';
@@ -82,4 +82,38 @@ export function suppressionBlock(plan:Plan,part:number,i:number){
     if(p.mate?.axes?.[1]===i+1||plan.parts.some(c=>c.parent===p.name&&c.mate?.axes?.[0]===i+1))return 'mate';
     if(p.features.slice(i+1).some(other=>picks(other)&&!other.suppressed))return 'downstream';
   }
+}
+
+export type NativeSurface={type:string;normal?:Point;point?:Point;axis?:Point;origin?:Point;radius?:number};
+
+function vector(p?:Point):p is Point{
+  return Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
+}
+
+export function datum(s?:NativeSurface){
+  if(!s)return;
+  const plane=s.type==='plane';
+  const d=plane?s.normal:s.axis,p=plane?s.point:s.origin;
+  if(!vector(d)||!vector(p))return;
+  const size=Math.hypot(...d);
+  if(!Number.isFinite(size)||size<1e-12)return;
+  const dir=d.map(x=>x/size);
+  if(plane)return {kind:'plane',dir,p} as const;
+  if(s.type==='cylinder'&&typeof s.radius==='number'&&s.radius>0&&Number.isFinite(2*s.radius))
+    return {kind:'axis',dir,p,diameter:2*s.radius} as const;
+}
+
+const dot=(a:number[],b:number[])=>a.reduce((sum,x,i)=>sum+x*b[i],0);
+const cross=([x,y,z]:number[],[i,j,k]:number[])=>[y*k-z*j,z*i-x*k,x*j-y*i];
+
+export function measureFaces(first?:NativeSurface,second?:NativeSurface){
+  const a=datum(first),b=datum(second);
+  if(!a||!b||a.kind!==b.kind)return;
+  const sin=Math.hypot(...cross(a.dir,b.dir));
+  const angle=Math.atan2(sin,Math.abs(dot(a.dir,b.dir)))*180/Math.PI;
+  const parallel=sin<=1e-9;
+  const delta=a.p.map((x,i)=>x-b.p[i]);
+  const gap=a.kind==='plane'?Math.abs(dot(delta,a.dir)):Math.hypot(...cross(delta,a.dir));
+  if(!Number.isFinite(gap))return;
+  return {kind:a.kind,angle,parallel,gap:parallel?gap:undefined};
 }
