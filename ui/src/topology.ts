@@ -13,8 +13,8 @@ export const materials:Record<string,string>={
   'Cast Iron':'铸铁','ABS Plastic':'ABS 塑料',PLA:'PLA',Nylon:'尼龙',Polycarbonate:'聚碳酸酯',Oak:'橡木',Glass:'玻璃'
 };
 
-export function topologyPlan(p:Plan['parts'][number]) {
-  return {parts:[{name:p.name,at:[0,0,0],features:p.features}]};
+export function topologyPlan(p:Plan['parts'][number],parameters?:Plan['parameters']) {
+  return {...(parameters?{parameters}:{}),parts:[{name:p.name,at:[0,0,0],features:p.features}]};
 }
 
 export function removable(plan:Plan,part:number,index:number){
@@ -39,4 +39,40 @@ export function selectedFeature(data:Topology,op:Operation,index:number,value:nu
   const point=curve.type==='line'?a.map((x,k)=>(x+b[k])/2):path.length>2?data.positions[path[Math.floor(path.length/2)]]:undefined;
   if(!point?.every(n=>Number.isFinite(n)&&Math.abs(n)<=1000))return;
   return {kind:op,edges:[point],targets:[edge.name],...(op==='fillet'?{radius:value}:{distance:value})};
+}
+
+const picks=(f:{kind:string})=>['offset_face','fillet','chamfer'].includes(f.kind);
+
+export function canMove(plan:Plan,part:number,from:number,to:number){
+  const fs=plan.parts[part]?.features;
+  return !!fs && Number.isInteger(from)&&Number.isInteger(to)&&from!==to&&from>0&&to>0&&
+    from<fs.length&&to<fs.length&&!fs.slice(Math.min(from,to)).some(picks);
+}
+
+export function moveFeature(plan:Plan,part:number,from:number,to:number):Plan|undefined{
+  if(!canMove(plan,part,from,to))return;
+  const next=structuredClone(plan);
+  const p=next.parts[part];
+  const order=p.features.map((_,i)=>i+1);
+  order.splice(to,0,...order.splice(from,1));
+  p.features.splice(to,0,...p.features.splice(from,1));
+  for(const piece of next.parts){
+    const axes=piece.mate?.axes;
+    if(!axes)continue;
+    if(piece===p)axes[1]=order.indexOf(axes[1])+1;
+    if(piece.parent===p.name)axes[0]=order.indexOf(axes[0])+1;
+    if(axes.includes(0))return;
+  }
+  return next;
+}
+
+export function suppressionBlock(plan:Plan,part:number,i:number){
+  const p=plan.parts[part],f=p?.features[i];
+  if(!f||i===0||f.kind==='fastener')return 'base';
+  if(f.suppressed){
+    if(picks(f)&&p.features.slice(0,i).some(other=>other.suppressed))return 'upstream';
+  }else{
+    if(p.mate?.axes?.[1]===i+1||plan.parts.some(c=>c.parent===p.name&&c.mate?.axes?.[0]===i+1))return 'mate';
+    if(p.features.slice(i+1).some(other=>picks(other)&&!other.suppressed))return 'downstream';
+  }
 }

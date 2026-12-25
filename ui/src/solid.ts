@@ -1,6 +1,6 @@
 export type XY = [number, number];
 export type Dimension = {edge:number; dx?:number; dy?:number; angle?:number; radius?:number};
-export type Profile = {kind:'extrude'|'revolve'; points:XY[]; dimensions?:Dimension[]; height?:number};
+export type Profile = Feature & {kind:'extrude'|'revolve'; points:XY[]; dimensions?:Dimension[]; height?:number};
 type Range=[number,number];
 export type Fit={bore:Range;shaft:Range;required:Range;source:string};
 export type Mate = {fit?:Fit;contact?:boolean; axes?:[number,number]; plane:'bottom'|'top'|'above'|'below'; distance:number; angle:number};
@@ -12,8 +12,12 @@ type Vec=[number,number,number];
 export type Joint={kind:'hinge'|'slider';limits:Range};
 type Sweep={status:'clear'|'blocked'|'unresolved';checks:number;added:number;covered:number;blocked:number;
   unresolved:{start:number;end:number;reason:'budget'|'depth'}[];marginBound:number|null};
-export type Motion={adaptive?:boolean;joint?:Joint;part:string;pivot:Vec;axis:Vec;travel:Vec;angle:number;steps:number};
-export type MotionReport={sweep?:Sweep;spec:Motion;moving:string[];failed:number;frames:{
+export type Drive={kind:'gear';part:string;pivot:Vec;teeth:Range;limits:Range}|
+  {kind:'crank';rod:string;slider:string;direction:Vec;radius:number;length:number;limits:Range};
+export type Motion={drives?:Drive[];adaptive?:boolean;joint?:Joint;part:string;pivot:Vec;axis:Vec;travel:Vec;angle:number;steps:number};
+export type RemovalReport={steps:(MotionReport&{direction:string;distance:number;removed:string[]})[];checks:number;skipped:number;insertion:string[]};
+export type MotionReport={removed?:string[];groups?:{part:string;pivot:Vec;members:string[]}[];sweep?:Sweep;spec:Motion;moving:string[];failed:number;frames:{
+  outputs?:{part:string;angle:number;travel:Vec}[];
   step:number;t?:number;angle:number;status:'clear'|'gap'|'overlap';pair:string[];gap:number;minimum:number;overlap:number;violations:number;
 }[]};
 export function progress(m:MotionReport,index:number) {
@@ -26,7 +30,27 @@ export function worstFrame(m:MotionReport) {
     (b.overlap===a.overlap && b.gap-b.minimum<a.gap-a.minimum)?b:a).step;
 }
 
+export function motionPose(m:MotionReport,index:number,name:string) {
+  const frame=m.frames[index];
+  if(!frame||!m.moving.includes(name))return;
+  const group=m.groups?.find(g=>g.members.includes(name));
+  if(m.groups&&!group)return;
+  if(group&&group.part!==m.spec.part){
+    const out=frame.outputs?.find(o=>o.part===group.part);
+    return out && {pivot:group.pivot,angle:out.angle,travel:out.travel};
+  }
+  return {pivot:m.spec.pivot,angle:frame.angle,travel:m.spec.travel.map(v=>v*progress(m,index)) as Vec};
+}
+
+function validDrive(d:Drive) {
+  const vector=(v:number[],n:number)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
+  return d&&vector(d.limits,2)&&(d.kind==='gear'?
+    typeof d.part==='string'&&vector(d.pivot,3)&&vector(d.teeth,2)&&d.teeth.every(Number.isInteger):
+    d.kind==='crank'&&typeof d.rod==='string'&&typeof d.slider==='string'&&vector(d.direction,3)
+      &&Number.isFinite(d.radius)&&Number.isFinite(d.length));
+}
 function validMotion(m:Motion) {
+  if(m?.drives!==undefined&&(!Array.isArray(m.drives)||m.drives.length>7||!m.drives.every(validDrive)))return false;
   const j=m?.joint;
   if(j!==undefined && (!j || !['hinge','slider'].includes(j.kind) || !Array.isArray(j.limits)
     || j.limits.length!==2 || !j.limits.every(Number.isFinite)))return false;
@@ -34,9 +58,11 @@ function validMotion(m:Motion) {
   return typeof m?.part==='string' && Number.isFinite(m.angle) && Number.isInteger(m.steps)
     && [m.pivot,m.axis,m.travel].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite));
 }
-export type Piece = {material?:string;tilt?:[number,number];process?:Process;name:string; parent?:string; features:{kind:string}[]} &
+export type Formulas = {formulas?:Record<string,string>};
+export type Feature = Formulas & {kind:string;suppressed?:boolean};
+export type Piece = Formulas & {material?:string;tilt?:[number,number];process?:Process;name:string; parent?:string; features:Feature[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
-export type Plan = {enclosure?:Record<string,unknown>;motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
+export type Plan = {parameters?:Record<string,string>;removal?:{part:string;direction:string}[];enclosure?:Record<string,unknown>&Formulas;motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
 
 function validMate(m:Mate) {
   if(m?.fit!==undefined){
@@ -60,16 +86,22 @@ export function profile(f:{kind:string}): f is Profile {
 export function solidPlan(text:string):Plan|undefined {
   try {
     const p=JSON.parse(text);
+    const expressions=(v:unknown)=>v===undefined||!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(e=>typeof e==='string');
+    if(!expressions(p?.parameters)||!expressions(p?.enclosure?.formulas))return;
+    if (p?.removal!==undefined&&(!Array.isArray(p.removal)||p.removal.length>8||
+      !p.removal.every((s:unknown)=>typeof (s as {part?:unknown})?.part==='string'&&
+        ['+X','-X','+Y','-Y','+Z','-Z'].includes((s as {direction:string}).direction))))return;
     if (p?.enclosure!==undefined && (!p.enclosure || typeof p.enclosure!=='object' || Array.isArray(p.enclosure)))return;
     if ((p?.motion!==undefined&&!validMotion(p.motion)) || (p?.drawings!==undefined&&typeof p.drawings!=='boolean') || !Array.isArray(p?.parts) || p.parts.length<1 || p.parts.length>8 ||
         (p.clearance!==undefined && !Number.isFinite(p.clearance))) return;
     for(const part of p.parts) {
+      if(!expressions(part?.formulas))return;
       if(typeof part?.name!=='string' || (part.material!==undefined&&typeof part.material!=='string') || (part.tilt!==undefined && (part.mate || !Array.isArray(part.tilt) || part.tilt.length!==2 || !part.tilt.every(Number.isFinite))) || (part.process!==undefined && !validProcess(part.process)) || (part.mate!==undefined
           ? (!validMate(part.mate) || !part.parent || part.at!==undefined || part.turn!==undefined)
           : (!Array.isArray(part.at) || part.at.length!==3 || !part.at.every(Number.isFinite) ||
             (part.turn!==undefined && !Number.isFinite(part.turn)))) ||
           (part.parent!==undefined && typeof part.parent!=='string') ||
-          !Array.isArray(part.features) || part.features.length>24 || !part.features.every((f:unknown)=>typeof (f as {kind?:unknown})?.kind==='string'))return;
+          !Array.isArray(part.features) || part.features.length>24 || !part.features.every((f:Feature)=>typeof f?.kind==='string'&&expressions(f.formulas)&&(f.suppressed===undefined||typeof f.suppressed==='boolean')))return;
     }
     return p;
   }catch{return;}

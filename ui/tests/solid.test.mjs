@@ -158,3 +158,34 @@ test('motion playback uses normalized adaptive time and keeps legacy spacing',()
   assert.equal(progress(m,4),1);
   assert.equal(progress({spec:m.spec,frames:[{step:0},{step:1}]},1),.5);
 });
+
+import {motionPose} from '../src/solid.ts';
+
+test('drive controls validate vectors, limits, tooth pairs and extraction steps',()=>{
+  const plan=newSketch('extrude');
+  const gear={kind:'gear',part:'Output',pivot:[10,0,0],teeth:[12,24],limits:[-45,0]};
+  const crank={kind:'crank',rod:'Rod',slider:'Slide',direction:[1,0,0],radius:10,length:30,limits:[-20,0]};
+  const m={part:'Part1',axis:[0,0,1],pivot:[0,0,0],travel:[0,0,0],angle:90,steps:2,
+    joint:{kind:'hinge',limits:[0,90]}};
+  const parse=(drives,removal)=>solidPlan(JSON.stringify({...plan,motion:{...m,drives},removal}));
+  assert.deepEqual(parse([gear,crank]).motion.drives,[gear,crank]);
+  for(const bad of [null,{},[null],[{...gear,teeth:[0.5,1]}],[{...gear,limits:[]}],
+    [{...crank,direction:[1,0]}],[{...crank,radius:'one'}]])assert.equal(parse(bad),undefined);
+  const removal=[{part:'Output',direction:'-Z'}];
+  assert.deepEqual(parse([gear],removal).removal,removal);
+  for(const bad of [null,{},[null],[{part:'Output',direction:'Z'}],[{direction:'+Y'}]])
+    assert.equal(parse([],bad),undefined);
+});
+
+test('playback uses checked poses of independent subtrees without scaling outputs twice',()=>{
+  const m={spec:{part:'Arm',pivot:[0,0,0],travel:[8,0,0],steps:2},
+    moving:['Arm','Rod','Child'],groups:[{part:'Arm',members:['Arm']},{part:'Rod',pivot:[10,0,0],members:['Rod','Child']}],
+    frames:[{angle:45,t:.25,outputs:[{part:'Rod',angle:-22.5,travel:[1,2,3]}]}]};
+  assert.deepEqual(motionPose(m,0,'Arm'),{pivot:[0,0,0],angle:45,travel:[2,0,0]});
+  assert.deepEqual(motionPose(m,0,'Child'),{pivot:[10,0,0],angle:-22.5,travel:[1,2,3]});
+  assert.equal(motionPose(m,0,'Base'),undefined);
+  m.frames[0].outputs=[];
+  assert.equal(motionPose(m,0,'Rod'),undefined);
+  delete m.groups;
+  assert.deepEqual(motionPose(m,0,'Child'),motionPose(m,0,'Arm'));
+});
