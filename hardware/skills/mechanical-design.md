@@ -21,6 +21,8 @@ description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装
 - 联查 PCBA 时先 inspect，solid 请求同时带 path 和 revision，提醒用户勾选联查同一 PCB。以板框左上角底面为原点，向右 +X，向下 −Y，向上 +Z。检查 coverage.missing、各对 gap 和 minimum、干涉体积 overlap。披露未建模部件。不得通过取消联查、调低间隙或忽略缺失模型宣称满足装配要求。
 - 用 solid_example 的 index 4 或 5 获取齿轮比双摆臂或对心曲柄滑块示例。motion.joint 选 hinge，drives 中每组使用独立子树。gear 的 teeth 依次为主动与从动齿数，平行轴反向旋转。crank 从完全伸出起算，direction 垂直转轴，length 大于 radius，回缩为负。核对孔位、转轴、限位和初始相位，不能把运动参数当成已验证的啮合或销轴配合。
 - 要求覆盖运动区间时使用 adaptive:true。检查 frames[].outputs、failed 和 sweep.unresolved，报告超限与未核实区间。拆卸时在 plan.removal 依次指定 part 和 direction（±X、±Y、±Z）。逐件直线移出，子件留在原位。核实 removal.steps、skipped 和逆向装入顺序 insertion。另列线缆、工具、紧固件和实体缺失等未验证项。
+- 用 solid_example 的 index 9 复现固定线缆与滑块检查。plan.cables 最多 4 根，每根 points 为 2–12 个装配 XYZ 点。按实际数据填写外径 diameter、中心线半径 radius、规格下限 minRadius、两端总预留 allowance 和可选的可用长度 available。全部使用 mm。可用 formulas 关联 points.0.2 等尺寸。
+- 核对 cables[].length、required、spare、issues 和 Cable#序号 的静态、运动及拆卸结果。未提供 available 时说明余量未知。每根线缆单独导出 STEP。固定走线不覆盖软线随动、端子、预留段几何及线缆质量。
 - 说明 assembly.step 仅含机械零件。核实基准、方向、材料配合、运动轨迹和实物试装，分开报告已测量结果和工程判断。
 
 ## PCB 外壳流程
