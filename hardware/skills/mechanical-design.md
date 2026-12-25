@@ -9,6 +9,8 @@ description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装
 - 明确外观意图、固定尺寸、可调尺寸、材料、工艺和装配顺序。把未提供的公差、打印收缩、刀具半径和紧固件空间列为待确认项。
 - 用 hardware_query 的 solid_example 获取底板与阶梯销示例。用 solid 提交 plan，检查通过后给用户完整的 plan JSON，供粘贴到「SolidCraft · 零件与装配」。不代为保存，不传原生指令或文件路径作为特征。
 - plan 含 clearance 和按父级在前排序的 parts。每件指定 name、相对父级原点的 at、可选 parent、绕局部 Z 的 turn 角度和 features。首个建实体的 op 为 new，其后为 join 或 cut。支持 box、cylinder、extrude、revolve、fillet、chamfer、offset_face。旋转截面坐标为半径和高度，拉伸草图在 XY 面。尺寸用 mm，角度用度。
+- 散热托盘用 solid_example 的 index 7。shell 从选定的 face 向内抽壳。rib 沿 XY 直线向 +Z 加筋。grid、circular、mirror 用 seed 引用较早的圆柱切孔或凸台，从 1 起算并保留抑制项序号。重排时维护 seed 和装配基准。数量含源特征，逐组核对 patterns 的 verified、expected 和 missing 坐标。未核实圆柱面时先查几何，另查孔深和贯通要求。
+- index 8 展示同轴双圆 loft 和沿 XZ 圆弧的圆截面 sweep。直径与弯曲半径可关联全局参数，弯曲半径须大于截面半径。示例为实心件，不能当作已贯通的管路。
 - 参数化零件可从 solid_example 的 index 6 开始。parameters 给出命名算式字符串，零件、特征或联查外壳用 formulas 绑定已有数值，例如 {"size.0":"Length","size.2":"Wall * 2"}。联查时传 path 和 revision，可引用 PCB_X、PCB_Y、PCB_T 三个只读跨度和板厚变量，板内 Y 为负。先用 solid_resolve 核对参数和尺寸，再用 solid 复核实际几何与干涉。
 - 调整特征顺序时同步维护父子件 mate.axes，从 1 编号并计入 suppressed 特征。复核报告中的 parameters.suppressed，明确省略了哪些操作。不能通过抑制设计要求中的特征规避检查。交付完整 assembly.json 计划，保留公式与源特征。剖切和两点测量仅供目视复核。
 - offset_face 用面板选得的原生 face 和带符号的 distance，正值向外。保留 fillet 和 chamfer 的 edges 及已有 targets。几何更改导致选边失效时，请用户在特征树重新选边，不猜名称、不移除校验字段。修改后重查装配。
