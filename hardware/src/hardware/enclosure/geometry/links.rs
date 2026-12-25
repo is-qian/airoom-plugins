@@ -165,11 +165,11 @@ impl Plan {
             }
             ports.push(record);
         }
-        Ok((
-            shapes,
-            issues.into_iter().collect(),
-            json!({"mounts":mounts,"ports":ports}),
-        ))
+        let mut links = json!({"mounts":mounts,"ports":ports});
+        if let Some(screw) = &resolved.screw {
+            links["screws"] = screw.check(&resolved, b, &shapes, &mut issues)?;
+        }
+        Ok((shapes, issues.into_iter().collect(), links))
     }
 }
 

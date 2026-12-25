@@ -111,6 +111,10 @@ pub async fn run(root: PathBuf, d: Design, req: Request, agent: bool) -> Result<
     let mut response = json!({"path":req.path,"revision":d.revision,"board":facts,"plan":plan,"issues":issues,"links":links,
         "cad":cad.is_some(),"scope":"Estimated envelopes only. Confirm heights, fasteners, mating and print tolerances."});
     let detailed = plan.solid_check || plan.motion.is_some();
+    let options = json!({
+        "pcba":detailed, "board":facts.size, "motion":plan.motion,
+        "screw":plan.screw, "closed":plan.lid_screws, "mounts":links["screws"]
+    });
     if (detailed || plan.timeline || plan.snaps) && cad.is_none() {
         return Err(invalid("These features require CAD runtime"));
     }
@@ -132,16 +136,16 @@ pub async fn run(root: PathBuf, d: Design, req: Request, agent: bool) -> Result<
         )
         .await?;
         fs::write(dir.join("geometry.json"), serde_json::to_vec(&shapes)?)?;
-        fs::write(
-            dir.join("options.json"),
-            serde_json::to_vec(&json!({"pcba":true,"board":facts.size,"motion":plan.motion}))?,
-        )?;
+        fs::write(dir.join("options.json"), serde_json::to_vec(&options)?)?;
         export(dir, cad.clone().unwrap()).await?;
         let report: Value = serde_json::from_str(&project::read(&dir.join("interference.json"))?)?;
         for key in report["conflicts"]
             .as_array()
             .ok_or_else(|| invalid("Missing collision results"))?
         {
+            let key = key
+                .as_str()
+                .ok_or_else(|| invalid("Invalid collision pair"))?;
             response["issues"]
                 .as_array_mut()
                 .unwrap()
@@ -199,7 +203,7 @@ pub async fn run(root: PathBuf, d: Design, req: Request, agent: bool) -> Result<
         } else {
             fs::write(
                 scratch.path().join("options.json"),
-                br#"{"pcba":false,"motion":null}"#,
+                serde_json::to_vec(&options)?,
             )?;
             fs::copy(
                 dir.join("geometry.json"),

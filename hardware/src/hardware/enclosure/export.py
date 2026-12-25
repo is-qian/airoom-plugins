@@ -172,6 +172,43 @@ if options["pcba"]:
     for name, body in bodies.items():
         checks["pcba/" + name] = interference(assembly, body)
     bodies["pcba"] = assembly
+
+def screw_checks(screw):
+    top = Bnd_Box()
+    for body in bodies.values():
+        BRepBndLib.AddOptimal_s(body, top)
+    above = top.CornerMax().Z() + 1
+    closed = options["closed"]
+    for mount in options["mounts"]:
+        x, y, _ = mount["hole"]
+        seat = mount["grip"]
+        head = seat + screw["headHeight"]
+        shoulder = head + screw["reach"]
+        key = "screw#" + str(mount["index"]) + "/"
+
+        def probe(name, diameter, start, end, targets):
+            if end <= start:
+                return
+            axis = gp_Ax2(gp_Pnt(x, -y, start), gp_Dir(0, 0, 1))
+            solid = BRepPrimAPI_MakeCylinder(axis, diameter / 2, end - start).Shape()
+            for part in targets:
+                checks[key + name + "/" + part] = interference(solid, bodies[part])
+
+        # The only intended overlap is the shank below Z=0 in its own blind pilot.
+        probe("shank", screw["diameter"], 0, seat, bodies)
+        if "pcba" in bodies:
+            probe("tip", screw["diameter"], -mount["penetration"][1], 0, ["pcba"])
+        if not closed:
+            probe("seated", screw["headDiameter"], seat, head, ["lid"])
+        installed = [part for part in bodies if closed or part != "lid"]
+        probe("head", screw["headDiameter"], seat, max(above, head), installed)
+        probe("driver", screw["driverDiameter"], head, shoulder, installed)
+        probe("handle", screw["handleDiameter"], shoulder, max(above, shoulder + 1), installed)
+
+
+if options.get("screw"):
+    screw_checks(options["screw"])
+    report["scope"] = "STEP solids and nominal straight access envelopes, excluding thread engagement"
 plug_count = 0
 for item in geometry:
     if item["kind"] == "sweep":

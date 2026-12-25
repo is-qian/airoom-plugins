@@ -2007,3 +2007,192 @@ async fn linked_plugs_retain_independent_step_checks() {
     assert!(dir.join("tray.sc").exists());
     assert_eq!(saved["plan"]["ports"], plan["ports"]);
 }
+
+fn screw_example() -> Value {
+    json!({"diameter":2.5,"length":4,"lengthTolerance":0.1,"gripTolerance":0.2,
+        "minEngagement":2,"tipClearance":0.5,"headDiameter":4.5,"headHeight":2,
+        "driverDiameter":4,"reach":15,"handleDiameter":18})
+}
+
+#[tokio::test]
+async fn enclosure_screw_stack_tolerance_and_tool_access_gate_saving() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let path = "Board.kicad_pcb";
+    fs::write(root.join(path), linked_board()).unwrap();
+    let inspect = |plan: Value| {
+        query(
+            root,
+            request(json!({"path":path,"action":"mechanical","plan":plan})),
+            true,
+        )
+    };
+    let current = inspect(Value::Null).await.unwrap();
+    let mut plan = current["plan"].clone();
+    assert!(current["links"].get("screws").is_none());
+    plan["screw"] = screw_example();
+    let r = inspect(plan.clone()).await.unwrap();
+    assert_eq!(r["issues"], json!([]));
+    let m = &r["links"]["screws"][0];
+    assert_eq!(m["reference"], "H1");
+    for (v, expected) in [
+        (&m["radialGap"], 0.1),
+        (&m["tipGap"], 1.3),
+        (&m["lengthRange"][0], 3.9),
+        (&m["lengthRange"][1], 4.8),
+        (&m["minReach"], 6.2),
+        (&m["penetration"][0], 2.1),
+        (&m["penetration"][1], 2.7),
+    ] {
+        assert!((v.as_f64().unwrap() - expected).abs() < 1e-8);
+    }
+    for length in [3.9, 4.8] {
+        let mut limit = plan.clone();
+        limit["screw"]["length"] = json!(length);
+        limit["screw"]["reach"] = json!(6.2);
+        assert_eq!(inspect(limit).await.unwrap()["issues"], json!([]));
+    }
+    let mut impossible = plan.clone();
+    impossible["screw"]["minEngagement"] = json!(3.);
+    let failed = inspect(impossible).await.unwrap();
+    assert!(failed["links"]["screws"][0]["lengthRange"].is_null());
+    assert_ne!(failed["issues"], json!([]));
+    for (key, value, reason) in [
+        ("length", 3.8, "minimum penetration"),
+        ("length", 4.9, "bottom clearance"),
+        ("diameter", 2.7, "through hole"),
+        ("diameter", 2., "pilot"),
+        ("headHeight", 8., "too high"),
+        ("headDiameter", 2.6, "full seat"),
+        ("driverDiameter", 10., "driver path near tray wall"),
+        ("reach", 3., "handle path near tray wall"),
+    ] {
+        let mut bad = plan.clone();
+        bad["screw"][key] = json!(value);
+        let result = inspect(bad.clone()).await.unwrap();
+        assert!(
+            result["issues"].to_string().contains(reason),
+            "{key} {result}"
+        );
+        let save = json!({"path":path,"action":"save_enclosure","revision":current["revision"],"plan":bad,"cad":current["cad"]});
+        assert!(query(root, request(save), false).await.is_err());
+    }
+    for (key, value) in [
+        ("lengthTolerance", 4.),
+        ("gripTolerance", 1.6),
+        ("minEngagement", 0.),
+        ("handleDiameter", 2.),
+        ("reach", 301.),
+        ("extra", 1.),
+    ] {
+        let mut bad = plan.clone();
+        bad["screw"][key] = json!(value);
+        assert!(inspect(bad).await.is_err());
+    }
+    plan["lidScrews"] = json!(true);
+    plan["screw"]["length"] = json!(14);
+    plan["screw"]["reach"] = json!(3);
+    let r = inspect(plan.clone()).await.unwrap();
+    assert_eq!(r["issues"], json!([]));
+    assert_eq!(r["links"]["screws"][0]["grip"], 11.6);
+    fs::write(root.join(path), linked_board().replace("104 85", "108 119")).unwrap();
+    let moved = inspect(plan.clone()).await.unwrap();
+    assert_eq!(moved["links"]["screws"][0]["hole"], json!([8., 38., 2.7]));
+    assert_eq!(moved["links"]["screws"][0]["index"], 2);
+    plan["lidScrews"] = json!(false);
+    plan["mountRefs"] = json!([]);
+    assert!(inspect(plan).await.is_err());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn screw_access_checks_component_height_and_seated_plug_conflict() {
+    let ws = tempfile::tempdir().unwrap();
+    let path = "Board.kicad_pcb";
+    fs::write(
+        ws.path().join(path),
+        linked_board().replace("113 92", "109 84"),
+    )
+    .unwrap();
+    let get = |plan: Value| {
+        query(
+            ws.path(),
+            request(json!({"path":path,"action":"mechanical","plan":plan})),
+            false,
+        )
+    };
+    let mut p = get(Value::Null).await.unwrap()["plan"].clone();
+    p["screw"] = screw_example();
+    p["screw"]["driverDiameter"] = json!(8.);
+    assert_eq!(get(p.clone()).await.unwrap()["issues"], json!([]));
+    p["heights"] = json!({"D1":4});
+    let blocked = get(p.clone()).await.unwrap();
+    assert_eq!(blocked["issues"], json!(["#1 · driver path near D1"]));
+    p["screw"]["driverDiameter"] = json!(4);
+    p["openings"] = json!([[9, 4, 6, 4]]);
+    p["plug"] = json!({"reference":"D1","width":5.5,"depth":2,"stop":1});
+    assert!(get(p).await.unwrap()["issues"]
+        .to_string()
+        .contains("obstructs plug"));
+}
+
+#[tokio::test]
+#[ignore = "requires KiCad, OCP and standard model library"]
+async fn screw_step_detects_offset_component_and_excludes_removed_lid() {
+    let ws = tempfile::tempdir().unwrap();
+    let path = "Access.kicad_pcb";
+    fs::write(ws.path().join(path),r#"(kicad_pcb(version 20241229)(generator "pcbnew")
+ (general(thickness 1.6))(layers(0 "F.Cu" signal)(2 "B.Cu" signal)(25 "Edge.Cuts" user))
+ (gr_rect(start 0 0)(end 22 16)(stroke(width 0.05)(type default))(fill no)(layer "Edge.Cuts"))
+ (footprint "Mount"(layer "F.Cu")(at 6 7)(property "Reference" "H1")
+ (pad "" np_thru_hole circle(at 0 0)(size 2.7 2.7)(drill 2.7)(layers "*.Cu" "*.Mask")))
+ (footprint "Resistor_SMD:R_0805_2012Metric"(layer "F.Cu")(at 13 7)
+ (property "Reference" "R1"(at 0 0 0)(layer "F.SilkS")(effects(font(size 1 1))))
+ (pad "1" smd rect(at -1 0)(size 1 1.2)(layers "F.Cu"))
+ (pad "2" smd rect(at 1 0)(size 1 1.2)(layers "F.Cu"))
+ (model "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0805_2012Metric.step"(offset(xyz -3 0 3))(scale(xyz 1 1 1))(rotate(xyz 0 0 0)))))"#).unwrap();
+    let get = |plan: Value| {
+        query(
+            ws.path(),
+            request(json!({"path":path,"action":"mechanical","plan":plan})),
+            false,
+        )
+    };
+    let current = get(Value::Null).await.unwrap();
+    let mut p = current["plan"].clone();
+    p["screw"] = screw_example();
+    p["screw"]["driverDiameter"] = json!(8.);
+    p["solidCheck"] = json!(true);
+    let r = get(p.clone()).await.unwrap();
+    let checks = &r["interference"]["checks"];
+    assert!(
+        checks["screw#1/driver/pcba"].as_f64().unwrap() > 0.01,
+        "{r}"
+    );
+    assert!(checks.get("screw#1/driver/lid").is_none());
+    assert_eq!(checks["screw#1/seated/lid"], 0.);
+    assert_eq!(r["issues"], json!(["STEP collision: screw#1/driver/pcba"]));
+    let save = |plan: Value| {
+        query(
+            ws.path(),
+            request(
+                json!({"path":path,"action":"save_enclosure","revision":current["revision"],"plan":plan,"cad":true}),
+            ),
+            false,
+        )
+    };
+    assert!(save(p.clone()).await.is_err());
+    p["screw"]["driverDiameter"] = json!(4);
+    let saved = save(p.clone()).await.unwrap();
+    let dir = ws.path().join(saved["folder"].as_str().unwrap());
+    let review: Value =
+        serde_json::from_slice(&fs::read(dir.join("review.json")).unwrap()).unwrap();
+    assert_eq!(review["interference"]["checks"]["screw#1/driver/pcba"], 0.);
+    for (key, expected) in p["screw"].as_object().unwrap() {
+        assert_eq!(
+            review["plan"]["screw"][key].as_f64(),
+            expected.as_f64(),
+            "{key}"
+        );
+    }
+}

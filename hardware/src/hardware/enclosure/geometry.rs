@@ -4,6 +4,7 @@ use std::{
     fmt::Write,
 };
 
+mod access;
 mod links;
 use links::Port;
 
@@ -12,6 +13,8 @@ type Rect = [f64; 4];
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) screw: Option<access::Screw>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plug: Option<Plug>,
     #[serde(default)]
@@ -23,7 +26,7 @@ pub struct Plan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) motion: Option<Motion>,
     #[serde(default)]
-    lid_screws: bool,
+    pub(super) lid_screws: bool,
     #[serde(default)]
     ribs: bool,
     #[serde(default)]
@@ -155,6 +158,7 @@ impl Plan {
             }
         }
         Self {
+            screw: None,
             plug: None,
             solid_check: false,
             timeline: false,
