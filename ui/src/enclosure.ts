@@ -3,7 +3,12 @@ import type { Block } from './components/HardwareAssembly';
 type Vec = [number, number, number];
 export type Rect = [number, number, number, number];
 export type Side = { face: 'north' | 'south' | 'west' | 'east'; rect: Rect };
+export type Port = {
+  reference: string; face: Side['face'] | 'top'; clearance: number;
+  plug?: {width: number; height: number; projection?: number};
+};
 export type Plan = {
+  ports?: Port[]; mountRefs?: string[];
   motion?:{from:Vec;to:Vec;size:Vec}; solidCheck?:boolean; timeline?:boolean; snaps?:boolean;
   plug?: {reference:string; width:number; depth:number; stop:number};
   radius?: number; ribs?: boolean; lidScrews?:boolean;
@@ -17,7 +22,11 @@ type Shape = { polygon?:XY[];radius?:number; at: Vec; size: Vec; kind: 'tray' | 
 export type Review = {
   coverage?:{included:number;total:number;missing:string[]};
   interference?:{checks:Record<string,number>};
-  board: { outline?:XY[]; origin: [number, number]; size: Vec; holes: Vec[]; parts: {
+  links?: {
+    mounts: {reference: string; hole: Vec; index: number}[];
+    ports: {reference: string; face: Port['face']; rect: Rect; reach?: number; spare?: number; clearancePerSide?: [number,number]}[];
+  };
+  board: { holeRefs?: (string|null)[]; outline?:XY[]; origin: [number, number]; size: Vec; holes: Vec[]; parts: {
     reference: string; rect: Rect; height: number; back: boolean; footprint: string; through: boolean;
   }[] };
   plan: Plan; cad: boolean; issues: string[]; shapes: Shape[]; history?: EnclosureVersion[];
@@ -135,4 +144,65 @@ export function enclosureBlocks(review: Review, pcb: Block[]): Block[] {
     for(let i=0;i<=8;i++)blocks.push({kind:'sweep',size,at:from.map((v,j)=>v+(to[j]-v)*i/8-size[j]/2) as Vec});
   }
   return blocks;
+}
+
+type Component = Review['board']['parts'][number];
+
+export function portCandidates(board: Review['board'], plan: Plan) {
+  const used = new Set(plan.ports?.map(p => p.reference));
+  const seen = new Set<string>();
+  const connectors = /^(?:J|USB|CN|P)\d|connector|usb/i;
+  for (const {reference} of board.parts) {
+    if (seen.has(reference)) used.add(reference);
+    seen.add(reference);
+  }
+  const priority = (p: Component) => /usb/i.test(p.footprint) ? 0
+    : connectors.test(p.reference) || connectors.test(p.footprint) ? 1 : 2;
+  return board.parts.filter(p => p.reference && !p.reference.includes('?') && !used.has(p.reference)
+    && !(p.back && board.outline?.length)).sort((a,b) => priority(a)-priority(b) || a.reference.localeCompare(b.reference));
+}
+
+export function suggestPort(board: Review['board'], part: Component): Port {
+  const [w,h] = board.size, [x,y,u,v] = part.rect;
+  const gaps = [y-v/2,h-y-v/2,x-u/2,w-x-u/2];
+  const min = Math.min(...gaps);
+  const horizontal = /horizontal|right.angle/i.test(part.footprint);
+  const side = !board.outline?.length && (part.back || horizontal || (min <= 1 && !/vertical/i.test(part.footprint)));
+  const face = side ? (['north','south','west','east'] as const)[gaps.indexOf(min)] : 'top';
+  return {reference:part.reference,face,clearance:0.6};
+}
+
+export function linkPort(plan: Plan, part: Component, port: Port) {
+  const [x,y,w,h] = part.rect;
+  const suggested = [x,y,w+1.2,h+1.2];
+  const openings = plan.openings.filter(r => !r.every((n,i) => Math.abs(n-suggested[i]) < 0.00005));
+  return {openings,ports:[...(plan.ports??[]),port]};
+}
+
+export function toggleMount(plan: Plan, board: Review['board'], i: number, checked: boolean) {
+  const ref = board.holeRefs?.[i];
+  const mounts = plan.mounts.filter(n => n !== i+1);
+  const mountRefs = (plan.mountRefs??[]).filter(r => r !== ref);
+  if (checked) {
+    if (ref) mountRefs.push(ref);
+    else mounts.push(i+1);
+  }
+  return {mounts,mountRefs};
+}
+
+export function enclosureIssue(issue: string, board: Review['board'], zh: boolean) {
+  const named=issue.replace(/#(\d+)\b/g,(value,index)=>{
+    const ref=board.holeRefs?.[Number(index)-1];
+    return ref ? ref+' ('+value+')' : value;
+  });
+  if (!zh) return named;
+  return named
+    .replace('plug requires 0.2 mm per side in the wall opening','侧孔单边间隙不足 0.2 mm')
+    .replace(/plug too short by ([\d.]+) mm to reach footprint/,'插头距器件包络还差 $1 mm')
+    .replace('plug path crosses PCB','插头路径穿过 PCB')
+    .replace('plug path near lid post ','插头路径靠近压柱 ')
+    .replace('plug path near post ','插头路径靠近支柱 ')
+    .replace('plug path near ','插头路径靠近 ')
+    .replace('lid post wall or window clearance','压柱壁厚或窗口间隙不足')
+    .replace('side wall interference','侧壁干涉');
 }

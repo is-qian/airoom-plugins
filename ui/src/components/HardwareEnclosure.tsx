@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { getT, type Lang } from '../i18n';
 import type { HardwareTarget } from '../hardware';
 import type { Block } from './HardwareAssembly';
-import { enclosureBlocks, type Plan, type Rect, type Review, type Side, type EnclosureVersion } from '../enclosure';
+import { EnclosurePorts } from './EnclosurePorts';
+import { enclosureBlocks, enclosureIssue, toggleMount, type Plan, type Rect, type Review, type Side, type EnclosureVersion } from '../enclosure';
 
 const Assembly = lazy(() => import('./HardwareAssembly'));
 const field = 'min-w-0 w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100';
@@ -68,7 +69,7 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
   async function check(next: Plan, name: string) {
     wait(true); fail('');
     try { load(await inspect(next), name); }
-    catch (e) { fail(String(e)); mark(true); }
+    catch (e) { edit(next); source(name); record(undefined); fail(String(e)); mark(true); }
     finally { wait(false); }
   }
   async function save() {
@@ -87,9 +88,11 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
   const problems = error && <p className="break-words text-amber-300" role="alert">{error}</p>;
   const reset = base && <button disabled={busy} className={button} onClick={() => load(base,t.hwCaseDefault)}>{t.hwCaseDefault}</button>;
   if (!base || !plan || !review || !model) return <div className="space-y-2">{busy && t.hwWait}{problems}{reset}</div>;
+  const mountCount = plan.mounts.length + (plan.mountRefs?.length??0);
+  const issues = review.issues.map(message=>enclosureIssue(message,base.board,zh));
   const canSave = !dirty && !review.issues.length && !saved && !busy;
   const request = () => insert?.(t.hwAskCase + '\n' + JSON.stringify({path,revision,plan}) +
-    '\n' + JSON.stringify({size:base.board.size,holes:base.board.holes,parts:base.board.parts.slice(0,40),totalParts:base.board.parts.length,
+    '\n' + JSON.stringify({size:base.board.size,holes:base.board.holes,holeRefs:base.board.holeRefs,parts:base.board.parts.slice(0,40),totalParts:base.board.parts.length,
       issues: dirty ? [t.hwRecheck] : review.issues}));
   return <div className="space-y-2.5">
     <div className="flex items-center justify-between gap-1">
@@ -110,10 +113,10 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
         {Object.entries(review.interference?.checks??{}).map(([pair,overlap])=><p key={pair}>{pair} · {overlap.toPrecision(4)} mm³</p>)}
       </div>}
       <div className={review.issues.length ? 'text-red-300' : 'text-teal-200'}>{t.hwConflicts} · {review.issues.length}
-        {review.issues.map(s => <p className="break-words" key={s}>{s}</p>)}
+        {issues.map(s => <p className="break-words" key={s}>{s}</p>)}
       </div>
     </>}
-    <p className="text-amber-200/90">{t.hwVerifyCase} {!plan.mounts.length && t.hwNoPosts}</p>
+    <p className="text-amber-200/90">{t.hwVerifyCase} {!mountCount && t.hwNoPosts}</p>
     {history.length > 0 && <div className="space-y-1">
       <select className={field} aria-label={t.hwHistory} disabled={busy} value="" onChange={e => {
         const v = history[Number(e.target.value)];
@@ -127,6 +130,8 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
       {history.some(v => v.revision !== revision) && <p className="text-amber-300">{t.hwCaseStale}</p>}
     </div>}
     <fieldset disabled={busy} className="space-y-2 min-w-0">
+      <EnclosurePorts zh={zh} board={base.board} plan={plan} links={dirty?undefined:review.links}
+        change={change} faces={{top:zh?'上盖':'Lid',...faces}}/>
       <div className={section}>
         <div className="grid grid-cols-2 gap-2">
           {(Object.keys(sizes) as Array<keyof typeof sizes>).map(key => <label key={key} className="space-y-1 text-slate-400">
@@ -156,14 +161,20 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
               onChange={e=>{const motion=plan.motion!;const v=motion[k].slice();v[i]=Number(e.target.value);change({motion:{...motion,[k]:v}})}}/>)}
           </div>)}
         </div>}
-        <div className="text-slate-400">{t.hwMounts} · {plan.mounts.length}/{base.board.holes.length}</div>
+        <div className="text-slate-400">{t.hwMounts} · {mountCount}/{base.board.holes.length}</div>
         <div className="flex flex-wrap gap-1">
           {base.board.holes.map(([x,y,d],i) => <label key={i} className="flex items-center gap-1 p-1 cursor-pointer">
-            <input type="checkbox" checked={plan.mounts.includes(i+1)} onChange={e => change({
-              mounts:e.target.checked ? [...plan.mounts,i+1] : plan.mounts.filter(n => n!==i+1),
-            })} />#{i+1} ({x}, {y}) Ø{d}
+            <input type="checkbox" checked={plan.mounts.includes(i+1)||!!plan.mountRefs?.some(r=>r===base.board.holeRefs?.[i])}
+              onChange={e => change(toggleMount(plan,base.board,i,e.target.checked))} />
+            {base.board.holeRefs?.[i]} #{i+1} ({x}, {y}) Ø{d}
           </label>)}
         </div>
+        {!!plan.mountRefs?.length && <p className="text-teal-200">{zh?'支柱跟随位号':'Posts linked by reference'} · {plan.mountRefs.join(', ')}</p>}
+        {plan.mountRefs?.filter(r=>!base.board.holeRefs?.includes(r)).map(r=><button className={button} key={r}
+          onClick={()=>change({mountRefs:plan.mountRefs?.filter(v=>v!==r)})}>{zh?'移除失效关联':'Remove missing link'} · {r}</button>)}
+        {plan.mounts.filter(n=>n>base.board.holes.length).map(n=><button className={button} key={n}
+          onClick={()=>change({mounts:plan.mounts.filter(v=>v!==n)})}>{zh?'移除缺失孔位':'Remove missing hole'} #{n}</button>)}
+        {!!plan.mounts.length && <p className="text-amber-200">{zh?'以下支柱按序号定位。换板后请核实，重新勾选可关联唯一位号。':'Check these numbered posts after PCB changes. Reselect to link unique references.'} {plan.mounts.map(n=>'#'+n).join(', ')}</p>}
       </div>
       <div className={section}>
         <label className="block space-y-1">
