@@ -32,3 +32,12 @@ test('measurement reports signed deltas and resets the segment on next point or 
   assert.equal(g.add(a),undefined);
   g.dispose();
 });
+
+test('unverified members use the local cylinder midpoint and only mark their own part',async()=>{
+  const {patternMarks}=await import('../src/section.ts');
+  const rows=[{part:'Tray',diameter:4,centerZ:1,missing:[[20,10]]}];
+  assert.equal(patternMarks(rows,'Pin').count,0);
+  const marks=patternMarks(rows,'Tray');
+  assert.equal(marks.count,68);
+  assert.deepEqual([...marks.array.slice(0,3)],[22,10,1]);
+});

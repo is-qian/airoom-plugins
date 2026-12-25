@@ -7,7 +7,7 @@ type Props={zh:boolean;plan:Plan;write:(p:Plan)=>void;query:<T>(request:Record<s
 type Result={plan:Plan;parameters:ParameterReport};
 const field='rounded border border-slate-700 bg-slate-950 text-slate-100 min-w-0 w-full p-1.5';
 const button='rounded border border-slate-700 px-2 py-1.5 hover:border-teal-400 cursor-pointer disabled:opacity-40';
-const terms:Record<string,string>={at:'原点',size:'尺寸',height:'高度',diameter:'直径',distance:'距离',radius:'半径',wall:'壁厚',gap:'间隙',bottom:'板下净空',headroom:'板上净空',postDiameter:'柱外径',bore:'导孔直径'};
+const terms:Record<string,string>={at:'原点',size:'尺寸',height:'高度',diameter:'直径',distance:'距离',radius:'半径',wall:'壁厚',gap:'间隙',bottom:'板下净空',headroom:'板上净空',postDiameter:'柱外径',bore:'导孔直径',end_diameter:'终端直径',thickness:'厚度',angle:'角度',dx:'筋长 X',dy:'筋长 Y',columns:'列数',rows:'行数',count:'数量',pitch_x:'列距',pitch_y:'行距',cx:'圆心 X',cy:'圆心 Y'};
 const fmt=(n:number)=>Number(n.toPrecision(7));
 
 export function SolidParameters(props:Props){
@@ -52,7 +52,7 @@ function Draft({zh,plan,write,query,path,revision,close}:Props&{close:()=>void})
   }
   return <fieldset className="min-w-0 space-y-3 p-0 border-0" disabled={busy}>
     <div className="flex justify-between items-center">
-      <strong className="text-teal-300 text-sm">{zh?'全局参数 · mm':'Global parameters · mm'}</strong>
+      <strong className="text-teal-300 text-sm">{zh?'全局参数 · mm / ° / 数量':'Global parameters · mm / ° / count'}</strong>
       <button className={button} disabled={rows.length>=32} onClick={()=>{setRows([...rows,['','']]);clear()}}>{zh?'+ 添加参数':'+ Add parameter'}</button>
     </div>
     <p className="text-slate-300 py-1">{zh?'支持四则运算和括号，如 (Length - 2 * Inset) / 2。名称区分大小写。':'Use + - * / and parentheses, e.g. (Length - 2 * Inset) / 2. Names are case sensitive.'}</p>

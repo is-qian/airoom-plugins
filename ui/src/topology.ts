@@ -6,7 +6,7 @@ export type Topology={
   faces:{name:string;surface:{type:string};triangles:Point[]}[];
   edges:{name:string;curve:{type:string};path:number[];bounds:{between?:number[]}}[];
 };
-export type Operation='offset_face'|'fillet'|'chamfer';
+export type Operation='shell'|'offset_face'|'fillet'|'chamfer';
 
 export const materials:Record<string,string>={
   Aluminum:'铝',Steel:'钢','Stainless Steel':'不锈钢',Brass:'黄铜',Copper:'铜',Titanium:'钛',
@@ -25,9 +25,10 @@ export function removable(plan:Plan,part:number,index:number){
 
 export function selectedFeature(data:Topology,op:Operation,index:number,value:number){
   if(!Number.isFinite(value)||Math.abs(value)>1000||Math.abs(value)<.01)return;
-  if(op==='offset_face'){
+  if(op==='offset_face'||op==='shell'){
     const face=data.faces[index]?.name;
     if(!face?.startsWith('F')||data.faces.filter(f=>f.name===face).length!==1)return;
+    if(op==='shell')return value>0?{kind:op,face,thickness:value}:undefined;
     return {kind:op,face,distance:value};
   }
   const edge=data.edges[index];
@@ -41,12 +42,15 @@ export function selectedFeature(data:Topology,op:Operation,index:number,value:nu
   return {kind:op,edges:[point],targets:[edge.name],...(op==='fillet'?{radius:value}:{distance:value})};
 }
 
-const picks=(f:{kind:string})=>['offset_face','fillet','chamfer'].includes(f.kind);
+const picks=(f:{kind:string})=>['offset_face','fillet','chamfer','shell'].includes(f.kind);
 
 export function canMove(plan:Plan,part:number,from:number,to:number){
   const fs=plan.parts[part]?.features;
-  return !!fs && Number.isInteger(from)&&Number.isInteger(to)&&from!==to&&from>0&&to>0&&
-    from<fs.length&&to<fs.length&&!fs.slice(Math.min(from,to)).some(picks);
+  if(!fs||!Number.isInteger(from)||!Number.isInteger(to)||from===to||from<=0||to<=0||
+      from>=fs.length||to>=fs.length||fs.slice(Math.min(from,to)).some(picks))return false;
+  const order=fs.map((_,i)=>i+1);
+  order.splice(to,0,...order.splice(from,1));
+  return fs.every((f,i)=>f.seed===undefined||order.indexOf(f.seed)>0&&order.indexOf(f.seed)<order.indexOf(i+1));
 }
 
 export function moveFeature(plan:Plan,part:number,from:number,to:number):Plan|undefined{
@@ -56,6 +60,7 @@ export function moveFeature(plan:Plan,part:number,from:number,to:number):Plan|un
   const order=p.features.map((_,i)=>i+1);
   order.splice(to,0,...order.splice(from,1));
   p.features.splice(to,0,...p.features.splice(from,1));
+  for(const f of p.features)if(f.seed!==undefined)f.seed=order.indexOf(f.seed)+1;
   for(const piece of next.parts){
     const axes=piece.mate?.axes;
     if(!axes)continue;
@@ -70,8 +75,10 @@ export function suppressionBlock(plan:Plan,part:number,i:number){
   const p=plan.parts[part],f=p?.features[i];
   if(!f||i===0||f.kind==='fastener')return 'base';
   if(f.suppressed){
+    if(f.seed!==undefined&&p.features[f.seed-1]?.suppressed)return 'seed';
     if(picks(f)&&p.features.slice(0,i).some(other=>other.suppressed))return 'upstream';
   }else{
+    if(p.features.some(other=>other.seed===i+1&&!other.suppressed))return 'pattern';
     if(p.mate?.axes?.[1]===i+1||plan.parts.some(c=>c.parent===p.name&&c.mate?.axes?.[0]===i+1))return 'mate';
     if(p.features.slice(i+1).some(other=>picks(other)&&!other.suppressed))return 'downstream';
   }

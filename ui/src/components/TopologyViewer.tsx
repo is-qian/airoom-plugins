@@ -102,14 +102,15 @@ export function TopologyViewer({data,zh,append}:{data:Topology;zh:boolean;append
   const [op,choose]=useState<Operation>('offset_face');
   const [index,pick]=useState(-1);
   const [amount,set]=useState('0.5');
-  const edges=op!=='offset_face';
+  const edge=(k:Operation)=>k==='fillet'||k==='chamfer';
+  const edges=edge(op);
   const feature=selectedFeature(data,op,index,Number(amount));
   const options=edges?data.edges:data.faces;
-  const labels=zh?['偏移面','边圆角','边倒角']:['Offset face','Fillet edge','Chamfer edge'];
+  const labels=zh?['偏移面','边圆角','边倒角','抽壳']:['Offset face','Fillet edge','Chamfer edge','Shell'];
   return <div className="space-y-2">
     <div className="flex gap-1 flex-wrap items-center">
-      {(['offset_face','fillet','chamfer'] as const).map((k,i)=><button className={button+(k===op?' bg-teal-900 text-teal-100':'')}
-        key={k} aria-pressed={k===op} onClick={()=>{if(edges!==(k!=='offset_face'))pick(-1);choose(k)}}>{labels[i]}</button>)}
+      {(['offset_face','fillet','chamfer','shell'] as const).map((k,i)=><button className={button+(k===op?' bg-teal-900 text-teal-100':'')}
+        key={k} aria-pressed={k===op} onClick={()=>{if(edges!==edge(k))pick(-1);choose(k)}}>{labels[i]}</button>)}
       <span className="ml-auto text-slate-400">{data.faces.length} {zh?'面':'faces'} · {data.edges.length} {zh?'边':'edges'}</span>
     </div>
     <Surface {...{data,zh,edges,selected:index,pick}}/>
@@ -118,7 +119,7 @@ export function TopologyViewer({data,zh,append}:{data:Topology;zh:boolean;append
       {options.map((v,i)=><option key={i} value={i}>#{i+1} · {v.name}</option>)}
     </select>
     <div className="flex items-end gap-2">
-      <label className="flex-1">{op==='fillet'?(zh?'半径 mm':'Radius mm'):edges?(zh?'倒角 mm':'Chamfer mm'):(zh?'偏移 mm · 正值向外':'Offset mm · positive outward')}
+      <label className="flex-1">{op==='shell'?(zh?'内壁厚 mm':'Inside wall mm'):op==='fillet'?(zh?'半径 mm':'Radius mm'):edges?(zh?'倒角 mm':'Chamfer mm'):(zh?'偏移 mm · 正值向外':'Offset mm · positive outward')}
         <input type="number" className={field} step="any" value={amount} onChange={e=>set(e.target.value)}/></label>
       <button className={button+' bg-teal-900 text-teal-100'} disabled={!feature} onClick={()=>feature&&append(feature)}>{zh?'添加到特征树':'Append feature'}</button>
     </div>

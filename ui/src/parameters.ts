@@ -19,7 +19,7 @@ export function dimensionsOf(plan:Plan):Slot[]{
     collect(p,String(i),p.name,at);
     p.features.forEach((f,j)=>{
       if(f.kind==='fastener')return;
-      const keys=[...at,'size.0','size.1','size.2','height','radius','distance','diameter'];
+      const keys=[...at,'size.0','size.1','size.2','height','radius','distance','diameter','end_diameter','thickness','dx','dy','angle','count','columns','rows','pitch_x','pitch_y','cx','cy'];
       const points=(f as {points?:unknown}).points;
       if(Array.isArray(points))for(let k=0;k<Math.min(64,points.length);k++)keys.push('points.'+k+'.0','points.'+k+'.1');
       collect(f,i+'.'+j,p.name+' #'+(j+1),keys);

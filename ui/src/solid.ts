@@ -59,7 +59,7 @@ function validMotion(m:Motion) {
     && [m.pivot,m.axis,m.travel].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite));
 }
 export type Formulas = {formulas?:Record<string,string>};
-export type Feature = Formulas & {kind:string;suppressed?:boolean};
+export type Feature = Formulas & {kind:string;suppressed?:boolean;seed?:number;op?:string};
 export type Piece = Formulas & {material?:string;tilt?:[number,number];process?:Process;name:string; parent?:string; features:Feature[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
 export type Plan = {parameters?:Record<string,string>;removal?:{part:string;direction:string}[];enclosure?:Record<string,unknown>&Formulas;motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};

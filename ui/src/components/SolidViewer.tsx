@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import {STLLoader} from 'three/examples/jsm/loaders/STLLoader.js';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 
-import {sectionPlane,sectionLines,rulers,type Cut} from '../section';
+import {sectionPlane,sectionLines,rulers,patternMarks,type PatternCheck,type Cut} from '../section';
 import {motionPose,type MotionReport} from '../solid';
 
 type Part={name:string;pose:number[][];volume?:number};
-type Props={massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
+type Props={patterns?:PatternCheck[];massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
 type Settings={chosen:number;offset:number;frame:number;opaque:boolean;showCenter:boolean;cut:Cut;isolate:boolean;measure:boolean};
 const tool='rounded px-2 py-1 border border-slate-700 cursor-pointer disabled:opacity-40 aria-pressed:border-teal-400 aria-pressed:text-teal-100';
 
@@ -36,7 +36,7 @@ function centerMark(point:number[],center:THREE.Vector3){
   return marker;
 }
 
-export function SolidViewer({massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
+export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
   const parts=useMemo<Part[]>(()=>fixedMeshes?[...pieces,...fixedMeshes.map(f=>({name:f.name,pose:origin}))]:pieces,[pieces,fixedMeshes]);
   const meshes=useMemo(()=>fixedMeshes?[...stl,...fixedMeshes.map(f=>f.mesh)]:stl,[stl,fixedMeshes]);
   const shell=(i:number)=>i>=pieces.length && parts[i].name!=='PCBA';
@@ -71,7 +71,8 @@ export function SolidViewer({massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,m
   const [failed,fail]=useState(false);
   const [selected,pick]=useState(-1);
   const [spread,explode]=useState(0);
-  const [mark,toggle]=useState(true);
+  const missing=patterns?.some(row=>row.missing.length>0);
+  const [mark,toggle]=useState(!missing);
   const initial=!measure&&!isolate&&cut.axis<0&&spread===0&&(!motion||index===0);
   useLayoutEffect(()=>{
     const el=host.current!;
@@ -85,6 +86,8 @@ export function SolidViewer({massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,m
     const gauge=rulers(scene);
     const rim=new THREE.LineBasicMaterial({color:0x5ef8e3});
     const contours:THREE.LineSegments[]=[];
+    const alerts:THREE.LineSegments[]=[];
+    const red=new THREE.LineBasicMaterial({color:0xff385c,transparent:true,depthTest:false,depthWrite:false});
     let clipped:THREE.Plane|undefined;
     let measuring=false;
     try{
@@ -122,6 +125,14 @@ export function SolidViewer({massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,m
           return matrix;
         });
       });
+      // Attach annotations after framing so a stray feature cannot shrink the model.
+      if(patterns)for(const [i,m] of models.entries()){
+        const points=patternMarks(patterns,parts[i].name);
+        if(!points.count)continue;
+        const lines=new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',points),red);
+        lines.renderOrder=20;
+        alerts.push(lines);m.add(lines);
+      }
       const center=box.getCenter(new THREE.Vector3());
       if(massCenter){
         marker=centerMark(massCenter,center);
@@ -192,6 +203,7 @@ export function SolidViewer({massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,m
         gauge.clear();reading(undefined);
         clipped=sectionPlane(box,cut);
         if(marker)marker.visible=showCenter;
+        for(const lines of alerts)lines.visible=!measure&&!clipped;
         camera.zoom=1/(1+.005*offset);
         camera.updateProjectionMatrix();
         models.forEach((m,i)=>{
@@ -227,16 +239,17 @@ export function SolidViewer({massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,m
     }catch{fail(true)}
     return ()=>{
       adjust.current=undefined;orient.current=undefined;
-      gauge.dispose();rim.dispose();
+      gauge.dispose();rim.dispose();red.dispose();
+      for(const line of alerts)line.geometry.dispose();
       for(const line of contours)line.geometry.dispose();
       events.abort();observer?.disconnect();controls?.dispose();
       for(const m of models){m.geometry.dispose();m.material.dispose()}
       marker?.material.map?.dispose();marker?.material.dispose();
       renderer?.dispose();renderer?.domElement.remove();
     };
-  },[meshes,parts,motion,massCenter]);
+  },[meshes,parts,motion,massCenter,patterns]);
   useLayoutEffect(()=>adjust.current?.({chosen:selected,offset:spread,frame:index,opaque,showCenter:mark&&initial,cut,isolate,measure}),
-    [selected,spread,meshes,parts,index,motion,opaque,massCenter,mark,initial,cut,isolate,measure]);
+    [selected,spread,meshes,parts,index,motion,opaque,massCenter,mark,initial,cut,isolate,measure,patterns]);
   if(failed)return <p className="text-amber-300">{zh?'交互预览不可用，请切换至 STEP 快照。':'Interactive view unavailable. Switch to a STEP snapshot.'}</p>;
   return <div ref={wrapper} className={'space-y-2 text-xs '+(expanded?'fixed inset-0 overflow-auto bg-slate-900 p-4 text-slate-100 z-50':'')}>
     <div className="flex gap-1 items-center flex-wrap">
@@ -255,6 +268,7 @@ export function SolidViewer({massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,m
         <button className={tool} aria-pressed={cut.reverse} onClick={()=>section({...cut,reverse:!cut.reverse})}>{zh?'反向':'Flip'}</button>
       </>}
     </div>
+    {missing&&!measure&&cut.axis<0&&<p className="text-rose-300">{zh?'红圈标出未核实的圆柱面，按设计轴线中点投影。':'Red rings mark unverified walls at the midpoint of each planned axis.'}</p>}
     {measure&&<p className="text-amber-300 tabular-nums" role="status">{delta?
       (zh?'网格估算 ':'Mesh estimate ')+'≈ '+delta.length().toFixed(3)+' mm · ΔXYZ ('+delta.toArray().map(n=>n.toFixed(3)).join(', ')+') mm':
       delta===null?(zh?'点选第二个表面点':'Pick a second surface point'):(zh?'点选两个可见表面点。网格估算，不用于公差验收。':'Pick two visible surface points. Mesh estimate only, not for tolerances.')}</p>}

@@ -70,3 +70,35 @@ test('invalid expression maps and suppression flags never enter the controls',()
     assert.equal(solidPlan(JSON.stringify(p)),undefined);
   }
 });
+
+test('pattern seeds follow edits and cannot cross or outlive their source',()=>{
+  const plan=fixture();
+  const fs=plan.parts[0].features;
+  fs.push({kind:'grid',seed:3,columns:3,rows:4,pitch_x:8,pitch_y:6});
+  assert.equal(suppressionBlock(plan,0,2),'pattern');
+  assert.equal(moveFeature(plan,0,3,2),undefined);
+  const moved=moveFeature(plan,0,2,1);
+  assert.equal(moved.parts[0].features[3].seed,2);
+  assert.equal(fs[3].seed,3);
+  fs[3].suppressed=true;
+  assert.equal(suppressionBlock(plan,0,2),undefined);
+  fs[2].suppressed=true;
+  assert.equal(suppressionBlock(plan,0,3),'seed');
+  const keys=dimensionsOf(plan).filter(s=>s.id.startsWith('0.3/')).map(s=>s.key);
+  assert.deepEqual(keys,['columns','rows','pitch_x','pitch_y']);
+});
+
+test('shell needs a unique face, a positive thickness and uninterrupted input history',async()=>{
+  const {selectedFeature}=await import('../src/topology.ts');
+  const data={faces:[{name:'F1:+z'}]};
+  const shell=selectedFeature(data,'shell',0,2);
+  assert.deepEqual(shell,{kind:'shell',face:'F1:+z',thickness:2});
+  assert.equal(selectedFeature(data,'shell',0,-2),undefined);
+  data.faces.push(data.faces[0]);
+  assert.equal(selectedFeature(data,'shell',0,2),undefined);
+  const plan=fixture();
+  plan.parts[0].features.push(shell);
+  assert.equal(suppressionBlock(plan,0,2),'downstream');
+  assert.equal(moveFeature(plan,0,1,2),undefined);
+  assert.ok(dimensionsOf(plan).some(s=>s.key==='thickness'));
+});

@@ -5,11 +5,13 @@ import {SolidHardware} from './SolidHardware';
 import {Placement, MotionReview, RemovalPlan, RemovalReview} from './SolidMotion';
 import {MassReview,SolidFeatures,type Mass} from './SolidFeatures';
 import {SolidParameters,type ParameterReport} from './SolidParameters';
+import type {PatternCheck} from '../section';
 import {SolidViewer} from './SolidViewer';
 import {type Plan,type RemovalReport,type MotionReport,worstFrame,newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
   parameters?:ParameterReport;
+  patterns?:PatternCheck[];
   massProperties?:Mass;
   motion?:MotionReport;
   removal?:RemovalReport;
@@ -47,7 +49,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
     const m=i<0?r.motion:r.removal?.steps[i];
     setStage(i);
     seek(m?.failed?worstFrame(m):0);
-    if((m||r.fixedMeshes)&&r.meshes)select('orbit');
+    if((m||r.fixedMeshes||r.patterns?.some(p=>p.missing.length))&&r.meshes)select('orbit');
   }
   const plan=solidPlan(text);
   const req=solidRequest(text,linked,path,revision);
@@ -110,6 +112,8 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         <div className="flex flex-wrap gap-2 items-center">
           <button className={button} onClick={()=>void run('solid_example')}>{zh?'载入底板与阶梯销示例':'Load plate and pin example'}</button>
           <button className={button} onClick={()=>void run('solid_example',6)}>{zh?'参数化定位板示例':'Parametric plate example'}</button>
+          <button className={button} onClick={()=>void run('solid_example',7)}>{zh?'散热托盘示例':'Vented tray example'}</button>
+          <button className={button} onClick={()=>void run('solid_example',8)}>{zh?'放样与扫掠示例':'Loft and sweep example'}</button>
           <button className={button} onClick={()=>void run('solid_example',3)}>{zh?'载入摆臂干涉示例':'Load arm collision example'}</button>
           <button className={button} onClick={()=>void run('solid_example',4)}>{zh?'齿轮比联动示例':'Geared arms example'}</button>
           <button className={button} onClick={()=>void run('solid_example',5)}>{zh?'曲柄滑块示例':'Slider-crank example'}</button>
@@ -177,7 +181,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         </div>
         {views.length>1 && <div className="flex flex-wrap gap-1">{views.map(k=>
           <button key={k} aria-pressed={k===current} className={button+(k===current?' bg-teal-900 text-teal-100':'')} onClick={()=>select(k)}>{angles[k]}</button>)}</div>}
-        {current==='orbit' && report.meshes?<SolidViewer key={stage} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='orbit' && report.meshes?<SolidViewer key={stage} patterns={report.patterns} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
         {current==='orbit' && report.board && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
         {report.removal && <RemovalReview report={report.removal} selected={stage} select={i=>inspectMotion(report,i)} zh={zh} hasMotion={!!report.motion}/>}
         {active && <MotionReview motion={active} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
@@ -186,6 +190,13 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           <span>{p.bounds.slice(3).map((v,i)=>fmt(v-p.bounds[i])).join(' × ')} mm · {fmt(p.volume)} mm³</span>
           {plan?.parts[i]?.mate && p.relative && <span className="w-full text-teal-300">{zh?'相对位置':'Relative pose'} · {p.relative.at.map(fmt).join(', ')} mm · {fmt(p.relative.turn)}°</span>}
         </div>)}
+        {report.patterns&&<div className="rounded bg-slate-950 p-2 space-y-1">
+          <strong>{zh?'STEP 圆柱面核对 · 零件局部坐标':'STEP cylinder checks · part coordinates'}</strong>
+          {report.patterns.map(r=><div key={r.part+'/'+r.feature} className={r.missing.length?'text-rose-300':'text-teal-300'}>
+            {r.part} #{r.feature} · {zh?'源特征':'Seed'} #{r.seed} · Ø{fmt(r.diameter)} mm · {r.verified}/{r.expected}
+            {!!r.missing.length&&<p className="break-words">{zh?'未核实 XY (mm)':'Unverified XY (mm)'} · {r.missing.map(xy=>'('+xy.map(fmt).join(', ')+')').join(' ')}</p>}
+          </div>)}
+        </div>}
         {report.parameters&&<div className="rounded bg-slate-950 p-2">
           <strong className="text-teal-300">{zh?'重建参数':'Build parameters'}</strong>
           <p className="break-all">{Object.entries(report.parameters.values).map(([k,v])=>k+' = '+fmt(v)).join(' · ')}</p>

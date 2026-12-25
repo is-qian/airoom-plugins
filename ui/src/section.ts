@@ -55,3 +55,20 @@ export function rulers(scene:THREE.Scene){
     geometry.dispose();dots.material.dispose();line.material.dispose();
   }};
 }
+
+export type PatternCheck={part:string;feature:number;seed:number;verified:number;expected:number;diameter:number;centerZ:number;missing:number[][]};
+
+export function patternMarks(patterns:PatternCheck[],name:string){
+  const points:number[]=[];
+  for(const row of patterns){
+    if(row.part!==name)continue;
+    const r=row.diameter/2,z=row.centerZ;
+    for(const [x,y] of row.missing){
+      for(let i=0;i<32;i++){
+        for(const a of [i*Math.PI/16,(i+1)*Math.PI/16])points.push(x+r*Math.cos(a),y+r*Math.sin(a),z);
+      }
+      points.push(x-r,y-r,z,x+r,y+r,z,x+r,y-r,z,x-r,y+r,z);
+    }
+  }
+  return new THREE.Float32BufferAttribute(points,3);
+}
