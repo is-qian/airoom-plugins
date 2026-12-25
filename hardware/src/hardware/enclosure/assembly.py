@@ -282,7 +282,8 @@ def measure(a, b, first, second):
     require(distance.IsDone())
     actual = distance.Value()
     # The case seats on the PCB and lid. Only moving/custom parts need the requested gap.
-    minimum = gap + (margin if b == "PCBA" else 0) if a in local else 0
+    constrained = a in local or a in cables or b in cables
+    minimum = gap + (margin if "PCBA" in (a, b) else 0) if constrained else 0
     status = "overlap" if overlap > 1e-6 else "gap" if actual + 1e-6 < minimum else "clear"
     return dict(pair=[a, b], status=status, minimum=minimum, overlap=overlap, gap=actual)
 
@@ -557,9 +558,25 @@ if "board" in job:
         report["enclosure"] = ["Tray", "Lid"]
     bodies["PCBA"] = pcb
     require(writer.Transfer(pcb, STEPControl_AsIs) == IFSelect_RetDone)
-    require(writer.Write("preview.step") == IFSelect_RetDone)
     if job["coverage"]["missing"]:
         report["issues"].append("PCBA: missing models")
+
+cables = {}
+for route in job["routes"]:
+    name = route["name"]
+    try:
+        cables[name] = cable_solid(route)
+    except Exception:
+        Path("result.json").write_text(json.dumps({"invalidCable": name}))
+        raise SystemExit(0)
+    for reason in route["issues"]:
+        report["issues"].append(f"{name}: {reason}")
+    require(writer.Transfer(cables[name], STEPControl_AsIs) == IFSelect_RetDone)
+if cables:
+    report["cables"] = job["routes"]
+    bodies.update(cables)
+if "board" in job or cables:
+    require(writer.Write("preview.step") == IFSelect_RetDone)
 
 for a, b in itertools.combinations(bodies, 2):
     first, second = bodies[a], bodies[b]
@@ -590,7 +607,7 @@ if plan.get("motion"):
 
 Path("result.json").write_text(json.dumps(report, allow_nan=False))
 
-if job.get("preview") and "board" in job:
+if job.get("preview") and ("board" in job or cables):
     try:
         for name in bodies.keys() - local.keys():
             preview_mesh(name, bodies[name])

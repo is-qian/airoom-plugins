@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashSet};
 use super::sketch::{self, Dimension};
 
 mod advanced;
+mod cables;
 pub use advanced::{profiles, tray};
+pub use cables::cable_example;
 
 type Point = [f64; 3];
 
@@ -13,6 +15,8 @@ type Point = [f64; 3];
 #[serde(deny_unknown_fields)]
 struct Assembly {
     parts: Vec<Part>,
+    #[serde(default)]
+    cables: Vec<cables::Cable>,
     enclosure: Option<Plan>,
     drawings: Option<bool>,
     motion: Option<Motion>,
@@ -662,10 +666,10 @@ impl Part {
 
 #[cfg(test)]
 fn compile(plan: &Value) -> Result<Vec<Value>> {
-    scripts_for(&parameters::resolve(plan.clone())?.active, false)
+    Ok(scripts_for(&parameters::resolve(plan.clone())?.active, false)?.0)
 }
 
-fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
+fn scripts_for(plan: &Value, linked: bool) -> Result<(Vec<Value>, Vec<Value>)> {
     if plan.to_string().len() > 32768 {
         return Err(invalid("Mechanical plan exceeds 32 KiB"));
     }
@@ -729,9 +733,19 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
         }
         scripts.push(p.script()?);
     }
-    if !linked && a.removal.len() >= a.parts.len() {
+    if a.cables.len() > 4 {
+        return Err(invalid("Use at most four fixed cables"));
+    }
+    let routes = a
+        .cables
+        .iter()
+        .enumerate()
+        .map(|(i, c)| c.layout(i + 1))
+        .collect::<Result<Vec<_>>>()?;
+    let external = usize::from(linked) + 2 * usize::from(a.enclosure.is_some()) + routes.len();
+    if external == 0 && a.removal.len() >= a.parts.len() {
         return Err(invalid(
-            "Leave a fixed part or link a PCB for removal checks",
+            "Leave a fixed part, cable or PCB for removal checks",
         ));
     }
     for step in &a.removal {
@@ -743,6 +757,13 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
         {
             return Err(invalid("Remove each part once along signed X, Y or Z"));
         }
+    }
+    if (1..=a.removal.len())
+        .map(|i| 3 * (a.parts.len() + external - i))
+        .sum::<usize>()
+        > 240
+    {
+        return Err(invalid("Removal needs more than 240 initial pair checks"));
     }
     if let Some(m) = &a.motion {
         if !a.parts.iter().any(|p| p.name == m.part && p.mate.is_none())
@@ -757,10 +778,7 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
             return Err(invalid("Motion needs a free part, nonzero axis and displacement, 2–48 intervals, up to 360 degrees"));
         }
         m.check_joint()?;
-        let pairs = m.pair_count(
-            &a.parts,
-            usize::from(linked) + 2 * usize::from(a.enclosure.is_some()),
-        )?;
+        let pairs = m.pair_count(&a.parts, external)?;
         if pairs == 0 || pairs * (m.steps + 1) > 240 {
             return Err(invalid(if m.adaptive {
                 "Adaptive sweep needs independent groups and at most 240 initial pair checks"
@@ -769,7 +787,7 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
             }));
         }
     }
-    Ok(scripts)
+    Ok((scripts, routes))
 }
 
 pub(super) async fn invoke(exe: &Path, dir: &Path, args: &[&str], label: &str) -> Result<()> {
@@ -870,7 +888,7 @@ async fn model(
 
 pub async fn topology(root: &Path, req: Request) -> Result<Value> {
     let plan = prepare(root, &req).await?.0.active;
-    let scripts = scripts_for(&plan, false)?;
+    let (scripts, _) = scripts_for(&plan, false)?;
     let part = &plan["parts"][0];
     if scripts.len() != 1 || part["features"][0]["kind"] == "fastener" {
         return Err(invalid("Select a single custom part"));
@@ -924,7 +942,7 @@ pub async fn run(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -
 async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> Result<Value> {
     let (resolved, linked) = prepare(&root, &req).await?;
     let plan = resolved.active;
-    let scripts = scripts_for(&plan, !req.path.is_empty())?;
+    let (scripts, routes) = scripts_for(&plan, !req.path.is_empty())?;
     let exe =
         cli::runtime("sc-0.67/solidcraft-cli").ok_or_else(|| invalid("SolidCraft unavailable"))?;
     let python = worker().ok_or_else(|| invalid("CAD runtime unavailable"))?;
@@ -944,7 +962,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
                 .collect()
         })
         .collect();
-    let mut job = json!({"plan":plan,"preview":!agent,"featureNumbers":numbers});
+    let mut job = json!({"plan":plan,"routes":routes,"preview":!agent,"featureNumbers":numbers});
     let parent = if let Some((d, mut board)) = linked {
         if !plan["enclosure"].is_null() {
             let shell: Plan = serde_json::from_value(plan["enclosure"].clone())?;
@@ -981,6 +999,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         None
     };
     let mut paths = vec!["assembly.step".to_owned(), "assembly.json".to_owned()];
+    paths.extend((1..=routes.len()).map(|i| format!("cable{i}.step")));
     let mut drawings = vec![];
     let mut process = vec![];
     for (i, script) in scripts.iter().enumerate() {
@@ -1022,11 +1041,23 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     invoke(
         &python,
         dir,
-        &["-I", "-B", "-c", include_str!("assembly.py")],
+        &[
+            "-I",
+            "-B",
+            "-c",
+            concat!(
+                include_str!("solid/cables.py"),
+                "\n",
+                include_str!("assembly.py")
+            ),
+        ],
         "STEP geometry, coordinate frame or collision check",
     )
     .await?;
     let mut report: Value = serde_json::from_str(&project::read(&dir.join("result.json"))?)?;
+    if let Some(name) = report["invalidCable"].as_str() {
+        return Err(invalid(&format!("{name}: cable sweep or STEP verification failed. Check for self-intersections and short bends")));
+    }
     if let Some((path, rev)) = &parent {
         if snapshot(root.clone(), path.clone()).await?.revision != *rev {
             return Err(invalid("PCB changed during check"));
@@ -1049,7 +1080,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         return Ok(report);
     }
     let parent_linked = parent.is_some();
-    let model = if parent_linked {
+    let model = if parent_linked || !routes.is_empty() {
         "preview.step"
     } else {
         "assembly.step"
@@ -1125,14 +1156,18 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
         report["proposal"] = json!(proposal::stage(root, room, parent, folder, files)?);
     }
     if meshes.len() == scripts.len() {
-        if parent_linked {
-            let names = if plan["enclosure"].is_null() {
-                &["PCBA"][..]
-            } else {
-                &["Tray", "PCBA", "Lid"][..]
-            };
+        if parent_linked || !routes.is_empty() {
+            let mut names = vec![];
+            if parent_linked {
+                if plan["enclosure"].is_null() {
+                    names.push("PCBA");
+                } else {
+                    names.extend(["Tray", "PCBA", "Lid"]);
+                }
+            }
+            names.extend(routes.iter().map(|r| r["name"].as_str().unwrap()));
             let mut fixed = vec![];
-            for name in names {
+            for name in &names {
                 let Ok(bytes) = artifact(dir, &format!("view-{name}.stl")) else {
                     break;
                 };

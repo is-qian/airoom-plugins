@@ -162,6 +162,7 @@ fn variables(plan: &Value, board: Option<[f64; 3]>) -> Result<Values> {
 }
 
 enum Scope {
+    Cable,
     Part,
     Feature,
     Enclosure,
@@ -177,6 +178,12 @@ fn bind(item: &mut Value, scope: Scope, label: &str, values: &Values) -> Result<
     for (field, expr) in bindings {
         let key: Vec<_> = field.split('.').collect();
         let valid = match (&scope, key.as_slice()) {
+            (Scope::Cable, ["radius" | "diameter" | "minRadius" | "allowance" | "available"]) => {
+                true
+            }
+            (Scope::Cable, ["points", index, "0" | "1" | "2"]) => {
+                index.parse::<usize>().is_ok_and(|i| i < 12)
+            }
             (Scope::Part | Scope::Feature, ["at", "0" | "1" | "2"]) => true,
             (
                 Scope::Feature,
@@ -233,6 +240,11 @@ pub(super) fn resolve_for(mut source: Value, board: Option<[f64; 3]>) -> Result<
     let values = variables(&source, board)?;
     if let Some(shell) = source.get_mut("enclosure") {
         bind(shell, Scope::Enclosure, "enclosure", &values)?;
+    }
+    if let Some(routes) = source.get_mut("cables").and_then(Value::as_array_mut) {
+        for (i, cable) in routes.iter_mut().enumerate() {
+            bind(cable, Scope::Cable, &format!("Cable#{}", i + 1), &values)?;
+        }
     }
     let parts = source
         .get_mut("parts")
@@ -297,6 +309,11 @@ pub(super) fn resolve_for(mut source: Value, board: Option<[f64; 3]>) -> Result<
         }
     };
     strip(&mut active, "parameters");
+    if let Some(routes) = active.get_mut("cables").and_then(Value::as_array_mut) {
+        for cable in routes {
+            strip(cable, "formulas");
+        }
+    }
     if let Some(shell) = active.get_mut("enclosure") {
         strip(shell, "formulas");
     }

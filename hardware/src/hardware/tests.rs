@@ -1791,6 +1791,17 @@ async fn solid_pcba_gap_overlap_coverage_and_revision() {
         .unwrap()
         .iter()
         .any(|r| r["pair"] == json!(["Foot", "Lid"])));
+    let mut wired = shell.clone();
+    wired["plan"]["cables"] = json!([{"points":[[12,-5,1],[30,-5,1],[30,-23,1]],
+        "diameter":3,"radius":6,"minRadius":5,"allowance":10}]);
+    let through = run(wired).await.unwrap();
+    assert!(through.get("proposal").is_none());
+    assert_eq!(through["fixedMeshes"][3]["name"], "Cable#1");
+    assert!(through["checks"].as_array().unwrap().iter().any(|r| {
+        r["pair"] == json!(["PCBA", "Cable#1"])
+            && r["status"] == "overlap"
+            && r["minimum"].as_f64().unwrap() >= 0.5
+    }));
     shell["plan"]["parameters"]["Lift"] = json!("PCB_T + 7.4");
     shell["plan"]["enclosure"]["formulas"]["headroom"] = json!("8");
     let conflict = run(shell).await.unwrap();
