@@ -1,14 +1,15 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import * as THREE from 'three';
 import {STLLoader} from 'three/examples/jsm/loaders/STLLoader.js';
-import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
+import {views,viewports} from '../views';
+import {ViewCube} from './ViewCube';
 
 import {sectionPlane,sectionLines,rulers,patternMarks,type PatternCheck,type Cut} from '../section';
 import {motionPose,type MotionReport} from '../solid';
 
 type Part={name:string;pose:number[][];volume?:number};
-type Props={patterns?:PatternCheck[];massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
-type Settings={chosen:number;offset:number;frame:number;opaque:boolean;showCenter:boolean;cut:Cut;isolate:boolean;measure:boolean};
+type Props={previous?:number;patterns?:PatternCheck[];massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
+type Settings={layer:number;references:boolean;chosen:number;offset:number;frame:number;opaque:boolean;showCenter:boolean;cut:Cut;isolate:boolean;measure:boolean};
 const tool='rounded px-2 py-1 border border-slate-700 cursor-pointer disabled:opacity-40 aria-pressed:border-teal-400 aria-pressed:text-teal-100';
 
 const palette=[0x4f9cad,0xf1b764,0x98bb7a,0xaa99cc,0xc77882,0x78b8fc,0xcea37e,0x9dabbf,0x249765];
@@ -31,19 +32,25 @@ function centerMark(point:number[],center:THREE.Vector3){
   map.colorSpace=THREE.SRGBColorSpace;
   const marker=new THREE.Sprite(new THREE.SpriteMaterial({map,sizeAttenuation:false,depthTest:false,depthWrite:false}));
   marker.position.fromArray(point).sub(center);
-  marker.scale.setScalar(.067);
+  marker.onBeforeRender=(_renderer,_scene,camera)=>{
+    if(camera instanceof THREE.OrthographicCamera)marker.scale.setScalar((camera.top-camera.bottom)*.075/camera.zoom);
+  };
   marker.renderOrder=10;
   return marker;
 }
 
-export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
+export function SolidViewer({previous=0,patterns,massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
   const parts=useMemo<Part[]>(()=>fixedMeshes?[...pieces,...fixedMeshes.map(f=>({name:f.name,pose:origin}))]:pieces,[pieces,fixedMeshes]);
   const meshes=useMemo(()=>fixedMeshes?[...stl,...fixedMeshes.map(f=>f.mesh)]:stl,[stl,fixedMeshes]);
   const shell=(i:number)=>i>=pieces.length && parts[i].name!=='PCBA';
-  const color=(i:number)=>i<pieces.length?palette[i]:shell(i)?0x9aaecf:palette[8];
+  const [layer,showLayer]=useState(0);
+  const [references,showReferences]=useState(true);
+  const color=(i:number)=>i>=pieces.length?(shell(i)?0x9aaecf:palette[8]):previous?(i<previous?0xffb247:0x3dd9cf):palette[i];
   const [opaque,solid]=useState(false);
   const host=useRef<HTMLDivElement>(null);
   const adjust=useRef<((options:Settings)=>void)|undefined>(undefined);
+  const [quad,split]=useState(false);
+  const layout=useRef<((quad:boolean)=>void)|undefined>(undefined);
   const orient=useRef<((view:number)=>void)|undefined>(undefined);
   const [cut,section]=useState<Cut>({axis:-1,percent:50,reverse:false});
   const [isolate,solo]=useState(false);
@@ -80,13 +87,15 @@ export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMe
     const models:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>[]=[];
     let marker:THREE.Sprite|undefined;
     let renderer:THREE.WebGLRenderer|undefined;
-    let controls:OrbitControls|undefined;
-    let observer:ResizeObserver|undefined;
+    let panes:ReturnType<typeof viewports>|undefined;
     const events=new AbortController();
     const gauge=rulers(scene);
     const rim=new THREE.LineBasicMaterial({color:0x5ef8e3});
     const contours:THREE.LineSegments[]=[];
     const alerts:THREE.LineSegments[]=[];
+    const oldEdges:THREE.LineSegments[]=[];
+    const amber=new THREE.LineBasicMaterial({color:0xffb247,transparent:true,opacity:.78,depthTest:false,depthWrite:false});
+    const oldRim=new THREE.LineBasicMaterial({color:0xffb247,transparent:true,depthTest:false,depthWrite:false});
     const red=new THREE.LineBasicMaterial({color:0xff385c,transparent:true,depthTest:false,depthWrite:false});
     let clipped:THREE.Plane|undefined;
     let measuring=false;
@@ -95,8 +104,13 @@ export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMe
       for(const [i,src] of meshes.entries()){
         const geometry=loader.parse(Uint8Array.from(atob(src),c=>c.charCodeAt(0)).buffer);
         const model=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:color(i),roughness:.58}));
+        if(i<previous){
+          const wire=new THREE.LineSegments(new THREE.EdgesGeometry(geometry,24),amber);
+          wire.renderOrder=3;
+          oldEdges.push(wire);model.add(wire);
+        }
         model.visible=!motion?.removed?.includes(parts[i].name);
-        const outline=new THREE.LineSegments(new THREE.BufferGeometry(),rim);
+        const outline=new THREE.LineSegments(new THREE.BufferGeometry(),i<previous?oldRim:rim);
         outline.visible=false;
         outline.renderOrder=4;
         model.add(outline);
@@ -140,10 +154,7 @@ export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMe
       }
       const size=box.getSize(new THREE.Vector3()).length();
       if(!(size>0&&Number.isFinite(size)))throw Error();
-      const camera=new THREE.PerspectiveCamera(36,1,size/2000,size*100);
-      camera.up.set(0,0,1);
-      if(motion)camera.position.set(-.48,-1,.58).setLength(size*1.36);
-      else camera.position.set(.65,-1,.9).setLength(size*1.7);
+      const home=(motion?new THREE.Vector3(-.48,-1,.58):new THREE.Vector3(.65,-1,.9)).setLength(size*2);
       const light=new THREE.DirectionalLight(0xfff4e1,2.4);
       light.position.set(3,-4,7);
       scene.add(light,new THREE.HemisphereLight(0xe8f3ff,0x9fb8d7,1.9));
@@ -153,61 +164,34 @@ export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMe
       renderer.setClearColor(0x0b1322);
       const canvas=renderer.domElement;
       el.appendChild(canvas);
-      controls=new OrbitControls(camera,canvas);
-      controls.minDistance=size*.12;
-      controls.maxDistance=size*10;
-      const render=()=>renderer!.render(scene,camera);
-      controls.addEventListener('change',render);
-      const home=camera.position.clone();
-      orient.current=view=>{
-        const dir=[home,new THREE.Vector3(0,-1,0),new THREE.Vector3(1,0,0),new THREE.Vector3(0,-.00001,1)][view];
-        const dims=box.getSize(new THREE.Vector3());
-        const depth=[0,dims.y,dims.x,dims.z][view];
-        const width=view===2?dims.y:dims.x;
-        const height=view===3?dims.y:dims.z;
-        const fit=depth/2+Math.max(width/camera.aspect,height)*.61/Math.tan(camera.fov*Math.PI/360);
-        camera.position.copy(dir).setLength(view===0?home.length():fit);
-        controls!.target.set(0,0,0);
-        controls!.update();
-        render();
-      };
-      observer=new ResizeObserver(()=>{
-        if(!el.clientWidth||!el.clientHeight)return;
-        renderer!.setSize(el.clientWidth,el.clientHeight);
-        camera.aspect=el.clientWidth/el.clientHeight;
-        camera.updateProjectionMatrix();
-        render();
-      });
-      observer.observe(el);
-      let start:THREE.Vector2|undefined;
-      canvas.addEventListener('pointerdown',e=>{start=new THREE.Vector2(e.clientX,e.clientY)},{signal:events.signal});
-      canvas.addEventListener('pointerup',e=>{
-        if(!start||start.distanceTo(new THREE.Vector2(e.clientX,e.clientY))>4)return;
-        const rect=canvas.getBoundingClientRect();
-        const ray=new THREE.Raycaster();
-        ray.setFromCamera(new THREE.Vector2(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height),camera);
+      panes=viewports(el,renderer,scene,box.getSize(new THREE.Vector3()),home,ray=>{
+        if(previous)return;
         const hit=ray.intersectObjects(models.filter(m=>m.visible&&m.material.opacity>.2),false)
           .find(h=>!clipped||clipped.distanceToPoint(h.point)>=-1e-7);
         if(measuring){
-          if(hit){reading(gauge.add(hit.point)??null);render()}
+          if(hit){reading(gauge.add(hit.point)??null);panes!.render()}
         }else select(models.findIndex(m=>m===hit?.object));
-      },{signal:events.signal});
+      },events.signal);
+      layout.current=panes.layout;
+      orient.current=panes.orient;
       const levels=parts.map((p,i)=>{
         if(!fixedMeshes)return i/Math.max(1,models.length-1)-.5;
         if(i<pieces.length)return (i+1)/(pieces.length+1)*.65;
         return p.name==='Tray' ? -.55 : p.name==='Lid' ? .7 : 0;
       });
-      adjust.current=({chosen,offset,frame,opaque,showCenter,cut,isolate,measure})=>{
+      adjust.current=({layer,references,chosen,offset,frame,opaque,showCenter,cut,isolate,measure})=>{
         measuring=measure;
-        canvas.style.cursor=measure?'crosshair':'grab';
+        el.style.cursor=measure?'crosshair':'grab';
         gauge.clear();reading(undefined);
         clipped=sectionPlane(box,cut);
         if(marker)marker.visible=showCenter;
+        amber.clippingPlanes=clipped?[clipped]:null;
+        for(const wire of oldEdges)wire.visible=layer===0;
         for(const lines of alerts)lines.visible=!measure&&!clipped;
-        camera.zoom=1/(1+.005*offset);
-        camera.updateProjectionMatrix();
+        panes!.spread(2*Math.max(...levels.map(Math.abs))*size*.68*offset/100);
         models.forEach((m,i)=>{
           m.visible=!motion?.removed?.includes(parts[i].name)&&(!isolate||i===chosen);
+          if(previous)m.visible=i>=pieces.length?references&&layer!==1:layer===0||layer===(i<previous?1:2);
           const pose=base[i].clone();
           const transform=matrices[i]?.[frame];
           if(transform)pose.premultiply(transform);
@@ -231,34 +215,50 @@ export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMe
           m.material.emissive.setHex(chosen===i?0x165654:failed?0x661017:0);
           const ghost=shell(i) && !opaque && chosen!==i;
           m.material.opacity=ghost ? .16 : chosen>=0&&chosen!==i ? .23 : 1;
-          m.material.transparent=m.material.opacity<1;
+          if(previous&&i<previous){
+            m.material.opacity=layer?1:.22;
+            m.material.depthTest=!!layer;
+          }
+          const transparent=m.material.opacity<1;
+          if(m.material.transparent!==transparent){
+            m.material.transparent=transparent;
+            m.material.needsUpdate=true;
+          }
           m.material.depthWrite=!m.material.transparent;
         });
-        render();
+        panes!.render();
       };
     }catch{fail(true)}
     return ()=>{
-      adjust.current=undefined;orient.current=undefined;
+      layout.current=undefined;adjust.current=undefined;orient.current=undefined;
       gauge.dispose();rim.dispose();red.dispose();
-      for(const line of alerts)line.geometry.dispose();
+      amber.dispose();oldRim.dispose();
+      for(const line of [...alerts,...oldEdges])line.geometry.dispose();
       for(const line of contours)line.geometry.dispose();
-      events.abort();observer?.disconnect();controls?.dispose();
+      events.abort();panes?.dispose();
       for(const m of models){m.geometry.dispose();m.material.dispose()}
       marker?.material.map?.dispose();marker?.material.dispose();
       renderer?.dispose();renderer?.domElement.remove();
     };
-  },[meshes,parts,motion,massCenter,patterns]);
-  useLayoutEffect(()=>adjust.current?.({chosen:selected,offset:spread,frame:index,opaque,showCenter:mark&&initial,cut,isolate,measure}),
-    [selected,spread,meshes,parts,index,motion,opaque,massCenter,mark,initial,cut,isolate,measure,patterns]);
+  },[meshes,parts,motion,massCenter,patterns,previous]);
+  useLayoutEffect(()=>layout.current?.(quad),[quad,meshes,parts,motion,massCenter,patterns,previous]);
+  useLayoutEffect(()=>adjust.current?.({layer,references,chosen:selected,offset:spread,frame:index,opaque,showCenter:mark&&initial,cut,isolate,measure}),
+    [previous,layer,references,selected,spread,meshes,parts,index,motion,opaque,massCenter,mark,initial,cut,isolate,measure,patterns]);
   if(failed)return <p className="text-amber-300">{zh?'交互预览不可用，请切换至 STEP 快照。':'Interactive view unavailable. Switch to a STEP snapshot.'}</p>;
   return <div ref={wrapper} className={'space-y-2 text-xs '+(expanded?'fixed inset-0 overflow-auto bg-slate-900 p-4 text-slate-100 z-50':'')}>
     <div className="flex gap-1 items-center flex-wrap">
       <button className={tool} onClick={()=>void enlarge()}>{expanded?(zh?'退出全屏':'Exit fullscreen'):(zh?'全屏':'Fullscreen')}</button>
-      {(zh?['复位','前','右','顶']:['Reset','Front','Right','Top']).map((v,i)=><button className={tool} key={i} onClick={()=>orient.current?.(i)}>{v}</button>)}
+      <button className={tool} aria-pressed={quad} onClick={()=>split(!quad)}>{zh?'四视图':'Quad view'}</button>
+      <button className={tool} onClick={()=>orient.current?.(-1)}>{zh?'复位':'Reset'}</button>
+      {views.map((v,i)=><button className={tool} key={i} aria-label={zh?v.zh:v.en+' view'} onClick={()=>orient.current?.(i)}>{zh?v.zh:v.en}</button>)}
+      {previous?(zh?['叠加','修改前','当前']:['Overlay','Before','Current']).map((label,i)=>
+        <button key={label} className={tool} aria-pressed={layer===i} style={{color:['','#ffb247','#3dd9cf'][i]}} onClick={()=>showLayer(i)}>{label}</button>):<>
       <button className={tool} disabled={spread!==0} aria-pressed={measure} onClick={()=>ruler(!measure)}>{zh?'两点测量':'Measure'}</button>
-      <button className={tool} disabled={selected<0} aria-pressed={isolate} onClick={()=>solo(!isolate)}>{zh?'隔离选件':'Isolate'}</button>
+      <button className={tool} disabled={selected<0} aria-pressed={isolate} onClick={()=>solo(!isolate)}>{zh?'隔离选件':'Isolate'}</button></>}
     </div>
-    <div ref={host} className="w-full overflow-hidden rounded-lg" style={{height:expanded?'max(260px,calc(100vh - 275px))':'clamp(256px,35vh,380px)'}}/>
+    <div ref={host} className="relative w-full overflow-hidden rounded-lg" style={{height:expanded?'max(260px,calc(100vh - 275px))':quad?'clamp(340px,51vh,580px)':'clamp(256px,35vh,380px)'}}>
+      <ViewCube zh={zh} quad={quad} orient={i=>orient.current?.(i)}/>
+    </div>
     <div className="flex gap-1 items-center flex-wrap">
       <span>{zh?'剖切':'Section'}</span>
       {[zh?'关闭':'Off','X','Y','Z'].map((v,i)=><button key={i} className={tool} disabled={spread!==0&&i>0} aria-pressed={cut.axis===i-1} onClick={()=>section({...cut,axis:i-1})}>{v}</button>)}
@@ -272,20 +272,26 @@ export function SolidViewer({patterns,massCenter,parts:pieces,meshes:stl,fixedMe
     {measure&&<p className="text-amber-300 tabular-nums" role="status">{delta?
       (zh?'网格估算 ':'Mesh estimate ')+'≈ '+delta.length().toFixed(3)+' mm · ΔXYZ ('+delta.toArray().map(n=>n.toFixed(3)).join(', ')+') mm':
       delta===null?(zh?'点选第二个表面点':'Pick a second surface point'):(zh?'点选两个可见表面点。网格估算，不用于公差验收。':'Pick two visible surface points. Mesh estimate only, not for tolerances.')}</p>}
-    <div className="flex items-center gap-2 flex-wrap">
+    {!previous&&<div className="flex items-center gap-2 flex-wrap">
       {parts.map((part,i)=>!motion?.removed?.includes(part.name)&&<button key={part.name} aria-pressed={selected===i} className="border border-slate-700 rounded px-2 py-1 cursor-pointer"
         style={{color:'#'+color(i).toString(16)}} onClick={()=>select(selected===i?-1:i)}>{part.name}</button>)}
       {parts[selected]?.volume!=null && <span>{parts[selected].volume.toFixed(2)} mm³</span>}
-    </div>
+    </div>}
     {massCenter && <label className="flex gap-2 items-center text-amber-300">
       <input type="checkbox" checked={initial&&mark} disabled={!initial} onChange={e=>toggle(e.target.checked)}/>
       {zh?'显示机械件重心 · 仅完整初始位姿':'Mechanical center of mass · full initial assembly only'}
     </label>}
-    {fixedMeshes?.length===3 && <label className="flex items-center gap-2">
+    {previous>0&&!!fixedMeshes?.length&&<label className="flex items-center gap-2">
+      <input type="checkbox" checked={references&&layer!==1} disabled={layer===1} onChange={e=>showReferences(e.target.checked)}/>
+      {zh?'显示当前版本的联查参照':'Show current build references'} · {fixedMeshes.map(m=>m.name).join(' / ')}
+    </label>}
+    {fixedMeshes?.length===3 && (!previous||references&&layer!==1) && <label className="flex items-center gap-2">
       <input type="checkbox" checked={opaque} onChange={e=>solid(e.target.checked)}/>{zh?'不透明外壳':'Opaque case'}
     </label>}
-    {!motion && parts.length>1 && <label className="flex items-center gap-2">{zh?'爆炸图':'Explode'}
+    {!previous && !motion && parts.length>1 && <label className="flex items-center gap-2">{zh?'爆炸图':'Explode'}
       <input className="flex-1 accent-teal-400 min-w-0" type="range" min="0" max="100" value={spread} onChange={e=>{explode(+e.target.value);ruler(false);section({...cut,axis:-1})}}/>{spread}%</label>}
-    <p className="text-slate-400">{zh?'拖动旋转，滚轮缩放，点击选件。网格仅供预览。':'Drag to rotate, scroll to zoom, click to select. Meshes are for preview only.'}</p>
+    {previous>0&&layer===0&&<p className="text-amber-300">{zh?'橙色为修改前的半透明模型和轮廓，青色为当前模型。':'Amber outlines and shading show the previous build. Teal shows the current build.'}</p>}
+    {quad&&<p className="text-slate-400">{zh?'左上视图可旋转。其余三视图拖动平移，各视图独立缩放。':'Orbit at top left. Drag the fixed views to pan. Zoom each view independently.'}</p>}
+    {!previous&&!quad&&<p className="text-slate-400">{zh?'拖动旋转，滚轮缩放，点击选件。网格仅供预览。':'Drag to rotate, scroll to zoom, click to select. Meshes are for preview only.'}</p>}
   </div>;
 }
