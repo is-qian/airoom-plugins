@@ -34,6 +34,8 @@ description: 设计 SolidCraft 零件、静态装配与 KiCad 外壳，核对装
 - ports 可按唯一位号跟随封装包络，例如 [{"reference":"J1","face":"south","clearance":0.6,"plug":{"width":9,"height":4,"projection":3}}]。核实朝向、单边余量和 heights。顶窗用 top，侧孔用矩形板四边，移除重复固定窗。可选的侧向 plug 按配对插头填宽、高和肩部至前端长度。复核 links.ports 的 rect、reach、clearancePerSide 和 spare。伸出长度未知时说明未核实。检查终点为器件包络面，不能据此认定插合成功。
 - openings 最多 12 个上盖窗口，每项 [中心X,中心Y,宽,深]。sides 最多 8 项，每项形如 {"face":"north","rect":[22,3,10,4]}。north、south、west、east 分别为板上、下、左、右边。rect 为沿边中心、中心 Z、宽、高，沿边从左或从上量。孔间隔至少 0.5。默认 D、J 位号开窗仅供参考，须核对真实器件。
 - 用 mechanical 再提交 path、revision、plan 检查。列出冲突、估算和未检查项。radius 是外圆角半径，范围 0 至壁厚。ribs 可加底柱加强筋。lidScrews 为 true 时在选定安装孔上方生成带贯穿孔的上盖压柱。核对螺钉长度、头径、导孔、板厚和顶部元件。默认合盖实体检查仅覆盖上下壳，未核对紧固件。包络检查不能验证实物装配、打印收缩、螺钉配合或散热。不可将模型生成等同试装成功。
+- 可给选中支柱统一配置 screw。按实际数据填写 diameter、头下长度 length、headDiameter、headHeight、lengthTolerance 和 gripTolerance 两个单向偏差、最小伸入 minEngagement、孔底余量 tipClearance、刀杆直径 driverDiameter、从头顶到手柄的 reach 及 handleDiameter。lidScrews 关闭时先固定 PCB 再合盖，开启时先合盖再拧紧。
+- 逐孔核对 links.screws 的长度区间 lengthRange、伸入范围 penetration、tipGap、radialGap 和手柄避障 minReach。区间为空或 issues 非空时调整并重查。solidCheck 另核对 screw#孔号 的 STEP 冲突和缺失模型。仅覆盖竖直操作，先拔外接插头。不得把几何伸入当作有效螺纹或强度证明。静态装配联查前移除 screw。
 - 可添加 plug 对象检查顶部直插，含 reference、width、depth、stop。矩形插头以正面目标器件包络为中心沿 Z 轴移动，stop 是完全插入时插头下端距 PCB 上表面的高度。用配对插头尺寸，缺数据时明确标记估算。检查开窗、压柱和相邻器件，未核对配合面和线缆。
 - 交稿附一个名为 hardware-enclosure 的 Markdown 代码块，其中仅写含 path、revision（完整 64 位摘要）、plan（完整参数）的 JSON 对象。等用户在硬件面板批准。板变更后重新读取并复核装配。
 - 矩形壳可用 snaps 加两侧外卡扣，不能同时开东西侧孔。timeline 为 true 时导出 SolidCraft 特征脚本和可编辑文件，要求直角矩形。正交异形板暂用平直壁、支柱和上盖开窗。
