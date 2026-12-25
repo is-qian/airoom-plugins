@@ -6,6 +6,8 @@ import {Placement, MotionReview, RemovalPlan, RemovalReview} from './SolidMotion
 import {MassReview,SolidFeatures,type Mass} from './SolidFeatures';
 import {SolidParameters,type ParameterReport} from './SolidParameters';
 import type {PatternCheck} from '../section';
+import {recordBuild,type Build} from '../buildHistory';
+import {BuildComparison} from './BuildComparison';
 import {SolidViewer} from './SolidViewer';
 import {type Plan,type RemovalReport,type MotionReport,worstFrame,newSketch,solidPlan,solidRequest} from '../solid';
 
@@ -37,6 +39,11 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
   const [past,remember]=useState<string[]>([]);
   const [future,redo]=useState<string[]>([]);
   const [linked,link]=useState(false);
+  const [history,record]=useState<Build[]>([]);
+  const [baseline,compare]=useState(0);
+  const scope=JSON.stringify([path,revision,linked]);
+  const builds=history[0]?.scope===scope?history:[];
+  const previous=builds.slice(1).find(b=>b.id===baseline)??builds[1];
   const [index,seek]=useState(0);
   const [stage,setStage]=useState(-1);
   const [view,select]=useState('iso');
@@ -87,6 +94,8 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           req.plan=fresh.plan;
         }
         const r=await query<Report>(req);
+        record(h=>recordBuild(h,scope,req.plan,r));
+        compare(0);
         const blocked=r.removal?.steps.findIndex(s=>s.sweep?.status!=='clear')??-1;
         inspectMotion(r,blocked>=0?blocked:r.motion||!r.removal?-1:0);
         show(r);
@@ -100,14 +109,24 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
   }
   const views=Object.keys(report?.views??{});
   if(report?.meshes)views.push('orbit');
+  if(report&&previous)views.push('compare');
   const current=views.includes(view)?view:views[0];
-  const angles:Record<string,string>=zh?{orbit:'交互 3D',iso:'轴测',front:'正视',bottom:'底视'}:{orbit:'Orbit 3D',iso:'Isometric',front:'Front',bottom:'Bottom'};
+  const angles:Record<string,string>=zh?{compare:'版本对比',orbit:'交互 3D',iso:'轴测',front:'正视',bottom:'底视'}:{compare:'Compare builds',orbit:'Orbit 3D',iso:'Isometric',front:'Front',bottom:'Bottom'};
   const fitLabels=zh?{clear:'符合',out_of_range:'间隙超限',outside_limits:'实体直径超限',ambiguous_geometry:'无唯一配合面'}:{clear:'Clear',out_of_range:'Outside clearance range',outside_limits:'Diameter outside limits',ambiguous_geometry:'No unique mating surfaces'};
   const labels=zh?{fit:'配合异常',no_contact:'未贴合',gap:'间隙不足',overlap:'实体干涉',clear:'符合'}:{fit:'Fit issue',no_contact:'No contact',gap:'Low gap',overlap:'Overlap',clear:'Clear'};
   return <details className="rounded-lg border border-slate-700 px-3 py-2 bg-slate-900 text-xs text-slate-200">
     <summary className="cursor-pointer font-semibold">{zh?'SolidCraft · 零件与装配':'SolidCraft · Parts and assembly'}</summary>
     <fieldset disabled={busy} className="space-y-3 min-w-0 mt-3 border-0 p-0">
       {!available && <p className="text-amber-300">{zh?'需要 SolidCraft 和 CAD 运行时':'Requires SolidCraft and the CAD runtime'}</p>}
+      {!!builds.length&&!report?.proposal&&<details className="space-y-1">
+        <summary className="cursor-pointer text-teal-300">{zh?'重建历史':'Build history'} · {builds.length}</summary>
+        <p className="text-slate-400">{zh?'仅保留当前面板最近 4 份不同方案。恢复后需重新检查。':'Last four distinct plans in this panel. Rebuild after restoring.'}</p>
+        {builds.map(b=><div key={b.id} className="flex gap-2 items-center">
+          <span className="flex-1 break-all">#{b.id} · {b.parts.map(p=>p.name).join(' / ')} · {b.blocked?(zh?'已拦截':'Blocked'):(zh?'检查通过':'Clear')}</span>
+          <button className={button} onClick={()=>write(JSON.parse(b.source))}>{zh?'恢复参数':'Restore plan'} #{b.id}</button>
+        </div>)}
+        <button className={button} onClick={()=>record([])}>{zh?'清空重建历史':'Clear build history'}</button>
+      </details>}
       {!report?.proposal && <>
         <div className="flex flex-wrap gap-2 items-center">
           <button className={button} onClick={()=>void run('solid_example')}>{zh?'载入底板与阶梯销示例':'Load plate and pin example'}</button>
@@ -181,7 +200,14 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
         </div>
         {views.length>1 && <div className="flex flex-wrap gap-1">{views.map(k=>
           <button key={k} aria-pressed={k===current} className={button+(k===current?' bg-teal-900 text-teal-100':'')} onClick={()=>select(k)}>{angles[k]}</button>)}</div>}
-        {current==='orbit' && report.meshes?<SolidViewer key={stage} patterns={report.patterns} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='compare'&&previous?<div className="space-y-2">
+          <label>{zh?'对比基准':'Baseline'}
+            <select className={field} value={previous.id} onChange={e=>compare(+e.target.value)}>
+              {builds.slice(1).map(b=><option key={b.id} value={b.id}>#{b.id} · {b.parts.map(p=>p.name).join(' / ')} · {b.blocked?(zh?'已拦截':'Blocked'):(zh?'检查通过':'Clear')}</option>)}
+            </select>
+          </label>
+          <BuildComparison before={previous} after={builds[0]} fixedMeshes={report.fixedMeshes} zh={zh}/>
+        </div>:current==='orbit' && report.meshes?<SolidViewer key={stage} patterns={report.patterns} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
         {current==='orbit' && report.board && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
         {report.removal && <RemovalReview report={report.removal} selected={stage} select={i=>inspectMotion(report,i)} zh={zh} hasMotion={!!report.motion}/>}
         {active && <MotionReview motion={active} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
