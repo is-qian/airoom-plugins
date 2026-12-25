@@ -4,6 +4,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::sketch::{self, Dimension};
 
+mod advanced;
+pub use advanced::{profiles, tray};
+
 type Point = [f64; 3];
 
 #[derive(Deserialize)]
@@ -232,6 +235,49 @@ struct Mate {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Feature {
+    Grid {
+        seed: usize,
+        columns: u16,
+        rows: u16,
+        pitch_x: f64,
+        pitch_y: f64,
+    },
+    Circular {
+        seed: usize,
+        count: u16,
+        cx: f64,
+        cy: f64,
+    },
+    Mirror {
+        seed: usize,
+        axis: String,
+        distance: f64,
+    },
+    Shell {
+        face: String,
+        thickness: f64,
+    },
+    Loft {
+        at: Point,
+        op: Op,
+        diameter: f64,
+        end_diameter: f64,
+        height: f64,
+    },
+    Sweep {
+        at: Point,
+        op: Op,
+        diameter: f64,
+        radius: f64,
+        angle: f64,
+    },
+    Rib {
+        at: Point,
+        dx: f64,
+        dy: f64,
+        thickness: f64,
+        height: f64,
+    },
     Fastener {
         family: String,
         size: String,
@@ -511,6 +557,7 @@ impl Part {
         {
             return tooling::insert(family, size, *length);
         }
+        let seeds = self.pattern_seeds()?;
         let mut steps = vec![];
         for (i, f) in self.features.iter().enumerate() {
             let err = || {
@@ -530,7 +577,7 @@ impl Part {
                         names.len() == edges.len() && names.iter().all(|n| topology_name(n))
                     })
             };
-            let (command, params) = match f {
+            let (command, mut params) = match f {
                 Feature::Box {
                     at,
                     size: [x, y, z],
@@ -602,8 +649,11 @@ impl Part {
                     "solid.chamfer",
                     json!({"edges":edges,"distance":distance,"tangent_chain":false}),
                 ),
-                _ => return Err(err()),
+                _ => f.advanced(i, &mut steps).ok_or_else(err)?,
             };
+            if seeds.contains(&(i + 1)) {
+                params["name"] = json!(format!("Seed{}", i + 1));
+            }
             steps.push(json!({"command":command,"params":params}));
         }
         Ok(json!(steps))
@@ -880,7 +930,21 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     let python = worker().ok_or_else(|| invalid("CAD runtime unavailable"))?;
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
-    let mut job = json!({"plan":plan,"preview":!agent});
+    let numbers: Vec<Vec<usize>> = resolved.source["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            p["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| (f["suppressed"] != true).then_some(i + 1))
+                .collect()
+        })
+        .collect();
+    let mut job = json!({"plan":plan,"preview":!agent,"featureNumbers":numbers});
     let parent = if let Some((d, mut board)) = linked {
         if !plan["enclosure"].is_null() {
             let shell: Plan = serde_json::from_value(plan["enclosure"].clone())?;

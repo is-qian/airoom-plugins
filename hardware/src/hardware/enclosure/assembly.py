@@ -52,7 +52,8 @@ def bounds(shape):
 
 def properties(shape):
     props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, props)
+    # Adaptive integration keeps trimmed conical faces accurate.
+    BRepGProp.VolumeProperties_s(shape, props, 1e-7)
     return props
 
 
@@ -83,6 +84,78 @@ def axis(part, body, index):
                 return x, y
         faces.Next()
     raise ValueError("No surviving cylindrical datum")
+
+
+def members(feature, seed):
+    x, y, _ = seed["at"]
+    if feature["kind"] == "grid":
+        for row in range(feature["rows"]):
+            for col in range(feature["columns"]):
+                yield x + col*feature["pitch_x"], y + row*feature["pitch_y"]
+    elif feature["kind"] == "circular":
+        cx, cy = feature["cx"], feature["cy"]
+        for i in range(feature["count"]):
+            angle = i * math.tau / feature["count"]
+            c, s = math.cos(angle), math.sin(angle)
+            yield cx + (x-cx)*c - (y-cy)*s, cy + (x-cx)*s + (y-cy)*c
+    else:
+        yield x, y
+        twice = 2 * feature["distance"]
+        yield (twice-x, y) if feature["axis"] == "x" else (x, twice-y)
+
+
+def cylindrical_walls(body):
+    faces = TopExp_Explorer(body, TopAbs_FACE)
+    while faces.More():
+        face = TopoDS.Face(faces.Current())
+        faces.Next()
+        surface = BRepAdaptor_Surface(face)
+        if surface.GetType() != GeomAbs_Cylinder:
+            continue
+        cyl = surface.Cylinder()
+        axis = cyl.Axis()
+        if abs(axis.Direction().Z()) < 1-1e-9 or abs(surface.LastUParameter()-surface.FirstUParameter()-math.tau) > 1e-6:
+            continue
+        # A trimmed wall can still span a full turn in the parameter space.
+        lo, hi = bounds(face)[2::3]
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, props, 1e-7)
+        if math.isclose(props.Mass(), math.tau*cyl.Radius()*(hi-lo), rel_tol=1e-6):
+            yield (axis.Location().Coord()[:2], cyl.Radius()*2, face.Orientation(), (lo, hi))
+
+
+def check_patterns(part, body, numbers):
+    features = part["features"]
+    if not any("seed" in f for f in features):
+        return
+    walls = list(cylindrical_walls(body))
+    used = {}
+    for i, f in enumerate(features):
+        if "seed" not in f:
+            continue
+        seed = features[f["seed"]-1]
+        side = TopAbs_REVERSED if seed["op"] == "cut" else TopAbs_FORWARD
+        z = seed["at"][2]
+        centers = list(members(f, seed))
+        missing = []
+        for n, xy in enumerate(centers):
+            # A surviving wall may be shared only by repeat uses of the same original.
+            owner = (f["seed"], 0) if n == 0 else (i+1, n)
+            match = next((k for k, (center, diameter, orientation, (lo, hi)) in enumerate(walls)
+                          if orientation == side and near(center, xy, 1e-5)
+                          and abs(diameter-seed["diameter"]) <= 1e-5
+                          and min(hi, z+seed["height"])-max(lo, z) > 1e-6
+                          and used.get(k, owner) == owner), None)
+            if match is None:
+                missing.append(xy)
+            else:
+                used[match] = owner
+        report.setdefault("patterns", []).append(dict(part=part["name"], feature=numbers[i],
+            seed=numbers[f["seed"]-1], kind=f["kind"], diameter=seed["diameter"],
+            centerZ=z+seed["height"]/2,
+            expected=len(centers), verified=len(centers)-len(missing), missing=missing))
+        if missing:
+            report["issues"].append(f"{part['name']} #{numbers[i]}: {len(missing)} unverified pattern walls")
 
 
 def placement(part, body):
@@ -447,6 +520,7 @@ for index, part in enumerate(plan["parts"], 1):
     v = verify(body, native["volume_mm3"], bbox["min"] + bbox["max"])
     center = properties(body).CentreOfMass()
     require(near(center.Coord(), native["center_of_mass"]))
+    check_patterns(part, body, job["featureNumbers"][index-1])
     pose, relative = placement(part, body)
     local[name] = part, body
     poses[name] = pose

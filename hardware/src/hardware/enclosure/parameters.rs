@@ -180,7 +180,10 @@ fn bind(item: &mut Value, scope: Scope, label: &str, values: &Values) -> Result<
             (Scope::Part | Scope::Feature, ["at", "0" | "1" | "2"]) => true,
             (
                 Scope::Feature,
-                ["size", "0" | "1" | "2"] | ["height" | "diameter" | "radius" | "distance"],
+                ["size", "0" | "1" | "2"]
+                | ["height" | "diameter" | "radius" | "distance" | "columns" | "rows" | "count"
+                | "pitch_x" | "pitch_y" | "cx" | "cy" | "angle" | "end_diameter" | "thickness"
+                | "dx" | "dy"],
             ) => true,
             (Scope::Feature, ["points", index, "0" | "1"]) => {
                 index.parse::<usize>().is_ok_and(|i| i < 64)
@@ -199,7 +202,15 @@ fn bind(item: &mut Value, scope: Scope, label: &str, values: &Values) -> Result<
             .pointer_mut(&format!("/{}", key.join("/")))
             .filter(|s| s.is_number())
             .ok_or_else(|| err("expected an existing numeric dimension"))?;
-        *slot = json!(evaluate(expr, values).map_err(|e| err(&e))?);
+        let value = evaluate(expr, values).map_err(|e| err(&e))?;
+        *slot = if matches!(field.as_str(), "columns" | "rows" | "count") {
+            if !(1.0..=64.).contains(&value) || value.fract() != 0. {
+                return Err(err("expected a whole number from 1 to 64"));
+            }
+            json!(value as u16)
+        } else {
+            json!(value)
+        };
     }
     Ok(())
 }
@@ -248,6 +259,16 @@ pub(super) fn resolve_for(mut source: Value, board: Option<[f64; 3]>) -> Result<
                 Some(Value::Bool(true)) if i > 0 && feature["kind"] != "fastener" => true,
                 _ => return Err(invalid("Only secondary custom features can be suppressed")),
             };
+            if let Some(seed) = feature.get("seed") {
+                let index = seed
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n >= 2 && *n <= i)
+                    .ok_or_else(|| invalid(&format!("{label} needs an earlier seed")))?;
+                if !skip && indices[index].is_none() {
+                    return Err(invalid(&format!("{label} references a suppressed seed")));
+                }
+            }
             if skip {
                 suppressed.push(label);
                 indices.push(None);
@@ -255,7 +276,7 @@ pub(super) fn resolve_for(mut source: Value, board: Option<[f64; 3]>) -> Result<
                 if count != i
                     && matches!(
                         feature["kind"].as_str(),
-                        Some("offset_face" | "chamfer" | "fillet")
+                        Some("offset_face" | "chamfer" | "fillet" | "shell")
                     )
                 {
                     return Err(invalid("Suppress downstream face and edge edits before changing their input history"));
@@ -299,11 +320,20 @@ pub(super) fn resolve_for(mut source: Value, board: Option<[f64; 3]>) -> Result<
             }
             p["mate"]["axes"] = json!(adjusted);
         }
+        let indices = p["name"].as_str().and_then(|name| maps.get(name));
         let features = p["features"].as_array_mut().unwrap();
         for f in features.iter_mut() {
             strip(f, "formulas");
             if f["suppressed"] != true {
                 strip(f, "suppressed");
+                if let Some(seed) = f["seed"].as_u64() {
+                    let active = indices
+                        .and_then(|m| m.get(seed as usize))
+                        .copied()
+                        .flatten()
+                        .ok_or_else(|| invalid("Missing pattern seed"))?;
+                    f["seed"] = json!(active);
+                }
             }
         }
         // Validate inactive feature schemas as well, without executing their geometry.
