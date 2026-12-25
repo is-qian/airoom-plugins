@@ -172,13 +172,16 @@ if options["pcba"]:
     for name, body in bodies.items():
         checks["pcba/" + name] = interference(assembly, body)
     bodies["pcba"] = assembly
+plug_count = 0
 for item in geometry:
     if item["kind"] == "sweep":
+        plug_count += 1
+        key = "plug" if plug_count == 1 else f"plug{plug_count}"
         sweep = BRepPrimAPI_MakeBox(gp_Pnt(*item["at"]), *item["size"]).Shape()
-        report["plug_mm3"] = {
+        report[key + "_mm3"] = {
             name: interference(sweep, bodies[name]) for name in ("tray", "lid")
         }
-        checks.update({"plug/" + k: v for k, v in report["plug_mm3"].items()})
+        checks.update({key + "/" + k: v for k, v in report[key + "_mm3"].items()})
 if options["motion"]:
     probes = list(sweep_boxes(options["motion"]))
     for name, body in bodies.items():

@@ -1833,3 +1833,177 @@ async fn solid_pcba_gap_overlap_coverage_and_revision() {
     assert_eq!(partial["status"], "blocked");
     assert!(partial.get("proposal").is_none());
 }
+
+fn linked_board() -> String {
+    MECH_BOARD.replace(r#"(at 104 85 90)"#,r#"(property "Reference" "H1")(at 104 85 90)"#)
+        .replace(r#"(footprint "LED""#,r#"(footprint "Mount"(property "Reference" "H2")(at 139 86)(pad "" np_thru_hole circle(at 0 0)(drill 2.7)))
+(footprint "LED""#)
+}
+
+#[tokio::test]
+async fn enclosure_rebinds_ports_and_posts_after_hole_order_changes() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let path = "Board.kicad_pcb";
+    let board = linked_board();
+    fs::write(root.join(path), &board).unwrap();
+    let get = |plan: Option<Value>, agent| {
+        query(
+            root,
+            request(json!({"action":"mechanical","path":path,"plan":plan})),
+            agent,
+        )
+    };
+    let first = get(None, false).await.unwrap();
+    assert_eq!(first["plan"]["mountRefs"], json!(["H1", "H2"]));
+    let mut plan = first["plan"].clone();
+    plan["mountRefs"] = json!(["H1"]);
+    plan["lidScrews"] = json!(true);
+    plan["openings"] = json!([]);
+    plan["ports"] = json!([{"reference":"J1","face":"north","clearance":0.5,"plug":{"width":2,"height":4,"projection":5}},{"reference":"D1","face":"top","clearance":1}]);
+    let a = get(Some(plan.clone()), true).await.unwrap();
+    assert_eq!(a["issues"], json!([]));
+    assert_eq!(a["links"]["ports"][0]["rect"], json!([22., 4.1, 3., 6.]));
+    assert_eq!(a["links"]["ports"][0]["spare"], 0.);
+    assert_eq!(a["links"]["mounts"][0]["index"], 1);
+    assert!(a.get("shapes").is_none());
+    let changed = board
+        .replace("104 85", "108 119")
+        .replace("122 83.5", "127 83.5")
+        .replace("113 92", "118 92");
+    fs::write(root.join(path), &changed).unwrap();
+    let b = get(Some(plan.clone()), false).await.unwrap();
+    assert_eq!(b["issues"], json!([]));
+    assert_eq!(b["links"]["ports"][0]["rect"][0], 27.);
+    assert_eq!(b["links"]["ports"][1]["rect"], json!([18., 12., 4., 4.]));
+    assert_eq!(
+        b["links"]["mounts"][0],
+        json!({"reference":"H1","index":2,"hole":[8.,38.,2.7]})
+    );
+    let posts: Vec<_> = b["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["bore"].as_f64().unwrap() > 0.)
+        .collect();
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|s| s["at"][0] == 8. && s["at"][1] == -38.));
+    assert_eq!(a["plan"], b["plan"]);
+    assert!(query(root,request(json!({"action":"save_enclosure","path":path,"revision":a["revision"],"plan":plan,"cad":a["cad"]})),false).await.is_err());
+    for bad in [
+        changed.replace("H1", "H2"),
+        changed.replace("H2", "H1"),
+        changed.replace("D1", "J1"),
+        changed.replace("J1", "J9"),
+        changed.replace(
+            "(drill 2.7))",
+            "(drill 2.7))(pad \"\" np_thru_hole circle(at 0 0)(drill 2.7))",
+        ),
+    ] {
+        fs::write(root.join(path), bad).unwrap();
+        assert!(get(Some(plan.clone()), false).await.is_err());
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn linked_side_plugs_check_four_axes_back_side_and_blocked_paths() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let path = "Board.kicad_pcb";
+    fs::write(root.join(path), linked_board()).unwrap();
+    let mut req = json!({"path":path,"action":"mechanical"});
+    let get = |r: &Value| query(root, request(r.clone()), false);
+    let first = get(&req).await.unwrap();
+    let mut plan = first["plan"].clone();
+    plan["openings"] = json!([]);
+    plan["heights"] = json!({"J1":4});
+    plan["ports"] =
+        json!([{"reference":"J1","face":"north","clearance":0.5,"plug":{"width":2.6,"height":4}}]);
+    for (face, expected, reach) in [
+        ("north", [20.7, -2.5, 1.6], 5.),
+        ("south", [20.7, -51.5, 1.6], 42.),
+        ("west", [-7.5, -4.8, 1.6], 23.5),
+        ("east", [23., -4.8, 1.6], 23.5),
+    ] {
+        plan["ports"][0]["face"] = json!(face);
+        req["plan"] = plan.clone();
+        let r = get(&req).await.unwrap();
+        let port = &r["links"]["ports"][0];
+        assert_eq!(port["reach"], reach);
+        for (i, n) in expected.into_iter().enumerate() {
+            assert!((port["sweep"]["at"][i].as_f64().unwrap() - n).abs() < 1e-8);
+        }
+    }
+    plan["ports"][0]["face"] = json!("north");
+    req["plan"] = plan.clone();
+    assert_eq!(get(&req).await.unwrap()["issues"], json!([]));
+    for (key, n, msg) in [
+        ("projection", 4.9, "too short"),
+        ("width", 2.61, "0.2 mm"),
+        ("height", 4.3, "crosses PCB"),
+    ] {
+        req["plan"] = plan.clone();
+        req["plan"]["ports"][0]["plug"][key] = json!(n);
+        let r = get(&req).await.unwrap();
+        assert!(r["issues"].to_string().contains(msg), "{r}");
+        let save = json!({"path":path,"action":"save_enclosure","revision":first["revision"],"plan":req["plan"],"cad":first["cad"]});
+        assert!(get(&save).await.is_err());
+    }
+    req["plan"] = plan.clone();
+    req["plan"]["ports"][0]["face"] = json!("west");
+    req["plan"]["lidScrews"] = json!(true);
+    assert!(get(&req).await.unwrap()["issues"]
+        .to_string()
+        .contains("near post"));
+    req["plan"]["ports"] =
+        json!([{"reference":"R1","face":"east","clearance":0.5,"plug":{"width":2,"height":0.8}}]);
+    assert_eq!(
+        get(&req).await.unwrap()["links"]["ports"][0]["rect"][1],
+        -0.45
+    );
+    req["plan"]["ports"][0]["face"] = json!("top");
+    assert!(get(&req).await.is_err());
+    req["plan"] = plan.clone();
+    req["plan"]["mounts"] = json!([1]);
+    assert!(get(&req).await.is_err());
+    req["plan"] = plan;
+    fs::write(root.join(path), linked_board().replace("113 92", "122 81")).unwrap();
+    assert!(get(&req).await.unwrap()["issues"]
+        .to_string()
+        .contains("near D1"));
+}
+
+#[tokio::test]
+#[ignore = "requires SolidCraft and OCP"]
+async fn linked_plugs_retain_independent_step_checks() {
+    let ws = tempfile::tempdir().unwrap();
+    let path = "Board.kicad_pcb";
+    fs::write(ws.path().join(path), linked_board()).unwrap();
+    let r = query(
+        ws.path(),
+        request(json!({"path":path,"action":"mechanical"})),
+        false,
+    )
+    .await
+    .unwrap();
+    let mut plan = r["plan"].clone();
+    plan["timeline"] = json!(true);
+    plan["plug"] = json!({"reference":"D1","width":2,"depth":2,"stop":1});
+    plan["ports"] = json!([{"reference":"J1","face":"north","clearance":0.5,"plug":{"width":2.0,"height":4.0}}]);
+    let saved=query(ws.path(),request(json!({"path":path,"action":"save_enclosure","revision":r["revision"],"plan":plan,"cad":true})),false).await.unwrap();
+    let dir = ws.path().join(saved["folder"].as_str().unwrap());
+    let review: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("review.json")).unwrap()).unwrap();
+    for name in ["plug", "plug2"] {
+        for body in ["tray", "lid"] {
+            assert_eq!(
+                review["interference"]["checks"][format!("{name}/{body}")],
+                0.
+            );
+        }
+    }
+    assert_eq!(review["links"]["ports"][0]["reach"], 5.);
+    assert!(dir.join("tray.sc").exists());
+    assert_eq!(saved["plan"]["ports"], plan["ports"]);
+}

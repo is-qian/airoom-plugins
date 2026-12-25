@@ -6,6 +6,10 @@ pub struct Board {
     pub origin: [f64; 2],
     pub size: [f64; 3],
     pub holes: Vec<[f64; 3]>,
+    #[serde(rename = "holeRefs")]
+    pub hole_refs: Vec<Option<String>>,
+    #[serde(skip)]
+    pub references: std::collections::BTreeMap<String, usize>,
     pub parts: Vec<Part>,
     #[serde(skip)]
     pub underside: Vec<[f64; 4]>,
@@ -40,6 +44,7 @@ impl Board {
         let mut pads = Vec::new();
         let mut through = false;
         let mut reference = "";
+        let first = self.holes.len();
         for item in &f.children {
             match (item.tag(), item.val(1)) {
                 ("property", "Reference") | ("fp_text", "reference") => reference = item.val(2),
@@ -90,6 +95,15 @@ impl Board {
                 return Err(bad());
             }
         }
+        let named =
+            !reference.trim().is_empty() && !reference.contains('?') && reference.len() <= 64;
+        if named {
+            *self.references.entry(reference.into()).or_default() += 1;
+        }
+        // A footprint reference alone cannot identify one of several locating holes.
+        let single = named && self.holes.len() == first + 1;
+        self.hole_refs
+            .resize_with(self.holes.len(), || single.then(|| reference.to_owned()));
         if pads.is_empty()
             || f.field("dnp") == "yes"
             || f.get("attr").is_some_and(|n| n.values.contains(&"dnp"))
@@ -129,6 +143,8 @@ impl Board {
             origin: [0.; 2],
             outline: vec![],
             holes: vec![],
+            hole_refs: vec![],
+            references: Default::default(),
             parts: vec![],
             underside: vec![],
         };
@@ -254,9 +270,12 @@ impl Board {
         for hole in &mut board.holes {
             local(hole)
         }
-        board
-            .holes
-            .sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
+        let mut holes: Vec<_> = board.holes.into_iter().zip(board.hole_refs).collect();
+        holes.sort_by(|(a, _), (b, _)| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
+        (board.holes, board.hole_refs) = holes
+            .into_iter()
+            .map(|(hole, name)| (hole, name.filter(|r| board.references.get(r) == Some(&1))))
+            .unzip();
         for part in &mut board.parts {
             local(&mut part.rect)
         }

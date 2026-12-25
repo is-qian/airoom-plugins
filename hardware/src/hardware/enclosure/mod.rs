@@ -106,9 +106,9 @@ pub async fn run(root: PathBuf, d: Design, req: Request, agent: bool) -> Result<
         .map_err(|_| invalid("PCB analysis failed"))??;
     let default = req.plan.is_none();
     let plan = parse(req.plan, &facts)?;
-    let (shapes, issues) = plan.evaluate(&mut facts)?;
+    let (shapes, issues, links) = plan.evaluate(&mut facts)?;
     let cad = worker();
-    let mut response = json!({"path":req.path,"revision":d.revision,"board":facts,"plan":plan,"issues":issues,
+    let mut response = json!({"path":req.path,"revision":d.revision,"board":facts,"plan":plan,"issues":issues,"links":links,
         "cad":cad.is_some(),"scope":"Estimated envelopes only. Confirm heights, fasteners, mating and print tolerances."});
     let detailed = plan.solid_check || plan.motion.is_some();
     if (detailed || plan.timeline || plan.snaps) && cad.is_none() {

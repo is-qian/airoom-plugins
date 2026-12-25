@@ -4,6 +4,9 @@ use std::{
     fmt::Write,
 };
 
+mod links;
+use links::Port;
+
 type Rect = [f64; 4];
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -32,6 +35,10 @@ pub struct Plan {
     post_diameter: f64,
     bore: f64,
     mounts: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mount_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ports: Vec<Port>,
     openings: Vec<Rect>,
     #[serde(default)]
     sides: Vec<Side>,
@@ -65,6 +72,7 @@ struct Side {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Face {
+    Top,
     North,
     South,
     West,
@@ -137,6 +145,15 @@ impl Plan {
                 openings.push(rect)
             }
         }
+        let mut mounts = vec![];
+        let mut mount_refs = vec![];
+        for (i, name) in board.hole_refs.iter().take(12).enumerate() {
+            if let Some(r) = name.as_ref().filter(|r| r.starts_with('H')) {
+                mount_refs.push(r.clone());
+            } else {
+                mounts.push(i + 1);
+            }
+        }
         Self {
             plug: None,
             solid_check: false,
@@ -152,14 +169,16 @@ impl Plan {
             headroom: 8.,
             post_diameter: 5.,
             bore: 2.,
-            mounts: (1..=board.holes.len().min(12)).collect(),
+            mounts,
+            mount_refs,
+            ports: vec![],
             openings,
             sides: vec![],
             heights: BTreeMap::new(),
         }
     }
 
-    pub fn evaluate(&self, b: &mut Board) -> Result<(Vec<Shape>, Vec<String>)> {
+    fn build(&self, b: &mut Board) -> Result<(Vec<Shape>, BTreeSet<String>)> {
         let [w, h, t] = b.size;
         let Self {
             wall: l,
@@ -294,14 +313,16 @@ impl Plan {
         for (i, side) in self.sides.iter().enumerate() {
             let [along, up, u, sz] = side.rect;
             let horizontal = matches!(side.face, Face::North | Face::South);
-            if !fits(
-                [along, up + d, u, sz],
-                if horizontal { w } else { h },
-                top + d,
-                0.5,
-            ) || self.sides[..i]
-                .iter()
-                .any(|s| s.face == side.face && near(side.rect, s.rect))
+            if side.face == Face::Top
+                || !fits(
+                    [along, up + d, u, sz],
+                    if horizontal { w } else { h },
+                    top + d,
+                    0.5,
+                )
+                || self.sides[..i]
+                    .iter()
+                    .any(|s| s.face == side.face && near(side.rect, s.rect))
             {
                 return Err(invalid(
                     "Keep side openings within the wall with 0.5 mm margins",
@@ -338,10 +359,7 @@ impl Plan {
             };
             shapes.push(Shape::cuboid("tray", at, size).cut());
         }
-        for p in &mut b.parts {
-            if let Some(&height) = self.heights.get(&p.reference) {
-                p.height = height
-            }
+        for p in &b.parts {
             if p.height + 0.5 > if p.back { d } else { z }
                 && (p.back || !self.openings.iter().any(|&r| covered(p.rect, r)))
             {
@@ -509,7 +527,7 @@ impl Plan {
                 [plug.width, plug.depth, z + l + 5. - plug.stop],
             ));
         }
-        Ok((shapes, issues.into_iter().collect()))
+        Ok((shapes, issues))
     }
 }
 

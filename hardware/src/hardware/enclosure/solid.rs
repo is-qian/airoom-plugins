@@ -948,7 +948,7 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     let parent = if let Some((d, mut board)) = linked {
         if !plan["enclosure"].is_null() {
             let shell: Plan = serde_json::from_value(plan["enclosure"].clone())?;
-            let (geometry, issues) = shell.evaluate(&mut board)?;
+            let (geometry, issues, _) = shell.evaluate(&mut board)?;
             if !issues.is_empty() {
                 return Err(invalid(&format!("Enclosure: {}", issues.join(", "))));
             }
