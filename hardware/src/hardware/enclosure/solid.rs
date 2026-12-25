@@ -287,6 +287,66 @@ enum Op {
     Cut,
 }
 
+pub fn parametric() -> Value {
+    let bore = |x: i32, formula: &str| {
+        json!({
+            "kind":"cylinder","op":"cut","at":[x,16,-1],"diameter":5.4,"height":6,
+            "formulas":{"at.0":formula,"at.1":"Width / 2","diameter":"Bore","height":"Thick + 2"}
+        })
+    };
+    let pin = json!({"kind":"cylinder","op":"new","at":[0,0,0],"diameter":5,"height":10,
+        "formulas":{"diameter":"Shaft","height":"Thick + 6"}});
+    json!({"clearance":0.1,
+    "parameters":{"Length":"60","Width":"32","Thick":"4","Inset":"10","Shaft":"5","Bore":"Shaft + 0.4"},
+    "parts":[
+        {"name":"Plate","material":"Aluminum","at":[0,0,0],"features":[
+            {"kind":"box","op":"new","size":[60,32,4],"at":[0,0,0],
+             "formulas":{"size.0":"Length","size.1":"Width","size.2":"Thick"}},
+            bore(10,"Inset"),bore(30,"Length / 2"),bore(50,"Length - Inset")
+        ]},
+        {"name":"Left","material":"Steel","parent":"Plate","features":[pin],
+         "mate":{"plane":"bottom","axes":[2,1],"distance":0,"angle":0}},
+        {"name":"Right","material":"Steel","parent":"Plate","features":[pin],
+         "mate":{"plane":"bottom","axes":[4,1],"distance":0,"angle":0}}
+    ]})
+}
+
+pub(super) fn validate_inactive(feature: Value) -> Result<()> {
+    let _: Feature = serde_json::from_value(feature)?;
+    Ok(())
+}
+
+async fn prepare(
+    root: &Path,
+    req: &Request,
+) -> Result<(parameters::Resolved, Option<(Design, Board)>)> {
+    let plan = req
+        .plan
+        .as_ref()
+        .ok_or_else(|| invalid("Supply a solid plan or request solid_example"))?;
+    let linked = match (req.path.is_empty(), &req.revision) {
+        (true, None) => None,
+        (false, Some(revision)) => {
+            let d = snapshot(root.to_owned(), req.path.clone()).await?;
+            if &d.revision != revision || !d.issues.is_empty() {
+                return Err(invalid("PCB changed or incomplete"));
+            }
+            let key = d.board.as_ref().ok_or_else(|| invalid("PCB required"))?;
+            let board = Board::parse(&d.files[key])?;
+            Some((d, board))
+        }
+        _ => return Err(invalid("Supply PCB path and revision together")),
+    };
+    let size = linked.as_ref().map(|(_, b)| b.size);
+    Ok((parameters::resolve_for(plan.clone(), size)?, linked))
+}
+
+pub async fn resolve(root: &Path, req: Request) -> Result<Value> {
+    let (resolved, linked) = prepare(root, &req).await?;
+    scripts_for(&resolved.active, linked.is_some())?;
+    Ok(json!({"plan":resolved.source,"parameters":resolved.summary}))
+}
+
 pub fn example() -> Value {
     json!({"clearance":0.1,"parts":[
         {"name":"Plate","at":[0,0,0],"features":[
@@ -552,7 +612,7 @@ impl Part {
 
 #[cfg(test)]
 fn compile(plan: &Value) -> Result<Vec<Value>> {
-    scripts_for(plan, false)
+    scripts_for(&parameters::resolve(plan.clone())?.active, false)
 }
 
 fn scripts_for(plan: &Value, linked: bool) -> Result<Vec<Value>> {
@@ -758,8 +818,8 @@ async fn model(
     Ok(())
 }
 
-pub async fn topology(req: Request) -> Result<Value> {
-    let plan = req.plan.ok_or_else(|| invalid("Supply one part"))?;
+pub async fn topology(root: &Path, req: Request) -> Result<Value> {
+    let plan = prepare(root, &req).await?.0.active;
     let scripts = scripts_for(&plan, false)?;
     let part = &plan["parts"][0];
     if scripts.len() != 1 || part["features"][0]["kind"] == "fastener" {
@@ -812,9 +872,8 @@ pub async fn run(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -
 }
 
 async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> Result<Value> {
-    let plan = req
-        .plan
-        .ok_or_else(|| invalid("Supply a solid plan or request solid_example"))?;
+    let (resolved, linked) = prepare(&root, &req).await?;
+    let plan = resolved.active;
     let scripts = scripts_for(&plan, !req.path.is_empty())?;
     let exe =
         cli::runtime("sc-0.67/solidcraft-cli").ok_or_else(|| invalid("SolidCraft unavailable"))?;
@@ -822,43 +881,35 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
     let mut job = json!({"plan":plan,"preview":!agent});
-    let parent = match (req.path.is_empty(), req.revision) {
-        (true, None) => None,
-        (false, Some(rev)) => {
-            let d = snapshot(root.clone(), req.path.clone()).await?;
-            if d.revision != rev || !d.issues.is_empty() {
-                return Err(invalid("PCB changed or incomplete"));
+    let parent = if let Some((d, mut board)) = linked {
+        if !plan["enclosure"].is_null() {
+            let shell: Plan = serde_json::from_value(plan["enclosure"].clone())?;
+            let (geometry, issues) = shell.evaluate(&mut board)?;
+            if !issues.is_empty() {
+                return Err(invalid(&format!("Enclosure: {}", issues.join(", "))));
             }
-            let key = d.board.as_ref().ok_or_else(|| invalid("PCB required"))?;
-            let mut board = Board::parse(&d.files[key])?;
-            if !plan["enclosure"].is_null() {
-                let shell: Plan = serde_json::from_value(plan["enclosure"].clone())?;
-                let (geometry, issues) = shell.evaluate(&mut board)?;
-                if !issues.is_empty() {
-                    return Err(invalid(&format!("Enclosure: {}", issues.join(", "))));
-                }
-                fs::write(dir.join("geometry.json"), serde_json::to_vec(&geometry)?)?;
-                fs::write(dir.join("options.json"), br#"{"pcba":false,"motion":null}"#)?;
-                export(dir, python.clone()).await?;
-                let check: Value =
-                    serde_json::from_str(&project::read(&dir.join("interference.json"))?)?;
-                if check.get("plug_mm3").is_some() {
-                    return Err(invalid(
-                        "Check the plug separately before linking a static enclosure",
-                    ));
-                }
+            fs::write(dir.join("geometry.json"), serde_json::to_vec(&geometry)?)?;
+            fs::write(dir.join("options.json"), br#"{"pcba":false,"motion":null}"#)?;
+            export(dir, python.clone()).await?;
+            let check: Value =
+                serde_json::from_str(&project::read(&dir.join("interference.json"))?)?;
+            if check.get("plug_mm3").is_some() {
+                return Err(invalid(
+                    "Check the plug separately before linking a static enclosure",
+                ));
             }
-            let refs = board
-                .parts
-                .iter()
-                .map(|p| p.reference.as_str())
-                .collect::<Vec<_>>();
-            job["coverage"] = models::pcba(dir, &d, board.origin, &refs).await?;
-            job["board"] = json!(board.size);
-            job["revision"] = json!(rev);
-            Some((req.path, rev))
         }
-        _ => return Err(invalid("Supply PCB path and revision together")),
+        let refs = board
+            .parts
+            .iter()
+            .map(|p| p.reference.as_str())
+            .collect::<Vec<_>>();
+        job["coverage"] = models::pcba(dir, &d, board.origin, &refs).await?;
+        job["board"] = json!(board.size);
+        job["revision"] = json!(d.revision);
+        Some((req.path, d.revision))
+    } else {
+        None
     };
     let mut paths = vec!["assembly.step".to_owned(), "assembly.json".to_owned()];
     let mut drawings = vec![];
@@ -920,6 +971,9 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     if !drawings.is_empty() {
         report["drawings"] = json!(drawings);
     }
+    if plan != resolved.source {
+        report["parameters"] = resolved.summary;
+    }
     let clear = report["issues"].as_array().is_some_and(Vec::is_empty);
     report["status"] = json!(if clear { "clear" } else { "blocked" });
     if agent {
@@ -976,7 +1030,10 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
     if clear {
         let mut files = BTreeMap::new();
         let mut hashes = vec![];
-        fs::write(dir.join("assembly.json"), serde_json::to_vec_pretty(&plan)?)?;
+        fs::write(
+            dir.join("assembly.json"),
+            serde_json::to_vec_pretty(&resolved.source)?,
+        )?;
         let mut budget = 63 * 1024 * 1024usize;
         for path in paths {
             let bytes = artifact(dir, &path)?;

@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, process::Stdio, time::Duration};
 mod board;
 mod geometry;
+mod parameters;
 mod profile;
 mod sketch;
 pub(in crate::hardware) mod solid;

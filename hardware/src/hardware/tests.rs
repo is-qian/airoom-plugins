@@ -1773,6 +1773,16 @@ async fn solid_pcba_gap_overlap_coverage_and_revision() {
         .unwrap()["plan"]
         .clone();
     shell["plan"]["parts"][0]["at"][2] = json!(3);
+    shell["plan"]["parameters"] = json!({"Lift":"PCB_T + 1.4"});
+    shell["plan"]["enclosure"]["formulas"] = json!({"headroom":"Lift + 5"});
+    shell["plan"]["parts"][0]["formulas"] = json!({"at.2":"Lift"});
+    let mut resolve = shell.clone();
+    resolve["action"] = json!("solid_resolve");
+    let calc = run(resolve.clone()).await.unwrap();
+    assert_eq!(calc["plan"]["enclosure"]["headroom"], 8.);
+    assert_eq!(calc["parameters"]["values"]["PCB_T"], 1.6);
+    resolve["revision"] = json!("stale");
+    assert!(run(resolve).await.is_err());
     let enclosed = run(shell.clone()).await.unwrap();
     assert_eq!(enclosed["status"], "clear");
     assert_eq!(enclosed["fixedMeshes"].as_array().unwrap().len(), 3);
@@ -1781,7 +1791,8 @@ async fn solid_pcba_gap_overlap_coverage_and_revision() {
         .unwrap()
         .iter()
         .any(|r| r["pair"] == json!(["Foot", "Lid"])));
-    shell["plan"]["parts"][0]["at"][2] = json!(9);
+    shell["plan"]["parameters"]["Lift"] = json!("PCB_T + 7.4");
+    shell["plan"]["enclosure"]["formulas"]["headroom"] = json!("8");
     let conflict = run(shell).await.unwrap();
     assert!(conflict.get("proposal").is_none());
     assert!(conflict["checks"]
