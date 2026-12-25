@@ -9,6 +9,7 @@ pub(super) struct Cable {
     min_radius: f64,
     allowance: f64,
     available: Option<f64>,
+    grams_per_meter: Option<f64>,
 }
 
 pub fn cable_example() -> Value {
@@ -40,6 +41,12 @@ impl Cable {
             return Err(err(
                 "check diameter, bend radii, allowance and stock length",
             ));
+        }
+        if self
+            .grams_per_meter
+            .is_some_and(|v| !(1e-6..=1e6).contains(&v))
+        {
+            return Err(err("use a positive linear mass up to 1,000,000 g/m"));
         }
         let mut lengths = vec![];
         let mut directions = vec![];

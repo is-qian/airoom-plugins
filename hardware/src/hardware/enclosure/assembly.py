@@ -546,7 +546,8 @@ if "board" in job:
     w, h, t = job["board"]
     pcb = read("pcba.step")
     # KiCad may export the substrate without outer copper and solder mask.
-    frame, = [b for b in map(bounds, solids(pcb)) if near(b[:5], [0, -h, 0, w, 0], 0.05)]
+    substrate, = [s for s in solids(pcb) if near(bounds(s)[:5], [0, -h, 0, w, 0], 0.05)]
+    frame = bounds(substrate)
     require(frame[5] > 0)
     margin = max(0, t - frame[5])
     report["board"] = dict(nominal=t, exported=frame[5], margin=margin)
@@ -577,6 +578,9 @@ if cables:
     bodies.update(cables)
 if "board" in job or cables:
     require(writer.Write("preview.step") == IFSelect_RetDone)
+
+if plan.get("systemMass") is not None:
+    report["systemMass"] = system_mass(plan["systemMass"])
 
 for a, b in itertools.combinations(bodies, 2):
     first, second = bodies[a], bodies[b]

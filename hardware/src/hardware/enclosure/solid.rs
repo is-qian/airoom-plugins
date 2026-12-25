@@ -6,6 +6,7 @@ use super::sketch::{self, Dimension};
 
 mod advanced;
 mod cables;
+mod mass;
 pub use advanced::{profiles, tray};
 pub use cables::cable_example;
 
@@ -17,6 +18,8 @@ struct Assembly {
     parts: Vec<Part>,
     #[serde(default)]
     cables: Vec<cables::Cable>,
+    #[serde(rename = "systemMass")]
+    system_mass: Option<mass::SystemMass>,
     enclosure: Option<Plan>,
     drawings: Option<bool>,
     motion: Option<Motion>,
@@ -677,6 +680,9 @@ fn scripts_for(plan: &Value, linked: bool) -> Result<(Vec<Value>, Vec<Value>)> {
     if !(1..=8).contains(&a.parts.len()) || !(0.0..=20.).contains(&a.clearance) {
         return Err(invalid("Use 1–8 parts and clearance 0–20 mm"));
     }
+    if let Some(mass) = &a.system_mass {
+        mass.validate(linked, a.enclosure.is_some())?;
+    }
     if let Some(shell) = &a.enclosure {
         if !linked || shell.motion.is_some() || shell.timeline {
             return Err(invalid(
@@ -993,6 +999,14 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
             .collect::<Vec<_>>();
         job["coverage"] = models::pcba(dir, &d, board.origin, &refs).await?;
         job["board"] = json!(board.size);
+        if !plan["systemMass"].is_null() && plan["systemMass"]["pcba"].is_null() {
+            if board.parts.len() > 256 {
+                return Err(invalid(
+                    "More than 256 components. Provide combined PCBA mass and center instead",
+                ));
+            }
+            job["components"] = mass::components(&board);
+        }
         job["revision"] = json!(d.revision);
         Some((req.path, d.revision))
     } else {
@@ -1047,6 +1061,8 @@ async fn build(root: PathBuf, room: Option<&str>, req: Request, agent: bool) -> 
             "-c",
             concat!(
                 include_str!("solid/cables.py"),
+                "\n",
+                include_str!("solid/mass.py"),
                 "\n",
                 include_str!("assembly.py")
             ),

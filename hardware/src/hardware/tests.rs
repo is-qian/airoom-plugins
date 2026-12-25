@@ -1749,6 +1749,62 @@ async fn factory_export_uses_the_selected_rules_and_preserves_the_source() {
 
 #[tokio::test]
 #[ignore = "Backplane KiCad, kedit, SolidCraft and Open CASCADE"]
+async fn solid_system_mass_pcba_case_and_budget() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let run = |v| query(root, request(v), false);
+    let design = run(json!({"action":"native","plan":native::example(7).unwrap()}))
+        .await
+        .unwrap();
+    run(json!({"action":"publish","proposal":design["proposal"]}))
+        .await
+        .unwrap();
+    let path = design["project"].as_str().unwrap();
+    let b = run(json!({"action":"mechanical","path":path}))
+        .await
+        .unwrap();
+    let mut req = json!({"action":"solid","path":path,"revision":b["revision"],
+        "plan":{"enclosure":b["plan"],"parts":[{"name":"Foot","at":[3,-8,3],"material":"Aluminum",
+            "features":[{"op":"new","kind":"box","at":[0,0,0],"size":[4,4,3]}]}],
+            "systemMass":{"trayDensityGcm3":1.1,"lidDensityGcm3":1.1,"boardDensityGcm3":1.85,
+                "componentG":{"R1":0.01,"OLD":1},"limitG":18}}});
+    let missing = run(req.clone()).await.unwrap();
+    assert_eq!(missing["systemMass"]["missing"], json!(["component:R2"]));
+    assert_eq!(missing["systemMass"]["unknownRefs"], json!(["OLD"]));
+    assert!(missing["systemMass"].get("centerMm").is_none());
+    assert!(missing.get("proposal").is_none());
+    req["plan"]["systemMass"]["componentG"] = json!({"R1":0.01,"R2":0.02});
+    let ok = run(req.clone()).await.unwrap();
+    assert!(ok["proposal"].is_string());
+    let mass = &ok["systemMass"];
+    let rows = mass["items"].as_array().unwrap();
+    let get = |name| rows.iter().find(|r| r["name"] == name).unwrap();
+    let close = |v: &Value, w: f64| assert!((v.as_f64().unwrap() - w).abs() < 1e-6, "{v} vs {w}");
+    assert_eq!(rows.len(), 6);
+    let board = 45. * 30. * ok["board"]["exported"].as_f64().unwrap() * 0.00185;
+    close(&get("PCB")["massG"], board);
+    let tray = (50. * 35. * 15.6 - 46. * 31. * 13.6) * 0.0011;
+    let lid = 50. * 35. * 2. * 0.0011;
+    close(&get("Tray")["massG"], tray);
+    close(&get("Lid")["massG"], lid);
+    let foot = 48. * 0.0027;
+    let total = foot + tray + lid + board + 0.03;
+    close(&mass["massG"], total);
+    let moment = foot * 5. + (tray + lid + board) * 22.5 + 0.01 * 8. + 0.02 * 37.;
+    close(&mass["centerMm"][0], moment / total);
+    req["plan"]["systemMass"] = json!({"pcba":{"massG":6,"x":19,"y":-10,"z":1},
+        "trayDensityGcm3":1.1,"lidDensityGcm3":1.1,"limitG":18});
+    let r = query(root, request(req), true).await.unwrap();
+    assert_eq!(r["status"], "blocked");
+    assert_eq!(r["issues"], json!(["systemMass: over_limit"]));
+    let m = &r["systemMass"];
+    assert_eq!(m["items"].as_array().unwrap().len(), 4);
+    close(&m["massG"], foot + tray + lid + 6.);
+    close(&m["marginG"], 18. - foot - tray - lid - 6.);
+}
+
+#[tokio::test]
+#[ignore = "Backplane KiCad, kedit, SolidCraft and Open CASCADE"]
 async fn solid_pcba_gap_overlap_coverage_and_revision() {
     let ws = tempfile::tempdir().unwrap();
     let root = ws.path();

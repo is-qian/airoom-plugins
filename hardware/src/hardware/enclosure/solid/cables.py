@@ -16,6 +16,10 @@ def cable_solid(route):
             path.Add(BRepBuilderAPI_MakeEdge(arc).Edge())
         path.Add(BRepBuilderAPI_MakeEdge(start, end).Edge())
         last, tangent = end, gp_Vec(start, end)
+    line = GProp_GProps()
+    BRepGProp.LinearProperties_s(path.Wire(), line)
+    require(math.isclose(line.Mass(), route["length"], rel_tol=1e-7))
+    route["centerMm"] = line.CentreOfMass().Coord()
     radius = route["diameter"]/2
     rim = BRepBuilderAPI_MakeEdge(gp_Circ(section, radius)).Edge()
     profile = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(rim).Wire()).Face()
