@@ -136,7 +136,7 @@ export function Placement({plan,zh,write}:Props){
       <p className="text-slate-400">{m.adaptive?
         (zh?'在间隙不足以排除碰撞的区间加测。最多检查 240 对次，未核实区间会阻止另存。':'Refine uncertain intervals within 240 pair checks. Unresolved intervals block saving.'):
         (zh?'仅检查指定采样点，点间可能碰撞。':'Only sampled poses are checked. Collisions between samples are possible.')}</p>
-      <p className="text-slate-400">{zh?'世界坐标系，按进度先转动再平移。需有另一运动组、固定件或联查 PCB。':'World coordinates. Rotate then translate in proportion to progress. Include another group, a fixed part or the PCB.'}</p>
+      <p className="text-slate-400">{zh?'世界坐标系，按进度先转动再平移。需有另一运动组、固定件、线缆或联查 PCB。':'World coordinates. Rotate then translate in proportion to progress. Include another group, a fixed part, cable or PCB.'}</p>
     </>}
   </details>;
 }
@@ -148,7 +148,7 @@ export function RemovalPlan({plan,zh,write}:Props){
   const button='rounded px-2 py-1 bg-slate-700 disabled:opacity-40';
   return <details className="rounded border border-slate-700 p-2 space-y-2">
     <summary className="cursor-pointer font-semibold">{zh?'拆卸顺序与装配路径':'Removal and insertion paths'} · {steps.length}</summary>
-    <p className="text-slate-300">{zh?'从初始位姿沿世界坐标轴逐件移出，子件留在原位。保留一个固定件或联查 PCB。遇到阻挡或无法确认的区间即停止。':'Extract one part at a time from the initial pose along a world axis. Children stay put. Keep a base or link a PCB. Stop on blocked or unresolved paths.'}</p>
+    <p className="text-slate-300">{zh?'从初始位姿沿世界坐标轴逐件移出，子件留在原位。保留一个固定件、线缆或联查 PCB。遇到阻挡或无法确认的区间即停止。':'Extract one part at a time from the initial pose along a world axis. Children stay put. Keep a base, fixed cable or linked PCB. Stop on blocked or unresolved paths.'}</p>
     {steps.map((step,i)=><div key={i} className="flex items-center gap-2">
       {i+1}
       <select className={field} aria-label={(zh?'移出零件 ':'Remove part ')+(i+1)} value={step.part} onChange={e=>set(steps.map((s,j)=>i===j?{...s,part:e.target.value}:s))}>
@@ -184,6 +184,9 @@ export function RemovalReview({report,selected,select,zh,hasMotion}:{report:Remo
 export function MotionReview({motion:m,zh,index,choose}:{motion:MotionReport;zh:boolean;index:number;choose:(i:number)=>void}){
   const f=m.frames[index]??m.frames[0];
   const sweep=m.sweep;
+  const displacement=(i:number)=>!m.spec.angle
+    ? +(Math.hypot(...m.spec.travel)*progress(m,i)).toFixed(3)+' mm'
+    : +m.frames[i].angle.toFixed(3)+'°';
   const percent=(t:number)=>+(100*t).toFixed(4)+'%';
   return <div className="rounded bg-slate-950 text-slate-100 p-2 space-y-1">
     <strong className={m.failed||sweep?.unresolved.length?'text-rose-300':'text-teal-300'}>{zh?'运动检查':'Motion check'} · {m.spec.part} · {m.failed}/{m.frames.length} {zh?'处异常':'failed poses'}</strong>
@@ -198,11 +201,11 @@ export function MotionReview({motion:m,zh,index,choose}:{motion:MotionReport;zh:
     <div className="flex flex-wrap gap-0.5">{m.frames.map(row=><button key={row.step}
       className="flex-1 min-w-2 h-4 rounded-sm cursor-pointer border-0 p-0"
       style={{backgroundColor:row.violations?'#e34b65':'#117d78',outline:row===f?'2px solid white':undefined}}
-      title={percent(progress(m,row.step))+' · '+Number(row.angle.toFixed(3))+'° · '+row.status}
+      title={percent(progress(m,row.step))+' · '+displacement(row.step)+' · '+row.status}
       aria-label={(zh?'采样点 ':'Sample ')+row.step} aria-pressed={row===f} onClick={()=>choose(row.step)}/>)}</div>
     <input className="w-full accent-teal-400" type="range" aria-label={zh?'运动进度':'Motion progress'} min={0} max={m.frames.length-1}
       value={f.step} onChange={e=>choose(+e.target.value)}/>
-    <p>{percent(progress(m,f.step))} · {m.removed ? +(Math.hypot(...m.spec.travel)*progress(m,f.step)).toFixed(3)+' mm' : +f.angle.toFixed(3)+'°'} · {f.pair.join(' / ')} · {zh?'异常对数':'Failed pairs'} {f.violations}</p>
+    <p>{percent(progress(m,f.step))} · {displacement(f.step)} · {f.pair.join(' / ')} · {zh?'异常对数':'Failed pairs'} {f.violations}</p>
     {f.outputs?.map(o=><div key={o.part} className="flex justify-between gap-2 flex-wrap text-teal-200">
       <strong>{o.part} · {+o.angle.toFixed(3)}°</strong>
       <span>ΔXYZ [{o.travel.map(v=>+v.toFixed(3)).join(', ')}] mm</span>

@@ -1,3 +1,5 @@
+import {CableEditor,CableReview} from './SolidCables';
+import type {CableResult} from '../cables';
 import {useState} from 'react';
 import {Processes,ProcessReview,type Inspection} from './SolidProcesses';
 import {Mates,SolidSketch} from './SolidSketch';
@@ -12,6 +14,7 @@ import {SolidViewer} from './SolidViewer';
 import {type Plan,type RemovalReport,type MotionReport,worstFrame,newSketch,solidPlan,solidRequest} from '../solid';
 
 type Report={
+  cables?:CableResult[];
   parameters?:ParameterReport;
   patterns?:PatternCheck[];
   massProperties?:Mass;
@@ -88,7 +91,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
       if(action==='solid_example')write(await query({action,index}));
       else if(action==='solid' && req){
         const {plan,...context}=req;
-        if(plan.parameters||plan.enclosure?.formulas||plan.parts.some(p=>p.formulas||p.features.some(f=>f.formulas))){
+        if(plan.parameters||plan.cables?.some(c=>c.formulas)||plan.enclosure?.formulas||plan.parts.some(p=>p.formulas||p.features.some(f=>f.formulas))){
           const fresh=await query<{plan:Plan}>({...context,action:'solid_resolve',plan});
           if(JSON.stringify(plan)!==JSON.stringify(fresh.plan))write(fresh.plan);
           req.plan=fresh.plan;
@@ -136,6 +139,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           <button className={button} onClick={()=>void run('solid_example',3)}>{zh?'载入摆臂干涉示例':'Load arm collision example'}</button>
           <button className={button} onClick={()=>void run('solid_example',4)}>{zh?'齿轮比联动示例':'Geared arms example'}</button>
           <button className={button} onClick={()=>void run('solid_example',5)}>{zh?'曲柄滑块示例':'Slider-crank example'}</button>
+          <button className={button} onClick={()=>void run('solid_example',9)}>{zh?'线缆与滑块示例':'Cable and slide example'}</button>
           {!text.trim() && <>
             <button className={button} onClick={()=>write(newSketch('extrude'))}>{zh?'新建拉伸草图':'New extruded sketch'}</button>
             <button className={button} onClick={()=>write(newSketch('revolve'))}>{zh?'新建旋转草图':'New revolved sketch'}</button>
@@ -178,6 +182,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
             </div>)}
           </div>
           <SolidFeatures {...{plan,zh,write,query}} path={linked?path:undefined} revision={linked?revision:undefined}/>
+          <CableEditor {...{plan,write,zh}}/>
           <Placement {...{plan,write,zh}}/>
           <RemovalPlan {...{plan,write,zh}}/>
           <Processes {...{plan,write,zh}}/>
@@ -207,8 +212,8 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
             </select>
           </label>
           <BuildComparison before={previous} after={builds[0]} fixedMeshes={report.fixedMeshes} zh={zh}/>
-        </div>:current==='orbit' && report.meshes?<SolidViewer key={stage} patterns={report.patterns} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
-        {current==='orbit' && report.board && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
+        </div>:current==='orbit' && report.meshes?<SolidViewer key={stage} checks={report.checks} patterns={report.patterns} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        {current==='orbit' && (report.board||report.cables) && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
         {report.removal && <RemovalReview report={report.removal} selected={stage} select={i=>inspectMotion(report,i)} zh={zh} hasMotion={!!report.motion}/>}
         {active && <MotionReview motion={active} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
         {report.parts.map((p,i)=><div key={p.file} className="flex justify-between flex-wrap gap-1">
@@ -228,6 +233,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           <p className="break-all">{Object.entries(report.parameters.values).map(([k,v])=>k+' = '+fmt(v)).join(' · ')}</p>
           {!!report.parameters.suppressed.length&&<p className="text-amber-300">{zh?'已抑制':'Suppressed'} · {report.parameters.suppressed.join(', ')}</p>}
         </div>}
+        {report.cables&&<CableReview routes={report.cables} zh={zh}/>}
         {report.massProperties&&<MassReview zh={zh} mass={report.massProperties}/>}
         {report.hardware && <div className="rounded border border-slate-700 p-2">
           <strong>{zh?'紧固件清单':'Fastener BOM'}</strong>

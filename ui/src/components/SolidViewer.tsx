@@ -8,7 +8,7 @@ import {sectionPlane,sectionLines,rulers,patternMarks,type PatternCheck,type Cut
 import {motionPose,type MotionReport} from '../solid';
 
 type Part={name:string;pose:number[][];volume?:number};
-type Props={previous?:number;patterns?:PatternCheck[];massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
+type Props={checks?:{status:string;pair:string[]}[];previous?:number;patterns?:PatternCheck[];massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
 type Settings={layer:number;references:boolean;chosen:number;offset:number;frame:number;opaque:boolean;showCenter:boolean;cut:Cut;isolate:boolean;measure:boolean};
 const tool='rounded px-2 py-1 border border-slate-700 cursor-pointer disabled:opacity-40 aria-pressed:border-teal-400 aria-pressed:text-teal-100';
 
@@ -39,13 +39,14 @@ function centerMark(point:number[],center:THREE.Vector3){
   return marker;
 }
 
-export function SolidViewer({previous=0,patterns,massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
+export function SolidViewer({checks,previous=0,patterns,massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
   const parts=useMemo<Part[]>(()=>fixedMeshes?[...pieces,...fixedMeshes.map(f=>({name:f.name,pose:origin}))]:pieces,[pieces,fixedMeshes]);
   const meshes=useMemo(()=>fixedMeshes?[...stl,...fixedMeshes.map(f=>f.mesh)]:stl,[stl,fixedMeshes]);
-  const shell=(i:number)=>i>=pieces.length && parts[i].name!=='PCBA';
+  const conflicts=useMemo(()=>new Set(checks?.filter(c=>c.status==='overlap'||c.status==='gap').flatMap(c=>c.pair)),[checks]);
+  const shell=(i:number)=>i>=pieces.length && ['Tray','Lid'].includes(parts[i].name);
   const [layer,showLayer]=useState(0);
   const [references,showReferences]=useState(true);
-  const color=(i:number)=>i>=pieces.length?(shell(i)?0x9aaecf:palette[8]):previous?(i<previous?0xffb247:0x3dd9cf):palette[i];
+  const color=(i:number)=>i>=pieces.length?(shell(i)?0x9aaecf:parts[i].name==='PCBA'?palette[8]:0xffad42):previous?(i<previous?0xffb247:0x3dd9cf):palette[i];
   const [opaque,solid]=useState(false);
   const host=useRef<HTMLDivElement>(null);
   const adjust=useRef<((options:Settings)=>void)|undefined>(undefined);
@@ -210,8 +211,10 @@ export function SolidViewer({previous=0,patterns,massCenter,parts:pieces,meshes:
             contour.geometry.setAttribute('position',sectionLines(m.geometry.getAttribute('position'),clipped,m.matrix));
           }
           const sample=motion?.frames[frame];
-          const failed=sample?.violations && sample.pair.includes(parts[i].name);
-          m.material.color.setHex(failed?0xe34b65:color(i));
+          const failed=sample ? sample.violations && sample.pair.includes(parts[i].name)
+            : !offset && conflicts.has(parts[i].name);
+          const warning=parts[i].name.startsWith('Cable#')?0xff6826:0xe34b65;
+          m.material.color.setHex(failed?warning:color(i));
           m.material.emissive.setHex(chosen===i?0x165654:failed?0x661017:0);
           const ghost=shell(i) && !opaque && chosen!==i;
           m.material.opacity=ghost ? .16 : chosen>=0&&chosen!==i ? .23 : 1;
@@ -240,10 +243,10 @@ export function SolidViewer({previous=0,patterns,massCenter,parts:pieces,meshes:
       marker?.material.map?.dispose();marker?.material.dispose();
       renderer?.dispose();renderer?.domElement.remove();
     };
-  },[meshes,parts,motion,massCenter,patterns,previous]);
-  useLayoutEffect(()=>layout.current?.(quad),[quad,meshes,parts,motion,massCenter,patterns,previous]);
+  },[meshes,parts,motion,massCenter,patterns,previous,conflicts]);
+  useLayoutEffect(()=>layout.current?.(quad),[quad,meshes,parts,motion,massCenter,patterns,previous,conflicts]);
   useLayoutEffect(()=>adjust.current?.({layer,references,chosen:selected,offset:spread,frame:index,opaque,showCenter:mark&&initial,cut,isolate,measure}),
-    [previous,layer,references,selected,spread,meshes,parts,index,motion,opaque,massCenter,mark,initial,cut,isolate,measure,patterns]);
+    [previous,layer,references,selected,spread,meshes,parts,index,motion,opaque,massCenter,mark,initial,cut,isolate,measure,patterns,conflicts]);
   if(failed)return <p className="text-amber-300">{zh?'交互预览不可用，请切换至 STEP 快照。':'Interactive view unavailable. Switch to a STEP snapshot.'}</p>;
   return <div ref={wrapper} className={'space-y-2 text-xs '+(expanded?'fixed inset-0 overflow-auto bg-slate-900 p-4 text-slate-100 z-50':'')}>
     <div className="flex gap-1 items-center flex-wrap">
@@ -268,6 +271,7 @@ export function SolidViewer({previous=0,patterns,massCenter,parts:pieces,meshes:
         <button className={tool} aria-pressed={cut.reverse} onClick={()=>section({...cut,reverse:!cut.reverse})}>{zh?'反向':'Flip'}</button>
       </>}
     </div>
+    {!motion&&!spread&&conflicts.size>0&&<p className="text-rose-300">{zh?'红色和橙红色标出初始位置发生干涉或间隙不足的实体。':'Red and vermilion mark overlaps or insufficient clearance at the initial pose.'}</p>}
     {missing&&!measure&&cut.axis<0&&<p className="text-rose-300">{zh?'红圈标出未核实的圆柱面，按设计轴线中点投影。':'Red rings mark unverified walls at the midpoint of each planned axis.'}</p>}
     {measure&&<p className="text-amber-300 tabular-nums" role="status">{delta?
       (zh?'网格估算 ':'Mesh estimate ')+'≈ '+delta.length().toFixed(3)+' mm · ΔXYZ ('+delta.toArray().map(n=>n.toFixed(3)).join(', ')+') mm':
@@ -285,7 +289,7 @@ export function SolidViewer({previous=0,patterns,massCenter,parts:pieces,meshes:
       <input type="checkbox" checked={references&&layer!==1} disabled={layer===1} onChange={e=>showReferences(e.target.checked)}/>
       {zh?'显示当前版本的联查参照':'Show current build references'} · {fixedMeshes.map(m=>m.name).join(' / ')}
     </label>}
-    {fixedMeshes?.length===3 && (!previous||references&&layer!==1) && <label className="flex items-center gap-2">
+    {fixedMeshes?.some(m=>m.name==='Lid') && (!previous||references&&layer!==1) && <label className="flex items-center gap-2">
       <input type="checkbox" checked={opaque} onChange={e=>solid(e.target.checked)}/>{zh?'不透明外壳':'Opaque case'}
     </label>}
     {!previous && !motion && parts.length>1 && <label className="flex items-center gap-2">{zh?'爆炸图':'Explode'}

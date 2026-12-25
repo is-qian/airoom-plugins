@@ -1,3 +1,4 @@
+import {validCable,type Cable} from './cables.ts';
 export type XY = [number, number];
 export type Dimension = {edge:number; dx?:number; dy?:number; angle?:number; radius?:number};
 export type Profile = Feature & {kind:'extrude'|'revolve'; points:XY[]; dimensions?:Dimension[]; height?:number};
@@ -62,7 +63,7 @@ export type Formulas = {formulas?:Record<string,string>};
 export type Feature = Formulas & {kind:string;suppressed?:boolean;seed?:number;op?:string};
 export type Piece = Formulas & {material?:string;tilt?:[number,number];process?:Process;name:string; parent?:string; features:Feature[]} &
   ({at:number[];turn?:number;mate?:never}|{at?:never;turn?:never;mate:Mate});
-export type Plan = {parameters?:Record<string,string>;removal?:{part:string;direction:string}[];enclosure?:Record<string,unknown>&Formulas;motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
+export type Plan = {cables?:Cable[];parameters?:Record<string,string>;removal?:{part:string;direction:string}[];enclosure?:Record<string,unknown>&Formulas;motion?:Motion;drawings?:boolean;parts:Piece[]; clearance?:number};
 
 function validMate(m:Mate) {
   if(m?.fit!==undefined){
@@ -88,6 +89,8 @@ export function solidPlan(text:string):Plan|undefined {
     const p=JSON.parse(text);
     const expressions=(v:unknown)=>v===undefined||!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(e=>typeof e==='string');
     if(!expressions(p?.parameters)||!expressions(p?.enclosure?.formulas))return;
+    if (p?.cables!==undefined&&(!Array.isArray(p.cables)||p.cables.length>4||
+      !p.cables.every((c:Cable)=>validCable(c)&&expressions(c.formulas))))return;
     if (p?.removal!==undefined&&(!Array.isArray(p.removal)||p.removal.length>8||
       !p.removal.every((s:unknown)=>typeof (s as {part?:unknown})?.part==='string'&&
         ['+X','-X','+Y','-Y','+Z','-Z'].includes((s as {direction:string}).direction))))return;

@@ -10,7 +10,7 @@ export function dimensionsOf(plan:Plan):Slot[]{
       for(const part of key.split('.'))value=(value as Record<string,unknown>)?.[part];
       if(typeof value!=='number'||!Number.isFinite(value))continue;
       const label=name+' · '+key.replace(/^(size|at)\.([012])$/,(_,k,i)=>k+' '+'XYZ'[+i])
-        .replace(/^points\.(\d+)\.([01])$/,(_,n,i)=>'P'+(+n+1)+' '+'XY'[+i]);
+        .replace(/^points\.(\d+)\.([012])$/,(_,n,i)=>'P'+(+n+1)+' '+'XYZ'[+i]);
       slots.push({id:id+'/'+key,label,key,value,owner});
     }
   }
@@ -24,6 +24,11 @@ export function dimensionsOf(plan:Plan):Slot[]{
       if(Array.isArray(points))for(let k=0;k<Math.min(64,points.length);k++)keys.push('points.'+k+'.0','points.'+k+'.1');
       collect(f,i+'.'+j,p.name+' #'+(j+1),keys);
     });
+  });
+  plan.cables?.forEach((c,i)=>{
+    const keys=['diameter','radius','minRadius','allowance','available'];
+    c.points.forEach((_,j)=>keys.push(...[0,1,2].map(k=>'points.'+j+'.'+k)));
+    collect(c,'cable'+i,'Cable#'+(i+1),keys);
   });
   if(plan.enclosure)collect(plan.enclosure,'shell','PCB + Case',['wall','gap','bottom','headroom','postDiameter','bore','radius']);
   return slots;
