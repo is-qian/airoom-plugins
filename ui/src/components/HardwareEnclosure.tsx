@@ -2,8 +2,9 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { getT, type Lang } from '../i18n';
 import type { HardwareTarget } from '../hardware';
 import type { Block } from './HardwareAssembly';
+import { ScrewReport, ScrewSettings } from './EnclosureScrews';
 import { EnclosurePorts } from './EnclosurePorts';
-import { enclosureBlocks, enclosureIssue, toggleMount, type Plan, type Rect, type Review, type Side, type EnclosureVersion } from '../enclosure';
+import { screwBlocks, enclosureBlocks, enclosureIssue, toggleMount, type Plan, type Rect, type Review, type Side, type EnclosureVersion } from '../enclosure';
 
 const Assembly = lazy(() => import('./HardwareAssembly'));
 const field = 'min-w-0 w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100';
@@ -40,10 +41,13 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
   const [error, fail] = useState('');
   const [label, source] = useState('');
   const [dirty, mark] = useState(false);
-  const model = useMemo(() => review && enclosureBlocks(review, blocks), [review,blocks]);
+  const [hole, selectHole] = useState<number>();
+  const shell = useMemo(() => review && enclosureBlocks(review, blocks), [review,blocks]);
+  const model = useMemo(() => review && shell && !dirty && review.plan.screw
+    ? [...shell,...screwBlocks(review,hole)] : shell, [shell,review,hole,dirty]);
   const inspect = (plan?: object) => query<Review>({action:'mechanical',path,revision,plan});
   function load(r: Review, name: string) {
-    show(r); edit(r.plan); record(undefined); source(name); mark(false); fail('');
+    selectHole(undefined); show(r); edit(r.plan); record(undefined); source(name); mark(false); fail('');
   }
   useEffect(() => {
     let active = true;
@@ -107,10 +111,14 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
     </div>
     {dirty ? <p className="text-amber-300">{t.hwRecheck}</p> : <>
       <p className="text-slate-300">{t.hwOutside} · {[w+2*(plan.wall+plan.gap)+(plan.snaps?3:0),h+2*(plan.wall+plan.gap),2*plan.wall+plan.bottom+thickness+plan.headroom].map(n => n.toFixed(2)).join(' × ')} mm</p>
+      <ScrewReport zh={zh} review={review} index={hole} select={selectHole}/>
       {review.coverage && <div className="rounded border border-slate-700 bg-slate-950 p-2">
         <p className="text-teal-200">{zh?'STEP 器件覆盖':'STEP component coverage'} · {review.coverage.included}/{review.coverage.total}</p>
         {!!review.coverage.missing.length && <p className="text-amber-300">{zh?'未参与实体检查':'Outside solid check'} · {review.coverage.missing.join(', ')}</p>}
-        {Object.entries(review.interference?.checks??{}).map(([pair,overlap])=><p key={pair}>{pair} · {overlap.toPrecision(4)} mm³</p>)}
+        <details>
+          <summary className={summary}>{zh?'STEP 重叠体积':'STEP overlap'} · {Object.keys(review.interference?.checks??{}).length}</summary>
+          {Object.entries(review.interference?.checks??{}).map(([pair,overlap])=><p key={pair} className={overlap>1e-6?'text-red-300':''}>{enclosureIssue(pair,base.board,false)} · {overlap.toPrecision(4)} mm³</p>)}
+        </details>
       </div>}
       <div className={review.issues.length ? 'text-red-300' : 'text-teal-200'}>{t.hwConflicts} · {review.issues.length}
         {issues.map(s => <p className="break-words" key={s}>{s}</p>)}
@@ -176,6 +184,7 @@ export function HardwareEnclosure({ lang, path, revision, query, insert, proposa
           onClick={()=>change({mounts:plan.mounts.filter(v=>v!==n)})}>{zh?'移除缺失孔位':'Remove missing hole'} #{n}</button>)}
         {!!plan.mounts.length && <p className="text-amber-200">{zh?'以下支柱按序号定位。换板后请核实，重新勾选可关联唯一位号。':'Check these numbered posts after PCB changes. Reselect to link unique references.'} {plan.mounts.map(n=>'#'+n).join(', ')}</p>}
       </div>
+      <ScrewSettings plan={plan} zh={zh} change={change} count={mountCount}/>
       <div className={section}>
         <label className="block space-y-1">
           <span>{zh?'顶部直插检查':'Vertical plug check'}</span>

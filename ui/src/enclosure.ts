@@ -7,7 +7,17 @@ export type Port = {
   reference: string; face: Side['face'] | 'top'; clearance: number;
   plug?: {width: number; height: number; projection?: number};
 };
+export type Screw = {
+  diameter:number; length:number; lengthTolerance:number; gripTolerance:number;
+  minEngagement:number; tipClearance:number; headDiameter:number; headHeight:number;
+  driverDiameter:number; reach:number; handleDiameter:number;
+};
+export type ScrewResult = {
+  index:number; reference:string|null; hole:Vec; grip:number; penetration:[number,number];
+  radialGap:number; tipGap:number; problems:string[]; lengthRange:[number,number]|null; minReach:number;
+};
 export type Plan = {
+  screw?:Screw;
   ports?: Port[]; mountRefs?: string[];
   motion?:{from:Vec;to:Vec;size:Vec}; solidCheck?:boolean; timeline?:boolean; snaps?:boolean;
   plug?: {reference:string; width:number; depth:number; stop:number};
@@ -21,8 +31,9 @@ export type EnclosureVersion = {
 type Shape = { polygon?:XY[];radius?:number; at: Vec; size: Vec; kind: 'tray' | 'lid' | 'sweep'; bore: number; cut: boolean };
 export type Review = {
   coverage?:{included:number;total:number;missing:string[]};
-  interference?:{checks:Record<string,number>};
+  interference?:{conflicts?:string[];checks:Record<string,number>};
   links?: {
+    screws?:ScrewResult[];
     mounts: {reference: string; hole: Vec; index: number}[];
     ports: {reference: string; face: Port['face']; rect: Rect; reach?: number; spare?: number; clearancePerSide?: [number,number]}[];
   };
@@ -97,6 +108,43 @@ function strips(shape:Shape):Shape[]{
     for(let j=1;j<xs.length;j+=2)out.push({...shape,polygon:undefined,at:[xs[j-1],top,shape.at[2]],size:[xs[j]-xs[j-1],bottom-top,shape.size[2]]});
   }
   return out;
+}
+
+export function screwBlocked(review:Review, row:ScrewResult) {
+  return !!row.problems.length || !!review.interference?.conflicts?.some(k=>k.startsWith('screw#'+row.index+'/'));
+}
+
+export function screwSelection(review:Review, index?:number) {
+  const rows=review.links?.screws??[];
+  return rows.find(row=>row.index===index)??rows.find(row=>screwBlocked(review,row))??rows[0];
+}
+
+export function screwBlocks(review:Review, index?:number):Block[] {
+  const screw=review.plan?.screw;
+  const rows=review.links?.screws;
+  const selected=screwSelection(review,index);
+  if(!screw || !selected || !rows) return [];
+  const installation=review.plan.lidScrews?'closed':'open';
+  const blocks:Block[]=[];
+  for(const row of rows) {
+    const [x,y]=row.hole;
+    const cylinder=(kind:Block['kind'],z:number,d:number,h:number)=>{
+      const polygon=Array.from({length:48},(_,i):XY=>[x+d/2*Math.cos(i*Math.PI/24),-y+d/2*Math.sin(i*Math.PI/24)]);
+      blocks.push({kind,installation,at:[x,-y,z],size:[d,d,h],polygon});
+    };
+    const blocked=screwBlocked(review,row);
+    const color=blocked?'obstruction':'screw';
+    cylinder(color,row.grip-screw.length,screw.diameter,screw.length);
+    cylinder(color,row.grip,screw.headDiameter,screw.headHeight);
+    if(row===selected) {
+      const tip=row.grip+screw.headHeight;
+      const kind=blocked?'blockedTool':'driver';
+      cylinder(kind,tip,screw.driverDiameter,screw.reach);
+      const highest=review.board.size[2]+Math.max(review.plan.headroom,...review.board.parts.filter(p=>!p.back).map(p=>p.height));
+      cylinder(kind,tip+screw.reach,screw.handleDiameter,Math.max(10,highest-tip-screw.reach+1));
+    }
+  }
+  return blocks;
 }
 
 export function enclosureBlocks(review: Review, pcb: Block[]): Block[] {
@@ -191,12 +239,27 @@ export function toggleMount(plan: Plan, board: Review['board'], i: number, check
 }
 
 export function enclosureIssue(issue: string, board: Review['board'], zh: boolean) {
-  const named=issue.replace(/#(\d+)\b/g,(value,index)=>{
+  const named=issue.replace(/screw#(\d+)\//g,'screw #$1/').replace(/#(\d+)\b/g,(value,index)=>{
     const ref=board.holeRefs?.[Number(index)-1];
     return ref ? ref+' ('+value+')' : value;
   });
   if (!zh) return named;
   return named
+    .replace('screw does not clear through hole','螺杆与通孔无间隙')
+    .replace('screw diameter does not exceed pilot','螺杆直径未超过导孔直径')
+    .replace('insufficient minimum penetration','最小伸入深度不足')
+    .replace('insufficient pilot bottom clearance','孔底余量不足')
+    .replace('screw head lacks a full seat','螺钉头支承面不足')
+    .replace('screw head too high for lid','螺钉头与上盖净空不足')
+    .replace('screw head obstructs plug path','螺钉头阻挡插拔路径')
+    .replace('screw head near ','螺钉头靠近 ')
+    .replace('head path near ','螺钉头路径靠近 ')
+    .replace('driver path near ','刀杆路径靠近 ')
+    .replace('handle path near ','手柄路径靠近 ')
+    .replace('tray wall','底壳侧壁')
+    .replace('STEP collision: screw ','STEP 干涉 · 螺钉 ')
+    .replace('/driver/',' / 刀杆 / ').replace('/handle/',' / 手柄 / ').replace('/shank/',' / 螺杆 / ')
+    .replace('/tip/',' / 杆端 / ').replace('/head/',' / 螺钉头 / ').replace('/seated/',' / 已安装螺钉 / ')
     .replace('plug requires 0.2 mm per side in the wall opening','侧孔单边间隙不足 0.2 mm')
     .replace(/plug too short by ([\d.]+) mm to reach footprint/,'插头距器件包络还差 $1 mm')
     .replace('plug path crosses PCB','插头路径穿过 PCB')

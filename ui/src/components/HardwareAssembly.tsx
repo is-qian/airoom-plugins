@@ -6,13 +6,15 @@ import { Expand, Minimize } from 'lucide-react';
 import { getT } from '../i18n';
 
 type Vec = [number, number, number];
-const colors = { selected: 0xff3575, sweep: 0xf97316, led: 0xfaf0c4, capacitor: 0xc28e54, pcb: 0x008267, body: 0x374151, tray: 0x748da6, lid: 0xa0bacc, pad: 0xfbbf50, pin: 0xc8d3de, trace: 0x54c19d };
-export type Block = { kind: keyof typeof colors; at: Vec; size: Vec; rotation?: number; polygon?: [number, number][]; windows?: [number, number, number, number][]; holes?: [number, number, number][] };
+const colors = { screw: 0xfac96b, obstruction: 0xff4559, driver: 0x2dd4bf, blockedTool: 0xff4559, selected: 0xff3575, sweep: 0xf97316, led: 0xfaf0c4, capacitor: 0xc28e54, pcb: 0x008267, body: 0x374151, tray: 0x748da6, lid: 0xa0bacc, pad: 0xfbbf50, pin: 0xc8d3de, trace: 0x54c19d };
+export type Block = { installation?: 'open'|'closed'; kind: keyof typeof colors; at: Vec; size: Vec; rotation?: number; polygon?: [number, number][]; windows?: [number, number, number, number][]; holes?: [number, number, number][] };
 
 export default function HardwareAssembly({ blocks, lang }: { blocks: Block[]; lang: string }) {
   const t = getT(lang);
   const host = useRef<HTMLDivElement>(null);
-  const [mode, change] = useState('open');
+  const installation=blocks.find(b=>b.installation)?.installation;
+  const [mode, change] = useState<string>(installation??'open');
+  useEffect(()=>{if(installation) change(installation)},[installation]);
   const [ghost, transparent] = useState(false);
   const [large, expand] = useState(false);
   useEffect(() => {
@@ -35,14 +37,19 @@ export default function HardwareAssembly({ blocks, lang }: { blocks: Block[]; la
     const materials = new Map<string, THREE.MeshLambertMaterial>();
     const solids: THREE.ExtrudeGeometry[] = [];
     const lift = Math.max(...(blocks.find(b => b.kind === 'pcb')?.size ?? [25])) * 0.4;
-    for (const { kind, at, size, rotation, polygon, holes, windows } of blocks) {
+    for (const { kind, at, size, rotation, polygon, holes, windows, installation } of blocks) {
+      if (installation && mode!==installation) {
+        const seated=kind==='screw'||kind==='obstruction';
+        if (!seated || installation!=='open' || mode!=='closed') continue;
+      }
       if (mode === 'tray' || mode === 'lid') {
         if (kind !== mode) continue;
       } else if ((kind === 'tray' && mode === 'board') || (kind === 'lid' && !['closed','explode'].includes(mode))) continue;
       const offset = mode === 'explode' ? kind === 'tray' ? -lift : kind === 'lid' ? lift : 0 : 0;
       if (!materials.has(kind)) {
-        const clear = kind==='sweep' || ghost && (kind === 'tray' || kind === 'lid');
-        materials.set(kind, new THREE.MeshLambertMaterial({ color: colors[kind], transparent: clear, opacity: clear ? 0.32 : 1, depthWrite: !clear }));
+        const tool=kind==='driver'||kind==='blockedTool';
+        const clear = tool || kind==='sweep' || ghost && (kind === 'tray' || kind === 'lid');
+        materials.set(kind, new THREE.MeshLambertMaterial({ color: colors[kind], transparent: clear, opacity: tool ? 0.58 : clear ? 0.32 : 1, depthWrite: !clear }));
       }
       if (polygon) {
         const shape = new THREE.Shape(polygon.map(p => new THREE.Vector2(...p)));
@@ -87,7 +94,7 @@ export default function HardwareAssembly({ blocks, lang }: { blocks: Block[]; la
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
       const span = bounds.getSize(new THREE.Vector3()).length();
-      camera.position.set(0.5, -1, mode === 'explode' ? 0.73 : 1.35).setLength(span * 1.52 / Math.min(camera.aspect, 1));
+      camera.position.set(0.5, -1, mode === 'explode' ? 0.73 : installation===mode ? 0.9 : 1.35).setLength(span * 1.52 / Math.min(camera.aspect, 1));
       controls.target.set(0, 0, 0);
       controls.update();
       render();
@@ -102,7 +109,7 @@ export default function HardwareAssembly({ blocks, lang }: { blocks: Block[]; la
       if ('dispose' in renderer) renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [blocks, mode, ghost]);
+  }, [blocks, mode, ghost, installation]);
   return <div className={large ? 'fixed inset-4 z-[100] bg-slate-950 p-3 rounded flex flex-col' : ''}>
     <div className="flex flex-wrap items-center gap-1 mb-1.5">
       {blocks.some(b => b.kind === 'tray') && [['board', 'PCBA'], ['open', t.hwTray], ['closed', t.hwLid], ['explode', t.hwExplode], ['tray', t.hwBaseOnly], ['lid', t.hwLidOnly]].map(([key, name]) =>
@@ -114,7 +121,7 @@ export default function HardwareAssembly({ blocks, lang }: { blocks: Block[]; la
         {large ? <Minimize size={15} /> : <Expand size={15} />}
       </button>
     </div>
-    <div ref={host} className={'rounded overflow-hidden cursor-grab touch-none ' + (large ? 'flex-1 min-h-0' : 'h-60')} />
+    <div ref={host} className={'rounded overflow-hidden cursor-grab touch-none ' + (large ? 'flex-1 min-h-0' : installation===mode?'h-80':'h-60')} />
     <p className="text-slate-400 text-[11px] mt-1">{t.hwEnvelope}</p>
   </div>;
 }
