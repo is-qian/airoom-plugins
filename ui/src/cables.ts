@@ -1,7 +1,7 @@
 import type {Formulas} from './solid';
 
 type Point=[number,number,number];
-export type Cable=Formulas & {points:Point[];diameter:number;radius:number;minRadius:number;allowance:number;available?:number};
+export type Cable=Formulas & {gramsPerMeter?:number;points:Point[];diameter:number;radius:number;minRadius:number;allowance:number;available?:number};
 export type CableResult=Omit<Cable,'points'|'formulas'> & {
   name:string;length:number;required:number;spare:number|null;straight:number;arcLength:number;
   bends:{point:number;angle:number;trim:number}[];issues:string[];
@@ -11,6 +11,7 @@ export function validCable(c:Cable){
   return Array.isArray(c?.points)&&c.points.length>=2&&c.points.length<=12&&
     c.points.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite))&&
     [c.diameter,c.radius,c.minRadius,c.allowance].every(Number.isFinite)&&
+    (c.gramsPerMeter===undefined||Number.isFinite(c.gramsPerMeter))&&
     (c.available===undefined||Number.isFinite(c.available));
 }
 

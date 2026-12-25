@@ -17,6 +17,9 @@ function Evidence({before,after,zh}:{before:Build;after:Build;zh:boolean}){
     {!!values.length&&<p><strong>{zh?'参数值变化':'Parameter changes'}</strong> · {values.map(v=>v.name+' '+value(v.from)+' → '+value(v.to)).join(' · ')}</p>}
     {(before.massG!=null||after.massG!=null)&&<p><strong>{zh?'机械件估算质量':'Estimated mechanical mass'}</strong> · {value(before.massG)} → {value(after.massG)} g
       {before.massG!=null&&after.massG!=null&&' ('+fmt(after.massG-before.massG)+' g)'}</p>}
+    {(before.systemG!=null||after.systemG!=null)&&<p><strong>{zh?'整机估算质量':'Estimated system mass'}</strong> · {value(before.systemG)} → {value(after.systemG)} g
+      {before.systemG!=null&&after.systemG!=null&&' ('+fmt(after.systemG-before.systemG)+' g)'}</p>}
+    {before.systemCenter&&after.systemCenter&&<p>{zh?'整机重心变化':'System center shift'} ΔXYZ · {after.systemCenter.map((v,i)=>fmt(v-before.systemCenter![i])).join(', ')} mm</p>}
     {!!checks.length&&<details>
       <summary className="cursor-pointer text-teal-200">{zh?'静态检查变化':'Static check changes'} · {checks.length}</summary>
       <p>{zh?'间隙 / 下限 · 重叠体积 · 结果':'Gap / minimum · overlap · result'}</p>

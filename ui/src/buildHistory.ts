@@ -3,14 +3,15 @@ import type {Plan} from './solid';
 type Part={name:string;volume:number;bounds:number[];pose:number[][]};
 type Model={parts:Part[];meshes?:string[]};
 type Check={pair:string[];gap:number;minimum:number;overlap:number;status:string};
-type Result=Model & {status:string;checks:Check[];parameters?:{values:Record<string,number>};massProperties?:{massG?:number}};
+type Result=Model & {status:string;checks:Check[];parameters?:{values:Record<string,number>};systemMass?:{massG?:number;centerMm?:number[]};massProperties?:{massG?:number}};
 export type Build=Model & {id:number;scope:string;source:string;blocked:boolean;
-  values:Record<string,number>;massG?:number;checks:Check[]};
+  values:Record<string,number>;massG?:number;systemG?:number;systemCenter?:number[];checks:Check[]};
 
 export function recordBuild(history:Build[],scope:string,plan:Plan,report:Result):Build[]{
   const source=JSON.stringify(plan);
   const item={id:(history[0]?.id??0)+1,scope,source,blocked:report.status!=='clear',
     parts:report.parts,meshes:report.meshes,values:report.parameters?.values??{},
+    systemG:report.systemMass?.massG,systemCenter:report.systemMass?.centerMm,
     massG:report.massProperties?.massG,checks:report.checks};
   return [item,...history.filter(b=>b.scope===scope&&b.source!==source).slice(0,3)];
 }

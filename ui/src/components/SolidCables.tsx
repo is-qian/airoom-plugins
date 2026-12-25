@@ -73,6 +73,6 @@ export function CableReview({routes,zh}:{routes:CableResult[];zh:boolean}){
           {zh?'可用':'Stock'} {fmt(r.available!)} · {r.issues.includes('short_stock')?(zh?'缺少':'Short by'):(zh?'剩余':'Spare')} {fmt(Math.abs(r.spare))} mm
         </p>}
     </div>)}
-    <p className="text-slate-400">{zh?'线缆 STEP 单独导出。预留部分、动态弯折和端子未建模，质量未计入。':'Separate cable STEP files. Excludes allowance geometry, flex, terminals and cable mass.'}</p>
+    <p className="text-slate-400">{zh?'线缆 STEP 单独导出。整机质量仅计装机段，预留部分、动态弯折和端子未建模。':'Separate cable STEP files. System mass uses installed lengths only. Excludes flex, terminals and spare length.'}</p>
   </section>;
 }

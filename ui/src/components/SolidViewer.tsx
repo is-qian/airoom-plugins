@@ -8,7 +8,7 @@ import {sectionPlane,sectionLines,rulers,patternMarks,type PatternCheck,type Cut
 import {motionPose,type MotionReport} from '../solid';
 
 type Part={name:string;pose:number[][];volume?:number};
-type Props={checks?:{status:string;pair:string[]}[];previous?:number;patterns?:PatternCheck[];massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
+type Props={system?:boolean;checks?:{status:string;pair:string[]}[];previous?:number;patterns?:PatternCheck[];massCenter?:number[];fixedMeshes?:{name:string;mesh:string}[];motion?:MotionReport;index:number;parts:Part[];meshes:string[];zh:boolean};
 type Settings={layer:number;references:boolean;chosen:number;offset:number;frame:number;opaque:boolean;showCenter:boolean;cut:Cut;isolate:boolean;measure:boolean};
 const tool='rounded px-2 py-1 border border-slate-700 cursor-pointer disabled:opacity-40 aria-pressed:border-teal-400 aria-pressed:text-teal-100';
 
@@ -39,7 +39,7 @@ function centerMark(point:number[],center:THREE.Vector3){
   return marker;
 }
 
-export function SolidViewer({checks,previous=0,patterns,massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
+export function SolidViewer({system,checks,previous=0,patterns,massCenter,parts:pieces,meshes:stl,fixedMeshes,zh,motion,index}:Props) {
   const parts=useMemo<Part[]>(()=>fixedMeshes?[...pieces,...fixedMeshes.map(f=>({name:f.name,pose:origin}))]:pieces,[pieces,fixedMeshes]);
   const meshes=useMemo(()=>fixedMeshes?[...stl,...fixedMeshes.map(f=>f.mesh)]:stl,[stl,fixedMeshes]);
   const conflicts=useMemo(()=>new Set(checks?.filter(c=>c.status==='overlap'||c.status==='gap').flatMap(c=>c.pair)),[checks]);
@@ -283,7 +283,7 @@ export function SolidViewer({checks,previous=0,patterns,massCenter,parts:pieces,
     </div>}
     {massCenter && <label className="flex gap-2 items-center text-amber-300">
       <input type="checkbox" checked={initial&&mark} disabled={!initial} onChange={e=>toggle(e.target.checked)}/>
-      {zh?'显示机械件重心 · 仅完整初始位姿':'Mechanical center of mass · full initial assembly only'}
+      {system?(zh?'显示整机重心 · 仅完整初始位姿':'System center of mass · full initial assembly only'):zh?'显示机械件重心 · 仅完整初始位姿':'Mechanical center of mass · full initial assembly only'}
     </label>}
     {previous>0&&!!fixedMeshes?.length&&<label className="flex items-center gap-2">
       <input type="checkbox" checked={references&&layer!==1} disabled={layer===1} onChange={e=>showReferences(e.target.checked)}/>

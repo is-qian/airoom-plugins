@@ -174,14 +174,14 @@ const fmt=(n:number)=>Number(n.toPrecision(6));
 export function MassReview({mass,zh}:{mass:Mass;zh:boolean}){
   return <div className="rounded-lg bg-slate-950 p-3 space-y-2">
     <div className="flex justify-between font-semibold text-teal-300">
-      <span>{zh?'质量属性 · 初始位姿':'Mass properties · Initial pose'}</span>
+      <span>{zh?'机械件质量属性 · 初始位姿':'Mechanical mass properties · Initial pose'}</span>
       {mass.massG!=null&&<span>{fmt(mass.massG)} g</span>}
     </div>
     {mass.parts.map(r=><div key={r.name} className="flex gap-2 justify-between flex-wrap">
       <span>{r.name} · {zh?materials[r.material]:r.material}</span><span>{r.densityGcm3} g/cm³ · {fmt(r.massG)} g</span>
     </div>)}
     {!!mass.missing.length&&<p className="text-amber-300 break-all">{zh?'材料未指定，无法汇总':'Missing materials, totals unavailable'} · {mass.missing.join(', ')}</p>}
-    {mass.centerMm&&<p>{zh?'装配重心':'Center of mass'} XYZ · {mass.centerMm.map(fmt).join(', ')} mm</p>}
+    {mass.centerMm&&<p>{zh?'机械件重心':'Mechanical center of mass'} XYZ · {mass.centerMm.map(fmt).join(', ')} mm</p>}
     {mass.inertiaGmm2&&<details className="overflow-x-auto">
       <summary className="cursor-pointer text-teal-200">{zh?'绕重心的惯量张量':'Centroidal inertia tensor'} · g·mm²</summary>
       <table className="w-full text-right tabular-nums"><thead><tr><th/><th>X</th><th>Y</th><th>Z</th></tr></thead>

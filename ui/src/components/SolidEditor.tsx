@@ -1,3 +1,5 @@
+import {MassEditor,SystemReview} from './SystemMass';
+import {removeCase,reviewCenter,type SystemMass} from '../systemMass';
 import {CableEditor,CableReview} from './SolidCables';
 import type {CableResult} from '../cables';
 import {useState} from 'react';
@@ -18,6 +20,7 @@ type Report={
   parameters?:ParameterReport;
   patterns?:PatternCheck[];
   massProperties?:Mass;
+  systemMass?:SystemMass;
   motion?:MotionReport;
   removal?:RemovalReport;
   process?:Inspection[];
@@ -160,7 +163,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           {zh?'联查当前 PCB 与已加载器件':'Include PCB and loaded components'}
         </label>
         {plan && (linked||plan.enclosure) && <div className="space-y-1">
-          {plan.enclosure?<button className={button} onClick={()=>write({...plan,enclosure:undefined})}>{zh?'移除联查外壳':'Remove enclosure'}</button>:
+          {plan.enclosure?<button className={button} onClick={()=>write(removeCase(plan))}>{zh?'移除联查外壳':'Remove enclosure'}</button>:
             <button className={button} onClick={()=>void attachCase()}>{zh?'加入建议外壳':'Add suggested enclosure'}</button>}
           {plan.enclosure && <p className="text-slate-300">{zh?'固定底壳和上盖。可在 JSON 的 enclosure 中调整参数。外壳与 PCB 只参与联查，三者之间允许接触。':'Fixed tray and lid. Edit enclosure in JSON. Case and PCB are references only and may touch each other.'}</p>}
           {!linked && <p className="text-amber-300">{zh?'请勾选联查当前 PCB 或移除外壳。':'Include the PCB or remove the enclosure.'}</p>}
@@ -183,6 +186,7 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
           </div>
           <SolidFeatures {...{plan,zh,write,query}} path={linked?path:undefined} revision={linked?revision:undefined}/>
           <CableEditor {...{plan,write,zh}}/>
+          <MassEditor key={scope} {...{plan,write,zh,linked,path,revision,query}}/>
           <Placement {...{plan,write,zh}}/>
           <RemovalPlan {...{plan,write,zh}}/>
           <Processes {...{plan,write,zh}}/>
@@ -212,8 +216,9 @@ export function SolidEditor({zh,path,revision,available,query,insert}:Props){
             </select>
           </label>
           <BuildComparison before={previous} after={builds[0]} fixedMeshes={report.fixedMeshes} zh={zh}/>
-        </div>:current==='orbit' && report.meshes?<SolidViewer key={stage} checks={report.checks} patterns={report.patterns} massCenter={active?.removed?.length?undefined:report.massProperties?.centerMm} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
+        </div>:current==='orbit' && report.meshes?<SolidViewer key={stage} checks={report.checks} patterns={report.patterns} system={!!report.systemMass} massCenter={active?.removed?.length?undefined:reviewCenter(report)} fixedMeshes={report.fixedMeshes} motion={active} index={index} zh={zh} meshes={report.meshes} parts={report.parts}/>:report.views?.[current]?<img className="bg-slate-950 w-full rounded-lg max-h-64 object-contain" src={'data:image/png;base64,'+report.views[current]} alt="SolidCraft STEP"/>:<p>{zh?'未生成快照':'Snapshot unavailable'}</p>}
         {current==='orbit' && (report.board||report.cables) && !report.fixedMeshes && <p className="text-amber-300">{zh?'未载入联查网格，请切换到 STEP 快照。':'Linked meshes unavailable. Check a STEP snapshot.'}</p>}
+        {report.systemMass&&<SystemReview mass={report.systemMass} zh={zh}/>}
         {report.removal && <RemovalReview report={report.removal} selected={stage} select={i=>inspectMotion(report,i)} zh={zh} hasMotion={!!report.motion}/>}
         {active && <MotionReview motion={active} zh={zh} index={index} choose={n=>{seek(n);if(report.meshes)select('orbit')}}/>}
         {report.parts.map((p,i)=><div key={p.file} className="flex justify-between flex-wrap gap-1">
