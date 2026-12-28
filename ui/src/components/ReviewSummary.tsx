@@ -13,6 +13,23 @@ type Props = {
 };
 
 const labels: Record<string, [string, string]> = {
+  Power: ['电源树与预算', 'Power budget'],
+  'power.unknown': ['无匹配的电气参数', 'No matched electrical data'],
+  'power.pinout': ['封装或电源脚不匹配', 'Package or power pin mismatch'],
+  'power.return': ['供电脚与回流网络重合', 'Supply on return net'],
+  'power.open': ['供电网络缺少其他器件', 'Supply net has no other device'],
+  'power.driver': ['上游供电关系未核实', 'Upstream supply path unverified'],
+  'power.drivers': ['电源轨有多个输出源', 'Multiple output drivers'],
+  'power.cycle': ['稳压器供电关系成环', 'Regulator supply cycle'],
+  'power.enable': ['核实稳压器使能条件', 'Check regulator enable'],
+  'power.inputs': ['补充标称电压、电流预算与其他负载', 'Provide voltage, current limit and other loads'],
+  'power.current': ['缺少三种工况电流', 'Missing current profile'],
+  'power.range': ['超出工作电压范围', 'Outside operating voltage range'],
+  'power.analog': ['核对模拟功能最低电压', 'Verify minimum voltage for analog functions'],
+  'power.headroom': ['补充所需压差', 'Supply required dropout voltage'],
+  'power.dropout': ['最坏输入输出压差不足', 'Insufficient worst-case headroom'],
+  'power.nominal': ['与固定输出标称值不同', 'Differs from fixed output nominal'],
+  'power.over': ['已知负载超出预算', 'Known current exceeds limit'],
   Placement: ['贴装坐标', 'Placement'],
   Gerber: ['重导铜层', 'Fresh copper'],
   G431: ['STM32G431 电路', 'STM32G431 circuit'],

@@ -151,7 +151,7 @@ export function reviewRows(rows: string[][], term: string, source: string, sever
 
 export function reviewReference(row: string[]) {
   if (['Batch', 'Gerber', 'DFM', 'MPN'].includes(row[0])) return;
-  if (['G431', 'Evidence', 'Placement'].includes(row[0])) {
+  if (['G431', 'Evidence', 'Placement', 'Power'].includes(row[0])) {
     return /^[A-Z]{1,5}\d+$/.test(row[3] ?? '') ? row[3] : undefined;
   }
   return row.join(' ').match(/(?:^|\s)([A-Z]{1,5}\d+)(?=\s|[.,:]|$)/)?.[1];

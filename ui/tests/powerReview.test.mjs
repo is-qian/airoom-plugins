@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {powerKey, powerPlan, powerFindings} from '../src/powerReview.ts';
+import {reviewReference} from '../src/designReview.ts';
+
+const rails = [
+  {net:'/Supply/VBUS', loads:{U2:['1']}},
+  {net:'VDD33', loads:{U1:['1','16','32','48','64'], Y1:['4']}},
+];
+
+function form(values) {
+  const data = new FormData();
+  for (const [key, v] of Object.entries(values)) data.set(key, String(v));
+  return data;
+}
+
+test('power budgets attach one triple to each fitted load on an exact net', () => {
+  const data = form({'0-volts':5,'1-volts':3.3,'1-toleranceV':0.1,'1-headroomV':0.4,
+    '1-load0-0':0,'1-load0-1':25,'1-load0-2':140,'0-extra-0':0,'0-extra-1':0,'0-extra-2':0});
+  const p = JSON.parse(JSON.stringify(powerPlan(rails, data, true)));
+  assert.deepEqual(p['/Supply/VBUS'], {volts:5, extraMa:[0,0,0], loadsMa:{}});
+  assert.deepEqual(p.VDD33, {volts:3.3, toleranceV:0.1, headroomV:0.4, loadsMa:{U1:[0,25,140]}});
+});
+
+test('partial triples and invalid tolerances are never replaced with zero', () => {
+  for (const raw of [{'1-load1-0':0},{'1-extra-1':3},{'1-limitMa':-2},{'1-volts':3,'1-toleranceV':3},{'1-toleranceV':0.2}]) {
+    assert.throws(()=>powerPlan(rails,form(raw),false),/VDD33/);
+  }
+});
+
+test('budget identity changes with workspace, room, file or revision', () => {
+  const key = ['ws','r','design.kicad_pro','abc'];
+  key.forEach((_, i)=>assert.notEqual(powerKey(...key),powerKey(...key.map((v,j)=>i===j?'other':v))));
+  assert.equal(reviewReference(['Power','error','power.range','U3','3','VCC','VDD33']), 'U3');
+  assert.equal(reviewReference(['Power','unverified','power.inputs','','VDD33']), undefined);
+});
+
+test('schematic strings remain literal map keys', () => {
+  const rail = {net:'__proto__',loads:{constructor:['1']}};
+  const p=powerPlan([rail],form({'0-load0-0':0,'0-load0-1':1,'0-load0-2':2}),false);
+  assert.deepEqual(p.__proto__.loadsMa.constructor, [0,1,2]);
+});
+
+test('group equal limits by rail, keep different conditions and prioritize errors', () => {
+  const groups=powerFindings([
+    ['Power','unverified','power.unknown','Y1'],
+    ['G431','error','supply.short','U1'],
+    ...['16','32','48','64'].map(pin=>['Power','error','power.range','U1',pin,'VDD','VDD33','3.65 V','1.71–3.6 V']),
+    ['Power','error','power.range','U3','3','VCC','VDD33','3.65 V','3–3.6 V'],
+    ['Power','error','power.range','U4','8','VCC','VDD33','3.65 V','3–3.6 V'],
+  ]);
+  assert.deepEqual(groups.map(g=>[g.rule,...g.refs]),[
+    ['power.range','U1'],['power.range','U3','U4'],['power.unknown','Y1'],
+  ]);
+});
