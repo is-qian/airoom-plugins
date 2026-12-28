@@ -4,6 +4,7 @@ import json
 import subprocess
 import tarfile
 from catalog import root
+from contributions import contributions
 
 dist = root / "target/dist"
 
@@ -20,6 +21,8 @@ for item in read((dist / "catalog.json").read_bytes())["plugins"]:
     with tarfile.open(path) as archive:
         manifest = read(archive.extractfile(name + "/plugin.json").read())
         assert manifest["id"] == name and manifest["version"] == item["version"]
+        expected = contributions(root / name, root / "target/plugin-catalog" / name)
+        assert manifest.get("bmad") == expected.get("bmad")
         for file, digest in manifest["sha256"].items():
             assert hashlib.sha256(archive.extractfile(name + "/" + file).read()).hexdigest() == digest
     program = root / "target/plugin-catalog" / name / ("airoom-plugin-" + name)

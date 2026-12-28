@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "scopedMcp": 1,
+  "checks": ["ERC", "DRC", "Gerber", "Batch", "Placement", "DFM", "MPN", "Evidence", "G431", "USB-C", "Power", "I2C", "MOSFET", "CubeMX", "Simulation", "Assembly"],
+  "team": {
+    "analyze": ["architecture-design", "hardware-architecture"],
+    "design": ["hardware-architecture", "architecture-design"],
+    "build": ["kicad-schematic", "kicad-pcb-layout", "hardware-design"],
+    "test": ["independent-testing", "test-design"],
+    "review": ["hardware-review", "code-review"]
+  },
+  "tracks": [
+    {"id":"schematic","title":"Schematic","titleZh":"原理图","team":{"build":["kicad-schematic","component-selection"],"review":["hardware-review","datasheet-review"]}},
+    {"id":"pcb","title":"PCB routing","titleZh":"PCB 布局布线","team":{"build":["kicad-pcb-layout","kicad-routing"],"review":["hardware-review","dfm-review"]}},
+    {"id":"assembly","title":"Mechanical fit","titleZh":"机械装配","team":{"design":["mechanical-design","hardware-architecture"],"build":["mechanical-design"],"review":["hardware-review","mechanical-design"]}},
+    {"id":"firmware","title":"Firmware pins","titleZh":"固件引脚","team":{"build":["embedded-debugging","hardware-firmware-integration"],"test":["independent-testing","hardware-firmware-integration"],"review":["hardware-review","hardware-firmware-integration"]}},
+    {"id":"manufacturing","title":"Manufacturing","titleZh":"制造复核","team":{"build":["dfm-review","kicad-pcb-layout"],"review":["hardware-review","dfm-review"]}}
+  ],
+  "skills": [
+    {"id":"system-design","bind":["architecture-design","hardware-architecture","business-analysis","product-planning"],"stages":["analyze","business","product","design","specialist"],"chat":true},
+    {"id":"workflow-planning","bind":["architecture-design","hardware-architecture","story-decomposition","bmad-team-planning"],"stages":["analyze","design","breakdown","specialist"],"chat":true},
+    {"id":"acceptance-plan","bind":["architecture-design","acceptance-criteria","test-design","delivery-check","hardware-review","code-review"],"stages":["analyze","design","breakdown","test","review","specialist"]},
+    {"id":"board-design","bind":["hardware-design","kicad-schematic","kicad-pcb-layout","kicad-routing","feature-implementation"],"stages":["build"],"tool":"hardware_query"},
+    {"id":"firmware-check","checks":["CubeMX"],"bind":["hardware-firmware-integration","embedded-debugging","independent-testing","hardware-review"],"stages":["specialist","design","build","test","review"],"tool":"hardware_query"},
+    {"id":"design-audit","bind":["hardware-review","code-review","independent-testing","test-design","hardware-firmware-integration","dfm-review"],"stages":["specialist","test","review"],"tool":"hardware_query"},
+    {"id":"engineering-check","bind":["mechanical-design","hardware-architecture","hardware-design","power-integrity","signal-integrity","kicad-routing"],"stages":["specialist","design","build","test","review"],"tool":"hardware_query"},
+    {"id":"hardware-design","chat":true,"tool":"hardware_query"},
+    {"id":"component-selection","chat":true,"tool":"hardware_query"},
+    {"id":"datasheet-review","chat":true,"tool":"hardware_query"},
+    {"id":"kicad-schematic","chat":true,"tool":"hardware_query"},
+    {"id":"kicad-pcb-layout","chat":true,"tool":"hardware_query"},
+    {"id":"kicad-routing","chat":true,"tool":"hardware_query"},
+    {"id":"power-integrity","chat":true,"tool":"hardware_query"},
+    {"id":"signal-integrity","chat":true,"tool":"hardware_query"},
+    {"id":"mechanical-design","chat":true,"tool":"hardware_query"},
+    {"id":"hardware-review","chat":true,"tool":"hardware_query"}
+  ]
+}

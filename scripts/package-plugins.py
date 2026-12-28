@@ -13,6 +13,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 from catalog import entries, root
+from contributions import contributions
 
 if platform.system() != "Linux" or platform.machine() != "x86_64":
     raise SystemExit("Only Linux x86_64 has been validated")
@@ -76,7 +77,14 @@ for item, version in entries(os.getenv("WITH_EXAMPLE") == "1"):
                 file.chmod(0o755)
         meta = dict(id=name, api=1, version=version, platform="linux-x86_64",
                     title=item["title"], description=item["description"])
-        signed(dict(meta, sha256={p.name: digest(p) for p in package.iterdir()}), package / "plugin.json")
+        extension = contributions(root / name, package)
+        if "--from-catalog" in sys.argv:
+            original = json.loads((staged / "plugin.json").read_text())
+            if "payload" in original:
+                original = json.loads(original["payload"])
+            if original.get("bmad") != extension.get("bmad"):
+                raise ValueError("Workflow metadata differs from the staged build for " + name)
+        signed(dict(meta, **extension, sha256={p.name: digest(p) for p in package.iterdir()}), package / "plugin.json")
         archive = dest / f"airoom-{name}-{version}-linux-x86_64.tar.gz"
         with archive.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed:
             with tarfile.open(fileobj=compressed, mode="w") as package_tar:
