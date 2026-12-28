@@ -4,7 +4,7 @@
 
 [本轮实施计划、进度和验收](hardware-engineering_zh.md) · [基础使用及工程格式](kicad-integration_zh.md) · [员工交稿约定](../hardware/skills/hardware-design.md) · [结构参数](../hardware/skills/mechanical-design.md)
 
-普通聊天和右侧硬件面板共用 [Rust 硬件服务](../hardware/src/hardware/mod.rs)。工程定位依赖当前工作树与相对路径。版本为输入文件摘要。检查结果的 contextId 关联路径、房间、版本、工具版本和可用的批次版本，调用方仍需核对项目、工作树和操作类型。保留原生 KiCad 文件交付、人工审核和新目录保存。没有新增 ZIP 扫描、面板员工管理和 BMAD 阶段。
+普通聊天和右侧硬件面板共用 [Rust 硬件服务](../hardware/src/hardware/mod.rs)。工程定位依赖当前工作树与相对路径。版本为输入文件摘要。检查结果的 contextId 关联路径、房间、版本、工具版本、可用的批次版本和电源预算输入摘要，调用方仍需核对项目、工作树和操作类型。保留原生 KiCad 文件交付、人工审核和新目录保存。没有新增 ZIP 扫描、面板员工管理和 BMAD 阶段。
 
 ## 快速验收
 
@@ -35,6 +35,42 @@
 4. 检查 PG10/NRST 与回流之间的 100 nF 候选，以及 PB8/BOOT0 与电源或地之间的直接连接和电阻。复位模式、外部复位器、上下拉阻值和启动选项字节须核实。其他封装及器件不套用这张引脚表。
 
 员工按同一工程版本调用 `hardware_query` 的 `review`。返回的 `summary` 统计全部结果，`checks` 记录各项覆盖，`rows` 前两列为来源与级别。用 `query` 和 `offset` 检索分页，每页核对两个版本及 `contextId`。用 `g431` 查看候选和焊盘距离，`drills` 查看缺失、新增和省略数量，`gerbers` 查看图层统计。用 `batch` 可单独调取已存批次文件摘要。
+
+### 电源树与功耗预算
+
+在「综合检查」展开「电源树与功耗预算」。按电源网络填写标称电压、绝对偏差、电流预算和待机、运行、峰值三种电流，点击「重算并复查」。输入只在面板会话内对同一工作区、房间、工程和设计版本生效。改变预算会改变 `powerRevision` 和 `contextId`，不会修改 KiCad 工程。修改表单期间仍显示上次审查结果。
+
+- 从在装器件的 KiCad `power_in`、`power_out` 脚提取网络，排除已识别的地和回流脚。同一网络的同一位号只计一次，在不同电源域则分别填电流。无源分支、外部接口、漏电和未标为电源脚的负载由使用者合计填入「其他」。零负载需明确填三个 0。
+- 「器件工作条件与手册依据」展示匹配的原厂工作条件和页码。按精确料号、封装名和电源脚匹配，额定极限、器件候选和网名不用于推算工作电压。缺少位号数据或存在多源供电时保持待核实。错误和覆盖不足可以同时存在，检查 `summary` 与 `rows`。
+- 各工况电流独立计算。负载缺项时该轨及受影响的上游只报已知小计，仍可检出已知超载。功率按标称电压乘电流计算，上游已含下游负载，各级功率不能相加。线性稳压器输入位号只填自身电流 IQ，输入电流为输出电流加 IQ，损耗为输入功率减输出功率。最坏压差为最低输入减最高输出，所需压差由使用者根据负载与温度提供。
+- 每次支持 32 条电源轨和 128 个电源相关器件。未建模开关电源效率、负电源、供电时序、负载瞬变、温升或布线压降。实板须另行确认供电、负载、外围器件和热降额。人工输入和估算不代表实际测量或生产放行。
+
+| 精确料号 | 核对范围 | 原厂依据 |
+|---|---|---|
+| STM32G431RBT6 | VDD、VBAT、VDDA。VDDA 低于 2.4 V 提示按模拟功能复核，各功能下限不同 | [ST DS12589 Rev 6 表 17](https://www.st.com/resource/en/datasheet/stm32g431r6.pdf#page=71) |
+| AP2112K-3.3TRG1 | VIN、固定输出及线性稳压关系。预算取输入限额和 600 mA 的较小值，手册电流条件为 VIN 4.3 V，其他条件需复核 | [Diodes DS39724 第 3、8 页](https://www.diodes.com/assets/Datasheets/AP2112.pdf#page=8) |
+| SN65HVD230DR | VCC | [TI SLOS346O 第 6 页](https://www.ti.com/lit/ds/symlink/sn65hvd230.pdf#page=6) |
+| MAX3485ESA+ | VCC，未绑定文件摘要 | [ADI 19-0333 Rev 2 第 3 页](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX3483-MAX3491.pdf#page=3) |
+
+员工先用 `inspect` 固定 `revision`，调用 `review` 读取 `power.rails`、`devices` 和 `sources`。用 `component_review` 核对 `supplyLimits` 与实际引脚。按精确网络名提供以下示例 `plan`，数值为演示假设，单位为 V、mA 和 mW。省略偏差按标称值，其他空项不自动补零。缺少文件摘要时须核对手册原件。
+
+```json
+{
+  "power": {
+    "/Supply/VBUS": {
+      "volts": 5, "toleranceV": 0.25, "limitMa": 500,
+      "loadsMa": {"U2": [0.08, 0.08, 0.08]}, "extraMa": [0, 0, 0]
+    },
+    "VDD33": {
+      "volts": 3.3, "toleranceV": 0.1, "limitMa": 400, "headroomV": 0.4,
+      "loadsMa": {"U1": [1, 55, 100], "U3": [0.6, 25, 60], "U4": [0.1, 10, 50], "Y1": [2, 5, 10]},
+      "extraMa": [1, 10, 50]
+    }
+  }
+}
+```
+
+在 G431Control 样板副本上复验。VDD33 峰值应为 270 mA，余量 130 mA，上游 270.08 mA，U2 标称损耗 459.4 mW。Y1 缺少料号，仍须核实工作电压。将 VDD33 预算降至 250 mA 应检出超载。将偏差扩大至 0.35 V 应报告 U1、U3、U4 超限，再把 VBUS 标称值改为 3.8 V 应报告压差不足。恢复示例并删除 Y1 电流，两级 `marginMa`、`powerMw` 均应为空。
 
 ### 复验步骤
 

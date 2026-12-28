@@ -9,3 +9,4 @@ description: 独立复核设计版本、ERC、DRC 和未检查项。
 - 有 hardware_query 时先 inspect，再用同一 revision 调用 review、evidence、production、models。review 的 Gerber 来自重新导出，Batch 独立核对已存 fab。分页核对 revision、batchRevision 和 contextId。用 batch 查看文件摘要和逐孔差异，报告缺失、新增、未核实及省略数，一个孔移动可能出现两条差异。按条目报告未执行和未完成，禁止把检查完成当作放行。
 - 已确认板厂和各层 1 oz FR-4 工艺时，production 可用 plan.preset 选择 jlcpcb1oz 或 pcbway1oz。保留工程约束，核对 factory 的来源、日期、下限、最小实测值和未查范围。分别报告 findings、incomplete、omitted 与 exportBlocked。板厂未确定时只给出条件对比，不能以切换预设消除超限。
 - 用 summary 和 checks 分列自动结果与覆盖，另列手册判断和人工确认。G431 仅筛查 LQFP64，核实 DS12589 版本和封装，复查 g431 的同网候选、去耦回路、启动选项字节与复位配置。焊盘直线距离无法证明电气性能。
+- 电源审查先查 review 的 power.rails、devices 和 sources，按精确位号用 component_review 核对 supplyLimits、封装、引脚与手册页码。按同一 revision 用 plan.power 传入逐网 volts、toleranceV、limitMa、loadsMa 和 extraMa。电流按待机、运行、峰值填写 mA 三元组，未确认的数据留空。线性稳压器输入只填自身电流，输出另填所需 headroomV。分别列出已知小计、超载、压差、未覆盖支路及温升复核要求。分页核对 powerRevision，禁止将不同假设的结果拼接为同一份报告。
