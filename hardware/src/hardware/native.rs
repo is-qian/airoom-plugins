@@ -250,6 +250,17 @@ pub(super) async fn run(
     }
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    if plan.get("stitch").is_some()
+        && plan
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|k| !matches!(k.as_str(), "stitch" | "constraints" | "expect"))
+    {
+        return Err(invalid(
+            "Use stitch alone with optional constraints and expect",
+        ));
+    }
     if plan.get("optimizeLocal").is_some()
         && plan
             .as_object()
@@ -292,6 +303,11 @@ pub(super) async fn run(
         if plan["describe"] == "priorityPlacement" {
             return Ok(
                 json!({"priorityPlacement":{"fixed":["C1"]},"scope":"Read-only, uses saved same-net pads. Check placementGuide.links. Inspect its plan before running the dry run on an unrouted board."}),
+            );
+        }
+        if plan["describe"] == "stitch" {
+            return Ok(
+                json!({"stitch":{"nets":["/SWDIO"],"reference":"GND","planes":["In1.Cu","B.Cu"],"size":0.6,"drill":0.3,"clearance":0.25,"radius":2},"scope":"Illustrative mm. Saved board with 2–8 filled reference layers. Confirm fabrication rules, return path and plane connectivity separately."}),
             );
         }
         if plan["describe"] == "optimizeLocal" {
@@ -379,6 +395,19 @@ pub(super) async fn run(
         plan
     };
     let mut first = plan.clone();
+    let stitch = if let Some(spec) = first.as_object_mut().unwrap().remove("stitch") {
+        let old = original.as_ref().ok_or_else(sexpr::bad)?;
+        let batch = routing::stitch::Batch::prepare(old, spec)?;
+        if !batch.complete() || batch.ops.is_empty() {
+            return Ok(
+                json!({"status":if batch.complete(){"inspection"}else{"blocked"},"revision":old.revision,"stitch":{"rows":batch.rows,"added":0,"verified":false}}),
+            );
+        }
+        first["board"] = json!([{"add":batch.ops}]);
+        Some(batch)
+    } else {
+        None
+    };
     let local = if let Some(spec) = first.as_object_mut().unwrap().remove("optimizeLocal") {
         let old = original.as_ref().ok_or_else(sexpr::bad)?;
         let candidate = routing::Local::prepare(old, spec)?;
@@ -456,6 +485,7 @@ pub(super) async fn run(
         return Ok(result);
     }
     let inspection = original.is_some()
+        && stitch.is_none()
         && routed.is_none()
         && local.is_none()
         && tuning.is_none()
@@ -549,7 +579,9 @@ pub(super) async fn run(
         result["nets"] = nets["nets"].clone();
         result["erc"] = erc;
     }
-    if d.board.is_none() && (routed.is_some() || local.is_some() || tuning.is_some()) {
+    if d.board.is_none()
+        && (stitch.is_some() || routed.is_some() || local.is_some() || tuning.is_some())
+    {
         return Err(invalid("Missing saved board for routing verification"));
     }
     if d.board.is_some() {
@@ -558,6 +590,10 @@ pub(super) async fn run(
         let clean = result["drc"]["total"] == 0
             && result["drc"]["schematic_parity_checked"] == true
             && result["drc"]["skippedLibraries"] == 0;
+        if let Some(batch) = stitch {
+            batch.verify(&d)?;
+            result["stitch"] = json!({"rows":batch.rows,"added":batch.ops.len(),"verified":clean && result["erc"]["total"]==0 && result["erc"]["skippedLibraries"]==0});
+        }
         if let Some(candidate) = local {
             result["local"] =
                 candidate.verify(original.as_ref().ok_or_else(sexpr::bad)?, &d, clean)?;
@@ -623,6 +659,7 @@ pub(super) async fn run(
         && result["operations"]["board"]["results"][0]["strict_geometry_pass"] == false;
     let blocked = signal_errors
         || placement_blocked
+        || result["stitch"]["verified"] == false
         || result[route_key]["verified"] == false
         || result["local"]["verified"] == false
         || result["tuning"]["verified"] == false
