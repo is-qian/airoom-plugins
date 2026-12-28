@@ -17,3 +17,4 @@ description: 独立复核设计版本、ERC、DRC 和未检查项。
 - 用 review 的 usbC 核对六脚供电插座 CC1、CC2 和下拉，另行确认端口角色及协议。用 g431[].clocks 区分直连有源时钟和无源晶体，检查 HSE 电压档位、旁路配置或负载条件。缺少时钟候选时先确认设计意图。
 - I²C 先读 review 的 i2c.lines，核对配对、上拉目标、并联电阻、对地电容及端点。按完整网名提供 plan.i2c 的 modeKhz（100、400 或 1000）、capPf（单线总值）、tolerancePct（电阻公差百分数）、sinkMa、volV、highMinV 和 highMaxV。与 plan.power 同时复查，核对 i2cRevision、powerRevision 和 contextId。以所有端点的共同工作条件为准，保留未知项。区分 RC 估算、手册判断与波形实测，单独检查电平转换、复用和内部上拉。
 - MOSFET 先核实 mosfet.devices 的沟道、引脚、直接偏置和驱动候选。按在装位号提供 plan.mosfet 的 gateOnV、gateOffV（实际栅极对地区间）、driveV（目标导通电阻所需驱动幅值）、offV（允许关断驱动）、vgsMinV 和 vgsMaxV（带符号的额定值），电压单位 V。另填 leakageUa（高阻态促使导通的最坏总漏电流）与 tolerancePct（偏置电阻公差）。核对 plan.power、mosfetRevision、powerRevision 和 contextId。勿从阈值推断充分导通。分别记录高阻态估算、钳位和续流方向，另查器件额定值、能量、启动及实测波形。
+- STM32 引脚复核可在 review 的 plan.firmware 提供 ref、ioc 和 expected。仅传型号、封装及引脚 Signal、GPIO_Label 的快照。按原理图完整网名指定预期功能，核对 firmwareRevision、封装脚号、调试口及未覆盖引脚。另查芯片复用表、初始化和实物信号。制造交付核对 assembly-guide.txt、assemblySides、SHA256SUMS 与生产版本，不得自行批准。

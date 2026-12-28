@@ -19,3 +19,5 @@ description: 检查布线约束、回流路径、过孔与未连接网络。
 - 自动换层用 index 8，在 detour.via 指定已启用的备用铜层 to、孔盘 size 和钻孔 drill，按实际板规填写。核对 changes、各层障碍间距、回流、过孔时延及整板 DRC。只支持成对通孔，不能用换层穿越贯通障碍。
 - 多条独立双焊盘网络用 {"describe":"tuneGroup"} 查询。已有板上给出 2–8 个网络及 bends，默认对齐最长线。reverse 指定翻转首弯的网络。复核每网调长前后长度、冲突和约束。差分对不得用独立等长替代耦合控制。
 - 通过 {"describe":"constraints"} 查询 matchGroups 和 returnPaths。只用有依据的分层 psPerMm 和 viaPs。核对最大长度差、估算时延差、参考层铺铜缺口及回流通孔位置。先重新铺铜，孔边避让区需人工复核，未检查项不得写成通过。
+- 在已有板的 optimizeLocal、routePair.detour 或单条原子 route 计划中加入 search 和明确的 viaCostMm。按同一 revision 查看 trials、winner、selected，失败时按网络和障碍调整布局或搜索范围，原有 expect 和 constraints 必须保留。只提交复验过的完整计划供用户预览。
+- matchGroups 的双网组可提供 coupling 的 gapMm、toleranceMm 和 maxUncoupledMm。returnPaths 可指定参考带总宽 corridorMm 和同网贯穿孔 anchorVia 坐标。参考层需先填充并保存。补孔前用 describe stitch 核实语法，两层以上同网铜区才可补孔。核实复用、新增及无位置的信号孔，复查整板规则和实际回流。
