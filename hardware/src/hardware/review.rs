@@ -252,7 +252,11 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
         let doc = roxmltree::Document::parse(net["xml"].as_str().ok_or_else(sexpr::bad)?)
             .map_err(|_| invalid("Invalid netlist"))?;
         let circuit = netlist::read(&doc)?;
-        let supplies = power::audit(&circuit, power);
+        let supplies = power::audit_board(
+            &circuit,
+            power,
+            d.board.as_ref().map(|p| d.files[p].as_str()),
+        );
         let empty = power::Voltages::new();
         let rails = supplies.as_ref().map_or(&empty, |s| &s.voltages);
         let lines = i2c::screen(&circuit, rails, bus);

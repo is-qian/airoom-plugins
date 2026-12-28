@@ -1,4 +1,5 @@
 mod conversion;
+mod copper;
 use super::{limits, netlist::Circuit, *};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,7 @@ struct Input {
     extra_ma: Option<Currents>,
     dcdc: Option<conversion::Dcdc>,
     thermal: Option<conversion::Thermal>,
+    copper: Option<copper::Profile>,
     #[serde(default)]
     loads_ma: BTreeMap<String, Currents>,
 }
@@ -24,6 +26,9 @@ struct Input {
 struct Rail<'a> {
     loads: BTreeMap<&'a str, Vec<&'a str>>,
     drivers: BTreeSet<&'a str>,
+    driver_pads: Vec<String>,
+    requirements: BTreeMap<String, (f64, &'static str, u8)>,
+    downstream: BTreeMap<&'a str, Currents>,
     ldo: Option<(&'a str, &'a str, &'static limits::Ldo)>,
     input: Input,
     known: Currents,
@@ -117,7 +122,16 @@ pub(super) struct Audit<'a> {
     pub(super) voltages: Voltages<'a>,
 }
 
+#[cfg(test)]
 pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<Audit<'a>> {
+    audit_board(circuit, plan, None)
+}
+
+pub(super) fn audit_board<'a>(
+    circuit: &Circuit<'a>,
+    plan: Option<&Value>,
+    board: Option<&str>,
+) -> Result<Audit<'a>> {
     let mut rails = BTreeMap::<&str, Rail>::new();
     let mut rows = vec![];
     let mut sources = BTreeMap::new();
@@ -180,6 +194,7 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
             }
             if kind == "power_out" {
                 rail.drivers.insert(r);
+                rail.driver_pads.push(format!("{r}.{pin}"));
             } else {
                 rail.loads.entry(r).or_default().push(pin);
             }
@@ -311,6 +326,10 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
             };
             if let Some((lo, hi)) = voltage(rail) {
                 for p in spec.inputs.iter().filter(|p| pins.contains(&p.pin)) {
+                    if rail.input.copper.is_some() && lo >= p.min_v {
+                        rail.requirements
+                            .insert(format!("{r}.{}", p.pin), (p.min_v, spec.source, spec.page));
+                    }
                     let issue = if lo < p.min_v - 1e-9 || hi > p.max_v + 1e-9 {
                         Some(("error", "power.range"))
                     } else if p.name == "VDDA" && lo < 2.4 {
@@ -365,7 +384,9 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
                     net
                 ]));
             }
+            let driver = *out.drivers.first().unwrap();
             let parent = rails.get_mut(vin).unwrap();
+            parent.downstream.insert(driver, transfer.worst);
             add(&mut parent.known, transfer.nominal);
             add(&mut parent.worst, transfer.worst);
             parent.complete &= transfer.loss.is_some();
@@ -430,10 +451,19 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
             rows.push(json!(["unverified", "power.thermal", r, net]));
         }
         let parent = rails.get_mut(vin).unwrap();
+        parent.downstream.insert(r, worst);
         add(&mut parent.known, current);
         add(&mut parent.worst, worst);
         parent.complete &= complete;
     }
+    let copper_rails = rails.values().filter(|r| r.input.copper.is_some()).count();
+    if copper_rails > 4 {
+        return Err(invalid("Select at most four copper networks"));
+    }
+    let pcb = board
+        .filter(|_| copper_rails > 0)
+        .and_then(|text| sexpr::Node::parse(text).ok());
+    let mut budget = 150_000_000;
     let mut results = vec![];
     let mut voltages = BTreeMap::new();
     for (net, rail) in rails {
@@ -465,7 +495,8 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
             .volts
             .filter(|_| rail.complete)
             .map(|v| rail.known.map(|ma| ma * v));
-        results.push(json!({"net":net,"drivers":rail.drivers,"loads":rail.loads,"upstream":upstream,
+        let copper = copper::screen(net, &rail, pcb.as_ref(), &mut budget, &mut rows);
+        results.push(json!({"net":net,"driverPads":rail.driver_pads,"copper":copper,"drivers":rail.drivers,"loads":rail.loads,"upstream":upstream,
             "dcdcCandidate":rail.candidate,"thermal":rail.thermal,"worstMa":rail.worst,
             "knownMa":rail.known,"complete":rail.complete,"effectiveLimitMa":limit,"marginMa":margin,"powerMw":mw,"lossMw":rail.loss,"availableV":rail.available_v}));
     }
