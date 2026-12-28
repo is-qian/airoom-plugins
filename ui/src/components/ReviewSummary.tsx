@@ -1,0 +1,133 @@
+import { screeningPrompt, type BatchAudit, type G431Screen, type ReviewCounts } from '../designReview';
+
+type Props = {
+  zh: boolean;
+  counts: ReviewCounts;
+  checks: [string, string, number?, number?, number?][];
+  devices?: G431Screen[];
+  source: string;
+  severity: string;
+  select: (source: string, severity: string) => void;
+  insert?: (text: string) => void;
+  locate?: (ref: string) => void;
+};
+
+const labels: Record<string, [string, string]> = {
+  Placement: ['贴装坐标', 'Placement'],
+  Gerber: ['重导铜层', 'Fresh copper'],
+  G431: ['STM32G431 电路', 'STM32G431 circuit'],
+  Evidence: ['器件资料', 'Part evidence'],
+  Batch: ['已存批次', 'Saved batch'],
+  DFM: ['工程工艺规则', 'Project DFM'],
+  MPN: ['料号与库存', 'MPN and stock'],
+  matched: ['匹配', 'Matched'],
+  different: ['存在差异', 'Differences'],
+  clear: ['未发现问题', 'Clear'],
+  findings: ['有待核对项', 'Findings'],
+  screened: ['已筛查', 'Screened'],
+  not_applicable: ['不适用', 'Not applicable'],
+  incomplete: ['覆盖不足', 'Incomplete'],
+  skipped: ['未执行', 'Skipped'],
+  failed: ['执行失败', 'Failed'],
+  error: ['错误', 'Errors'],
+  warning: ['警告', 'Warnings'],
+  unverified: ['待核实', 'Unverified'],
+  exclusion: ['豁免', 'Exclusions'],
+  'drill missing': ['原有加工项缺失', 'Missing cut'],
+  'drill extra': ['批次新增加工项', 'Unexpected cut'],
+  'drill unverified': ['钻孔无法核实', 'Unverified drills'],
+  'drill file functions': ['钻孔文件属性变化', 'Drill file roles changed'],
+  'layer differs': ['图层内容变化', 'Layer changed'],
+  'missing layer': ['缺少图层', 'Missing layer'],
+  'unexpected layer': ['额外图层', 'Unexpected layer'],
+  'supply.short': ['供电与回流脚同网', 'Supply and return on same net'],
+  'supply.open': ['供电脚缺少外部连接', 'No external supply connection'],
+  'supply.split': ['同组供电脚分属不同网络', 'Split supply group'],
+  'supply.polarity': ['核实电源网络极性', 'Check rail polarity'],
+  'bypass.100nF': ['核实 100 nF 去耦数量', 'Check 100 nF count'],
+  'bypass.4u7': ['核实 4.7 µF 储能电容', 'Check 4.7 µF bulk capacitors'],
+  'bypass.shared': ['多个引脚最近的电容相同', 'Same nearest capacitor'],
+  'bypass.layout': ['无法核对焊盘距离', 'Pad distance unavailable'],
+  'boot.bias': ['核对启动偏置及选项字节', 'Verify boot bias and options'],
+  'reset.network': ['核对复位模式与滤波', 'Verify reset mode and filtering'],
+  'Missing project factory.json': ['缺少工程工艺配置文件', 'Project factory.json missing'],
+  'Missing placement.csv': ['缺少贴装坐标文件', 'Placement CSV missing'],
+  'missing MPN': ['缺少料号', 'Missing MPN'],
+  'missing datasheet': ['缺少手册', 'Missing datasheet'],
+  'missing MPN, missing datasheet': ['缺少料号和手册', 'Missing MPN and datasheet'],
+  component: ['器件', 'Component'],
+};
+
+export function label(key: string, zh: boolean) {
+  return labels[key]?.[zh ? 0 : 1] ?? key;
+}
+
+export function BatchSummary({ zh, drills, gerbers, batchRevision }: BatchAudit & { zh: boolean }) {
+  return <section className="rounded border border-slate-700 p-2 space-y-1">
+    <div className="flex justify-between gap-2">
+      <strong>{zh ? '已存批次与重导结果' : 'Saved vs fresh export'}</strong>
+      <span className="font-mono text-slate-400">{batchRevision?.slice(0, 10)}</span>
+    </div>
+    {gerbers && <p>Gerber · {gerbers.expected} {zh ? '层' : 'layers'} · {zh ? '差异' : 'differences'} {gerbers.differences}</p>}
+    {drills && drills.status !== 'incomplete' ? <>
+      <p>{zh ? '加工项（已存 / 重导）' : 'Cuts (saved / fresh)'} {drills.actual} / {drills.expected} · {zh ? '重导槽孔' : 'fresh slots'} {drills.slots}</p>
+      <p className={drills.status === 'matched' ? 'text-teal-300' : 'text-red-300'}>
+        {drills.status === 'matched' ? (zh ? '孔位、孔径、槽端点及金属化匹配' : 'Position, diameter, slot ends and plating match')
+          : (zh ? '钻孔差异' : 'Drill differences') + ' · −' + drills.missing + ' / +' + drills.extra}
+        {!!drills.omitted && ' · ' + (zh ? '省略 ' : 'omitted ') + drills.omitted}
+      </p>
+    </> : <p className="text-amber-200">{zh ? '钻孔几何未核实' : 'Drill geometry unverified'}</p>}
+    <p className="text-slate-400">{zh ? '坐标采用钻孔文件的毫米坐标系，Y 轴与 PCB 编辑器相反。' : 'Drill file mm coordinates, Y inverted from PCB editor.'}</p>
+  </section>;
+}
+
+export function ReviewSummary({ zh, counts, checks, devices, source, severity, select, locate, insert }: Props) {
+  const metrics = [
+    ['error', counts.errors, 'text-red-300'],
+    ['warning', counts.warnings, 'text-amber-200'],
+    ['unverified', counts.unverified, 'text-sky-300'],
+    ['exclusion', counts.excluded, 'text-slate-300'],
+  ] as const;
+  return <section className="space-y-2">
+    <div className="flex justify-between items-center gap-2">
+      <strong>{zh ? '设计审查' : 'Design review'}</strong>
+      <button className="text-teal-300 cursor-pointer" onClick={() => select('', '')}>{zh ? '全部结果' : 'All results'}</button>
+    </div>
+    <div className="grid grid-cols-4 gap-1">
+      {metrics.map(([key, count, color]) => <button key={key} aria-pressed={severity === key}
+        className={color + ' p-1 rounded border border-slate-700 cursor-pointer aria-pressed:border-teal-300 aria-pressed:bg-slate-800'}
+        onClick={() => select(source, severity === key ? '' : key)}>
+        <strong className="block text-base">{count}</strong>{label(key, zh)}
+      </button>)}
+    </div>
+    <div className="rounded bg-slate-900 divide-y divide-slate-800">
+      {checks.map(([name, status, count, pads, nets]) =>
+        <button key={name} aria-pressed={source === name} className="flex items-center gap-2 w-full px-2 py-1 hover:bg-slate-800 cursor-pointer aria-pressed:bg-slate-800"
+          onClick={() => select(source === name ? '' : name, severity)}>
+          <span className="text-left flex-1">{label(name, zh)}</span>
+          {pads ? <span className="text-slate-400">{pads} pads · {nets} nets</span> : null}
+          <span className={['matched','screened','clear'].includes(status) ? 'text-teal-300' : status === 'not_applicable' ? 'text-slate-400' : ['failed','different'].includes(status) ? 'text-red-300' : 'text-amber-200'}>
+            {label(status, zh)}{count ? ' · ' + count : ''}
+          </span>
+        </button>)}
+    </div>
+    {devices?.map(d => <details key={d.ref} className="border border-slate-700 rounded p-2 space-y-1">
+      <summary className="cursor-pointer text-teal-200">{d.ref} · STM32G431 · {zh ? '供电、去耦与启动依据' : 'Supply, bypass and boot evidence'}</summary>
+      <p>VDD {d.vdd} · VSS {d.vss} · VBAT {d.vbat}</p>
+      <p>VDDA {d.vdda} · VSSA {d.vssa} · VREF+ {d.vref}</p>
+      <p>100 nF × {d.bypass.length} · 4.7 µF × {d.bulk.length} · MCU × {d.railDevices}</p>
+      {d.distances.map(hit => <div className="flex gap-2 items-center" key={hit.pin}>
+        <span className="font-mono">{d.ref}.{hit.pin} →</span>
+        <button className="text-teal-300 cursor-pointer" onClick={() => locate?.(hit.cap)}>⌖ {hit.cap}</button>
+        <span>{hit.mm.toFixed(3)} mm · {hit.opposite ? (zh ? '异面' : 'opposite side') : (zh ? '同面' : 'same side')}</span>
+      </div>)}
+      <p>PG10 / NRST · {d.nrst} · 100 nF {d.reset.join(', ') || '—'}</p>
+      <p>PB8 / BOOT0 · {d.boot} · ↓ {d.down.join(', ') || '—'} · ↑ {d.up.join(', ') || '—'}</p>
+      <p className="text-slate-400">ST DS12589 Rev 6 · pp. 19, 46, 68, 116–117</p>
+      <p className="text-amber-200">{zh ? '按同网器件计数。距离取最近候选焊盘中心的平面直线距离。另查供电电压、回流路径、模拟去耦与选项字节。' : 'Counts span the rail. Distances are planar to nearest candidate pad centres. Verify voltage, return paths, analog bypass and option bytes separately.'}</p>
+      {insert && <button className="text-teal-300 cursor-pointer p-1.5 rounded border border-slate-700" onClick={() => insert(screeningPrompt(d, zh))}>
+        {zh ? '插入电路复核请求' : 'Insert circuit review request'}
+      </button>}
+    </details>)}
+  </section>;
+}

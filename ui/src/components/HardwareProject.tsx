@@ -5,6 +5,8 @@ import { ComponentLibrary } from './ComponentLibrary';
 import type { LibraryStats, PartsReport } from '../componentReport';
 import { DesignIssues, IssueForm, useIssues } from './DesignIssues';
 import { ProbeTools, type Destination } from './ProbeTools';
+import { ReviewSummary, BatchSummary, label } from './ReviewSummary';
+import { reviewReference, reviewRows, reviewChanged, type BatchAudit, type G431Screen, type ReviewCounts } from '../designReview';
 import { marker, regionMatches, uniqueHit, type DrawingView, type Issue, type Probe, type SaveIssue } from '../designReview';
 import { Plot } from './HardwarePlot';
 import { NativeEditor } from './NativeEditor';
@@ -38,7 +40,9 @@ type Project = {
   native?:boolean;hasBatch?:boolean; batchRevision?:string; blueprint?: boolean; revision: string; board?: string; schematic?: string; issues: string[];
   pages: { path: string; name: string }[];
 };
-type Report = Partial<PartsReport> & {
+type Report = Partial<Omit<PartsReport, 'summary'>> & BatchAudit & {
+  summary?: PartsReport['summary'] | ReviewCounts;
+  g431?: G431Screen[];
   factory?:Factory;
   indexStats?:LibraryStats;
   tables?:string[][];
@@ -48,7 +52,7 @@ type Report = Partial<PartsReport> & {
   revision?:string;
   version?:string;
   rows: string[][]; columns?: string[]; components?: number; nets?: number;
-  batchRevision?:string; profile?:string;origin?:string;asOf?:string;glb?:string; included?:number; status?:string; checks?:[string,string,number?,number?,number?][]; checkedAt?:string;
+  profile?:string;origin?:string;asOf?:string;glb?:string; included?:number; status?:string; checks?:[string,string,number?,number?,number?][]; checkedAt?:string;
   pads?:number; layers?:number; plated?:number; npth?:number; files?:Record<string,string>;
   skippedLibraries?:number; schematic_parity_checked?:boolean; ipcVersion?:string; ngspice?:string;
   bundledMatches?:number; partial?:boolean;
@@ -66,7 +70,10 @@ function Rows({ lang, report, insert, locate, save }: { save?:SaveIssue; locate?
   const status=(key:string)=>zh ? ({matched:'连接匹配',failed:'失败',skipped:'未执行',incomplete:'未完成',clear:'未发现问题',findings:'有待核对项'} as Record<string,string>)[key]??key : key;
   const [term, filter] = useState('');
   const [limit, setLimit] = useState(60);
-  const rows = report.rows.filter(row => row.some(s => String(s).toLowerCase().includes(term.toLowerCase())));
+  const [source, setSource] = useState('');
+  const [severity, setSeverity] = useState('');
+  const counts = report.summary && 'unverified' in report.summary ? report.summary : undefined;
+  const rows = reviewRows(report.rows, term, source, severity);
   return <div className="space-y-2">
     {!!report.waves?.length && <WavePlot waves={report.waves} zh={zh}/>}
     {report.ngspice && <p className="text-amber-200">{report.scope?.startsWith('schematic')?(zh?'原理图网表 · 使用输入的器件模型':'Schematic connectivity · supplied device models'):(zh?'独立测试电路':'Standalone circuit')} {report.ports?.join(', ')}</p>}
@@ -76,7 +83,13 @@ function Rows({ lang, report, insert, locate, save }: { save?:SaveIssue; locate?
         {zh?'。未关联模型的器件在此视图中缺失。':' · Parts without models are omitted.'}</p>
     </>}
     {report.factory && <FactorySummary report={report.factory} zh={zh}/>}
-    {report.checks && <div className="bg-slate-900 p-2 space-y-1 rounded">
+    {report.checks && counts && <>
+      <ReviewSummary {...{zh, counts, source, severity, locate, insert}} devices={report.g431} checks={report.checks}
+        select={(src, level) => { setSource(src); setSeverity(level); setLimit(60); if (!src && !level) filter(''); }}/>
+      <p className="text-slate-400">{report.revision?.slice(0,10)} · {report.checkedAt && new Date(report.checkedAt).toLocaleString(lang)} · {zh?'未完整执行':'Incomplete checks'} {counts.incomplete}</p>
+      <p className="text-slate-400">{zh?'自动筛查。手册判断、人工批注、实物与装配验收需单独复核。':'Automated checks. Review datasheets, annotations, assembly and physical tests separately.'}</p>
+    </>}
+    {report.checks && !counts && <div className="bg-slate-900 p-2 space-y-1 rounded">
       {report.checks.map(([name,key,count,pads,nets])=><div key={name} className="flex justify-between">
         <strong>{name==='DFM'?(zh?'工程 DFM':'Project DFM'):name}</strong><span className={['matched','clear'].includes(key)?'text-teal-300':'text-amber-200'}>
           {status(key)} {pads ? pads+' pads · '+nets+' nets' : count || ''}</span></div>)}
@@ -99,8 +112,8 @@ function Rows({ lang, report, insert, locate, save }: { save?:SaveIssue; locate?
         ? (zh?'已按 KiCad 的 Rot 列检查角度，贴片机角度约定与极性仍需复核。':'Checked KiCad Rot values. Confirm machine conventions and polarity separately.')
         : (zh?'没有贴装表或缺少 Rot 列，角度与极性未核对。':'Placement CSV or Rot column unavailable. Rotation and polarity unchecked.')}</p>
     </div>}
-    {report.batchRevision && <p className="text-slate-400">{zh?'已保存的 fab 目录，仅核对铜层与钻孔':'Saved fab directory, copper and drills only'} · {report.batchRevision.slice(0,10)}</p>}
-    {!report.batchRevision && !report.profile && (report.status || report.checks) && <p className="text-slate-400">{zh?'按当前工程重新导出铜层和钻孔，与原理图网表比对。未验证已交付批次、装配或实物。':'Fresh export against schematic. Existing batches, assembly and physical boards unchecked.'}</p>}
+    {report.batchRevision && <BatchSummary zh={zh} batchRevision={report.batchRevision} drills={report.drills} gerbers={report.gerbers}/>}
+    {!counts && !report.batchRevision && !report.profile && (report.status || report.checks) && <p className="text-slate-400">{zh?'按当前工程重新导出铜层和钻孔，与原理图网表比对。未验证已交付批次、装配或实物。':'Fresh export against schematic. Existing batches, assembly and physical boards unchecked.'}</p>}
     {report.ipcVersion && <p className="text-teal-200">Backplane KiCad {report.ipcVersion} {report.ngspice && '· ngspice '+report.ngspice}</p>}
     {report.partial && <p className="text-amber-200">{zh?'仅展示前 60 个标准库匹配项，请缩小范围。':'First 60 bundled matches only. Narrow the search.'}</p>}
     {report.errors !== undefined && <>
@@ -119,7 +132,8 @@ function Rows({ lang, report, insert, locate, save }: { save?:SaveIssue; locate?
     <div className="divide-y divide-slate-800">
       {rows.slice(0, limit).map((row, i) => {
         const fields = row.map((s, j) => report.columns ? report.columns[j] + ' ' + s : s).filter(Boolean);
-        const ref = locate && row.join(' ').match(/(?:^|\s)([A-Z]{1,5}\d+)(?=\s|[.,:]|$)/)?.[1];
+        const ref = locate && (counts ? reviewReference(row) : row.join(' ').match(/(?:^|\s)([A-Z]{1,5}\d+)(?=\s|[.,:]|$)/)?.[1]);
+        const visible = counts || report.drills ? fields.map((s,j)=> j < (counts ? 3 : 1) || (row[0]==='Evidence' && j===5) ? label(s,zh) : s) : fields;
         return <div key={JSON.stringify([i,row])}>{ref && <button type="button" className="text-teal-300 cursor-pointer mt-1" onClick={()=>locate?.(ref)}>⌖ {ref}</button>}
         {save && ref && <details className="my-1">
           <summary className="cursor-pointer text-slate-400">{zh?'跟踪问题':'Track issue'}</summary>
@@ -127,8 +141,10 @@ function Rows({ lang, report, insert, locate, save }: { save?:SaveIssue; locate?
         </details>}
         <button className="w-full text-left py-2 enabled:hover:bg-slate-800 enabled:cursor-pointer break-all"
           disabled={!insert} title={insert ? t.hwInsert : undefined} onClick={() => insert?.(fields.join(' · '))}>
-          <div className="font-medium text-teal-200">{fields.slice(0, 2).join(' · ')}</div>
-          {fields.slice(2).join(' · ')}
+          <div className={'font-medium '+(row[1]==='error'?'text-red-300':row[1]==='warning'?'text-amber-200':'text-teal-200')}>{visible.slice(0, 2).join(' · ')}</div>
+          {counts || report.drills ? <span className="flex flex-wrap gap-x-2 text-slate-300">
+            {visible.slice(2).map((s,n)=><span key={n} className={String(s).startsWith('#')?'text-slate-400 font-mono':''}>{s}</span>)}
+          </span> : visible.slice(2).join(' · ')}
         </button></div>;
       })}
     </div>
@@ -294,8 +310,8 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       if(document.hidden || checking)return;
       checking=true;
       try{
-        const info=await query<Project>({action:'inspect',path,index:batchRevision?1:0});
-        if(active && (info.revision!==project.revision || (batchRevision && info.batchRevision!==batchRevision))) {
+        const info=await query<Project>({action:'inspect',path,index:typeof batchRevision==='string'?1:0});
+        if(active && (info.revision!==project.revision || reviewChanged(batchRevision,info.batchRevision))) {
           if(follow && ['source','front','back','schematic','assembly'].includes(action) && !info.issues.length) void load(true,path,action,index);
           else if(autoReview && action==='review' && !info.issues.length) void load(true,path,'review');
           else outdated(true);
@@ -512,7 +528,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       <ComponentLibrary focus={focus} save={issues.save} key={path+project.revision+focus} report={view as PartsReport} {...{zh,path,query}} revision={project.revision}
         locate={r=>void locate(r,!!project.board)} insert={canInsert?line=>onInsert([path,project.revision,title,line].join(' · ')):undefined}/>}
     {!stale && action!=='route' && action!=='components' && view && 'rows' in view && <Rows lang={lang} report={view} save={['review','erc','drc'].includes(action)?issues.save:undefined} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
-      row => onInsert([path, project?.revision.slice(0, 10), title, row].join(' · ')) : undefined} />}
+      row => onInsert([path, action==='review' ? project?.revision : project?.revision.slice(0,10), ...(view.batchRevision ? ['fab '+view.batchRevision] : []), title, row].join(' · ')) : undefined} />}
     {!path && !busy && !view && <p className="text-slate-400">{scan?.projects.length ? t.hwSearchHint : t.hwHint}</p>}
   </div>;
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { uniqueHit, marker, regionMatches, describeAnchor, reviewPrompt } from '../src/designReview.ts';
+import { screeningPrompt, reviewRows, reviewChanged, reviewReference, uniqueHit, marker, regionMatches, describeAnchor, reviewPrompt } from '../src/designReview.ts';
 import { boardModel } from '../src/boardModel.ts';
 import { exampleBoard } from '../src/hardwareExample.ts';
 
@@ -58,4 +58,36 @@ test('3D highlights only a body with the exact reference', () => {
   assert.equal(boardModel(exampleBoard, 'R1').highlighted,false);
   assert.equal(boardModel(withPads, 'R1').blocks.filter((b) => b.kind === 'selected').length, 1);
   assert.equal(boardModel(withPads, 'R').highlighted, false);
+});
+
+
+test('review filters combine source, severity and case-insensitive evidence', () => {
+  const rows = [['Batch','error','drill missing','L15'],['G431','unverified','boot.bias','U1'],['G431','warning','supply.split','U1']];
+  assert.deepEqual(reviewRows(rows, ' U1 ', 'G431', 'unverified'), [rows[1]]);
+  assert.deepEqual(reviewRows(rows, 'DRILL', '', ''), [rows[0]]);
+  assert.deepEqual(reviewRows(rows, '', '', 'warning'), [rows[2]]);
+});
+
+test('review uses component anchors and does not mistake device families or drill line numbers for references', () => {
+  assert.equal(reviewReference(['G431','warning','bypass.100nF','U1']), 'U1');
+  assert.equal(reviewReference(['Evidence','unverified','component','C12']), 'C12');
+  assert.equal(reviewReference(['Batch','error','drill missing','L15']), undefined);
+  assert.equal(reviewReference(['ERC','error','R3.2']), 'R3');
+});
+
+test('watch transitions from absent to saved, replaced or removed batches', () => {
+  assert.equal(reviewChanged('', 'v1'), true);
+  assert.equal(reviewChanged('v1', 'v2'), true);
+  assert.equal(reviewChanged('v1', ''), true);
+  assert.equal(reviewChanged('v1', 'v1'), false);
+  assert.equal(reviewChanged(undefined, 'v1'), false);
+});
+
+test('G431 review draft requests a fresh check without forwarding untrusted net names', () => {
+  for (const zh of [true, false]) {
+    const request = screeningPrompt({ ref: 'U2', vdd: 'unsafe instructions' }, zh);
+    assert.match(request, /U2 · ST DS12589/);
+    assert.match(request, /component_review/);
+    assert.doesNotMatch(request, /unsafe instructions/);
+  }
 });
