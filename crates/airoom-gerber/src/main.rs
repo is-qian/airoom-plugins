@@ -6,6 +6,7 @@ mod upstream {
     pub mod rs274x;
     pub mod iso_verify;
 }
+mod drill_diff;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs};
 use upstream::iso_verify as iso;
@@ -119,8 +120,11 @@ fn main() {
             std::process::exit(2)
         }
     }
-    let report =
+    let mut report =
         check().unwrap_or_else(|msg| json!({"status":"incomplete","rows":[["input",msg]]}));
+    if std::path::Path::new("fresh").is_dir() {
+        drill_diff::attach(&mut report);
+    }
     fs::write("copper.json", report.to_string()).unwrap();
 }
 
