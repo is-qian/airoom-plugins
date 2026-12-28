@@ -14,6 +14,8 @@ export type RailInput = {
   headroomV?: number;
   loadsMa?: Record<string, Triple>;
   extraMa?: Triple;
+  thermal?: {ambientC: number; thetaJa: number; limitC: number};
+  dcdc?: {ref: string; upstream: string; efficiencyPct: Triple; noLoadMa?: number};
 };
 export type PowerPlan = Record<string, RailInput>;
 export type Rail = {
@@ -21,7 +23,10 @@ export type Rail = {
   drivers: string[];
   upstream: string | null;
   loads: Record<string, string[]>;
+  dcdcCandidate: string | null;
+  thermal: {worstLossMw: Triple; riseC: Triple; junctionC: Triple; marginC: Triple; deratedMa: Triple; marginMa: Triple} | null;
   knownMa: Triple;
+  worstMa: Triple;
   effectiveLimitMa: number | null;
   marginMa: Triple | null;
   powerMw: Triple | null;
@@ -54,7 +59,7 @@ export function powerPlan(rails: Rail[], data: FormData, zh: boolean): PowerPlan
       const raw = data.get(i + '-' + name);
       if (raw == null || raw === '') return undefined;
       const n = Number(raw);
-      if (!Number.isFinite(n) || n < 0) throw Error(rail.net + (zh ? ' · 数值无效' : ' · Invalid number'));
+      if (!Number.isFinite(n) || (n < 0 && name !== 'ambientC' && name !== 'limitC')) throw Error(rail.net + (zh ? ' · 数值无效' : ' · Invalid number'));
       return n;
     };
     const read = (key: string, label: string) => {
@@ -72,7 +77,23 @@ export function powerPlan(rails: Rail[], data: FormData, zh: boolean): PowerPlan
       const v = read('load' + row, ref);
       return v ? [[ref, v]] : [];
     }));
-    return [rail.net, {volts, toleranceV, limitMa: get('limitMa'), headroomV: get('headroomV'),
+    let thermal: RailInput['thermal'];
+    const ambientC = get('ambientC'), thetaJa = get('thetaJa'), limitC = get('limitC');
+    if ([ambientC, thetaJa, limitC].some(v => v !== undefined)) {
+      if (!rail.upstream || rail.dcdcCandidate || ambientC == null || limitC == null || thetaJa == null ||
+        Math.min(ambientC, limitC) < -273.15 || Math.max(ambientC, limitC) > 500 || thetaJa < 0.01 || thetaJa > 10000)
+        throw Error(rail.net + (zh ? ' · 请核对环境温度、热阻和结温上限' : ' · Check ambient, thermal resistance and junction limit'));
+      thermal = {ambientC, thetaJa, limitC};
+    }
+    let dcdc: RailInput['dcdc'];
+    if (data.has(i + '-convert')) {
+      const efficiencyPct = read('eta', 'DC-DC');
+      const noLoadMa = get('noLoadMa');
+      if (!rail.dcdcCandidate || rail.drivers.length !== 1 || !efficiencyPct || efficiencyPct.some(v=>v<0.01 || v>100))
+        throw Error(rail.net + (zh ? ' · 请填三种工况的整级效率 0.01–100%' : ' · Enter three overall efficiencies from 0.01 to 100%'));
+      dcdc = {ref: rail.drivers[0], upstream: rail.dcdcCandidate, efficiencyPct, noLoadMa};
+    }
+    return [rail.net, {volts, thermal, dcdc, toleranceV, limitMa: get('limitMa'), headroomV: get('headroomV'),
       loadsMa, extraMa: read('extra', zh ? '其他负载' : 'Other loads')}];
   }));
 }
@@ -82,7 +103,7 @@ export function powerFindings(rows: string[][]) {
   for (const [source, severity, rule, ref, ...fields] of rows) {
     if (source !== 'Power') continue;
     const detail = rule === 'power.range' ? fields.slice(2,5).join(' · ')
-      : ['power.over','power.dropout','power.current','power.inputs'].includes(rule) ? fields.slice(0,-1).join(' · ') : '';
+      : ['power.over','power.dropout','power.current','power.inputs','power.hot','power.thermal','power.conversion'].includes(rule) ? fields.slice(0,-1).join(' · ') : '';
     const key = JSON.stringify([severity, rule, detail]);
     const group = groups.get(key) ?? {severity, rule, refs: new Set<string>(), detail};
     if (ref) group.refs.add(ref);

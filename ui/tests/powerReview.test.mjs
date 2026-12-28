@@ -53,3 +53,36 @@ test('group equal limits by rail, keep different conditions and prioritize error
     ['power.range','U1'],['power.range','U3','U4'],['power.unknown','Y1'],
   ]);
 });
+
+const cascade = [
+  {net:'VIN', loads:{U5:['1']}},
+  {net:'MID', drivers:['U5'], loads:{U2:['1']}, dcdcCandidate:'VIN'},
+  {net:'OUT', drivers:['U2'], loads:{}, upstream:'MID'},
+];
+
+test('only a confirmed converter attaches total efficiencies to the output', () => {
+  const eta = {'1-eta-0':75,'1-eta-1':90,'1-eta-2':88,'1-noLoadMa':0};
+  assert.equal(powerPlan(cascade,form(eta),false).MID.dcdc,undefined);
+  const p=powerPlan(cascade,form({...eta,'1-convert':'on'}),true);
+  assert.deepEqual(p.MID.dcdc,{ref:'U5',upstream:'VIN',efficiencyPct:[75,90,88],noLoadMa:0});
+  assert.deepEqual(p.VIN.loadsMa,{});
+  for(const override of [{'1-eta-0':''},{'1-eta-0':0},{'1-eta-2':101},{'1-noLoadMa':-1}]) {
+    assert.throws(()=>powerPlan(cascade,form({...eta,'1-convert':'on',...override}),false),/MID/);
+  }
+});
+
+test('LDO ambient can be negative and thermal inputs are optional as a group', () => {
+  const t={'2-ambientC':-20,'2-limitC':115,'2-thetaJa':120};
+  assert.deepEqual(powerPlan(cascade,form(t),true).OUT.thermal,{ambientC:-20,limitC:115,thetaJa:120});
+  assert.equal(powerPlan(cascade,form({}),false).OUT.thermal,undefined);
+  for(const override of [{'2-ambientC':''},{'2-ambientC':-274},{'2-thetaJa':0},{'2-limitC':501}]) {
+    assert.throws(()=>powerPlan(cascade,form({...t,...override}),true),/OUT/);
+  }
+});
+
+test('thermal violations retain mode, rail and limit evidence',()=>{
+  const rows=['run','peak'].map(m=>['Power','error','power.hot','U2','VDD33',m,'121 °C > 115 °C','#digest']);
+  const warnings=powerFindings(rows);
+  assert.deepEqual(warnings.map(w=>w.detail),['VDD33 · run · 121 °C > 115 °C','VDD33 · peak · 121 °C > 115 °C']);
+  assert.equal(reviewReference(rows[0]),'U2');
+});

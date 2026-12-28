@@ -24,7 +24,9 @@ export function PowerReview({zh, report, i2c, mosfet, findings, run, locate}: Pr
   const [dirty, edit] = useState(false);
   const {inputs, rails, devices, sources} = report ?? {inputs:null, rails:[], devices:[], sources:{}};
   const modes = zh ? ['待机','运行','峰值'] : ['Standby','Run','Peak'];
-  const iq = new Set(rails.filter(r => r.upstream).map(r => r.drivers[0]));
+  const [enabled, setEnabled] = useState(() => new Set(rails.filter(r=>inputs?.[r.net]?.dcdc).map(r=>r.net)));
+  const automatic = new Set(rails.filter(r=>enabled.has(r.net)).map(r=>r.drivers[0]));
+  const iq = new Set(rails.filter(r => r.upstream && !r.dcdcCandidate).map(r => r.drivers[0]));
   const header = (label: string) => <div className={grid+' text-slate-400 text-right'}>
     <span className="text-left">{label}</span>{modes.map(m => <span key={m}>{m}</span>)}
   </div>;
@@ -59,9 +61,20 @@ export function PowerReview({zh, report, i2c, mosfet, findings, run, locate}: Pr
         {r.availableV!=null && <p>{zh?'最坏压差 / 所需':'Worst headroom / required'} {fmt(r.availableV)} / {inputs[r.net]?.headroomV ?? '—'} V</p>}
         {header(zh?'已检查输入':'Reviewed inputs')}
         {result(r.complete ? (zh?'电流 mA':'Current mA') : (zh?'已知 mA':'Known mA'),r.knownMa)}
-        {result(zh?'余量 mA':'Margin mA',r.marginMa,true)}
+        {r.worstMa?.some((v,i)=>v>r.knownMa[i]+1e-9) && result(r.complete ? (zh?'最坏 mA':'Worst mA') : (zh?'已知最坏 mA':'Known worst mA'),r.worstMa)}
+        {result(zh?'电气余量 mA':'Electrical margin mA',r.marginMa,true)}
         {result(zh?'功率 mW':'Power mW',r.powerMw)}
-        {result(zh?'稳压损耗 mW':'LDO loss mW',r.lossMw)}
+        {result(zh?'整级效率 %':'Efficiency %', inputs[r.net]?.dcdc?.efficiencyPct ?? null)}
+        {result(r.dcdcCandidate?'DC-DC '+(zh?'损耗 mW':'loss mW'):(zh?'LDO 损耗 mW':'LDO loss mW'),r.lossMw)}
+        {r.thermal ? <div className="border-t border-slate-700 pt-1">
+          <p className="text-sky-200">{zh?'稳态估算':'Steady state'} · Ta {inputs[r.net]?.thermal?.ambientC} °C · θJA {inputs[r.net]?.thermal?.thetaJa} K/W · {zh?'结温上限':'Tj limit'} {inputs[r.net]?.thermal?.limitC} °C</p>
+          {result(zh?'最坏损耗 mW':'Worst loss mW', r.thermal.worstLossMw)}
+          {result(zh?'温升 K':'Rise K', r.thermal.riseC)}
+          {result(zh?'结温 °C':'Junction °C', r.thermal.junctionC)}
+          {result(zh?'温度余量 K':'Thermal margin K', r.thermal.marginC,true)}
+          {result(zh?'降额上限 mA':'Derated limit mA', r.thermal.deratedMa)}
+          {result(zh?'降额余量 mA':'Derated margin mA', r.thermal.marginMa,true)}
+        </div> : r.upstream && !r.dcdcCandidate && <p className="text-amber-200">{zh?'未核实 LDO 温升及热降额。':'LDO thermals and derating not verified.'}</p>}
         {!r.complete && <p className="text-amber-200">{zh?'负载缺项或供电关系不明确，仅列已知小计。':'Incomplete loads or ambiguous sources. Known subtotal only.'}</p>}
       </>}
     </div>)}
@@ -87,23 +100,55 @@ export function PowerReview({zh, report, i2c, mosfet, findings, run, locate}: Pr
         const field=(name:'volts'|'toleranceV'|'limitMa'|'headroomV',title:string)=><label className="min-w-0">{title}
           <input type="number" step="any" min={name==='limitMa'||name==='volts'?'0.000001':'0'} max={name==='limitMa'?1e6:1000}
             name={i+'-'+name} aria-label={r.net+' '+title} className={input} defaultValue={saved?.[name]}/></label>;
-        const current=(key:string,label:string,values?:Triple)=><div key={key} className={grid}>
+        const thermalField=(name:'ambientC'|'thetaJa'|'limitC', title:string)=><label className="min-w-0">{title}
+          <input className={input} type="number" step="any" min={name==='thetaJa'?0.01:-273.15} max={name==='thetaJa'?10000:500}
+            name={i+'-'+name} aria-label={r.net+' '+title} defaultValue={saved?.thermal?.[name]}/></label>;
+        const current=(key:string,label:string,values?:Triple,disabled=false)=><div key={key} className={disabled?'hidden':grid}>
           <span className="break-all">{label}</span>
-          {modes.map((mode,j)=><input key={j} className={input} type="number" min="0" max={1e6} step="any"
-            name={i+'-'+key+'-'+j} aria-label={[r.net,label,mode,'mA'].join(' ')} defaultValue={values?.[j]}/>)}
+          {modes.map((mode,j)=><input key={j} className={input} type="number" disabled={disabled} min={key==='eta'?0.01:0} max={key==='eta'?100:1e6} step="any"
+            name={i+'-'+key+'-'+j} aria-label={[r.net,label,mode,key==='eta'?'%':'mA'].join(' ')} defaultValue={values?.[j]}/>)}
         </div>;
         return <fieldset key={r.net} className="p-2 space-y-1 border border-slate-700 rounded min-w-0">
           <legend className="px-1 text-sky-200 break-all">{r.net}</legend>
           <div className="grid grid-cols-2 gap-1">
             {field('volts',zh?'标称 V':'Nominal V')}{field('toleranceV',zh?'偏差 ±V':'Tolerance ±V')}
-            {field('limitMa',zh?'电流预算 mA':'Limit mA')}{r.upstream && field('headroomV',zh?'所需压差 V':'Required drop V')}
+            {field('limitMa',zh?'电流预算 mA':'Limit mA')}{r.upstream && !r.dcdcCandidate && field('headroomV',zh?'所需压差 V':'Required drop V')}
           </div>
+          {r.upstream && !r.dcdcCandidate && <>
+            <p className="text-sky-200">{zh?'LDO 稳态热降额（选填整组）':'LDO steady-state derating (optional group)'}</p>
+            <div className="grid grid-cols-3 gap-1">
+              {thermalField('ambientC',zh?'环境 °C':'Ambient °C')}
+              {thermalField('thetaJa','θJA K/W')}
+              {thermalField('limitC',zh?'结温上限 °C':'Tj limit °C')}
+            </div>
+            <p className="text-slate-400">{zh?'使用实际板级热阻和设计结温上限。峰值按持续负载估算。':'Use board-specific θJA and the design Tj limit. Peak is treated as continuous.'}</p>
+          </>}
+          {r.dcdcCandidate && <>
+            <label className="flex items-center gap-2 text-sky-200 break-all">
+              <input type="checkbox" name={i+'-convert'} checked={enabled.has(r.net)} onChange={e=>{
+                const next = new Set(enabled);
+                if (e.target.checked) next.add(r.net); else next.delete(r.net);
+                setEnabled(next);
+              }}/>
+              {zh?'确认按 DC-DC 回算':'Use DC-DC conversion'} · {r.dcdcCandidate} → {r.drivers[0]} → {r.net}
+            </label>
+            <fieldset disabled={!enabled.has(r.net)} hidden={!enabled.has(r.net)} className="min-w-0">
+              {header('DC-DC')}
+              {current('eta',zh?'整级效率 %':'Efficiency %',saved?.dcdc?.efficiencyPct)}
+              <label className="grid grid-cols-2 gap-1 items-center">{zh?'空载输入 mA':'No-load input mA'}
+                <input type="number" min="0" max={1e6} step="any" className={input} name={i+'-noLoadMa'} defaultValue={saved?.dcdc?.noLoadMa}/></label>
+              <p className="text-slate-400">{zh?'效率应包含自身损耗，按电压范围取保守值。零负载时仅采用空载输入电流。':'Use conservative efficiencies including internal losses. At zero load only the no-load input is used.'}</p>
+            </fieldset>
+          </>}
           {header(zh?'负载 mA':'Load mA')}
-          {Object.keys(r.loads).map((ref,row)=>current('load'+row,ref+(iq.has(ref)?' IQ':''),saved?.loadsMa?.[ref]))}
+          {Object.keys(r.loads).map((ref,row)=><div key={ref}>
+            {automatic.has(ref) && <p className="text-sky-200">{ref} · {zh?'由 DC-DC 输出负载回算':'Calculated from DC-DC load'}</p>}
+            {current('load'+row,ref+(iq.has(ref)?' IQ':''),saved?.loadsMa?.[ref],automatic.has(ref))}
+          </div>)}
           {current('extra',zh?'其他':'Other',saved?.extraMa)}
         </fieldset>;
       })}
-      {iq.size>0 && <p className="text-slate-400">{zh?'IQ 只填稳压器自身电流。输出负载自动回算到输入端。各级功率不能相加，另查温升与降额。':'IQ is the regulator ground current only. Output loads propagate upstream. Do not add rail powers. Check thermal derating separately.'}</p>}
+      {iq.size>0 && <p className="text-slate-400">{zh?'IQ 只填稳压器自身电流。输出负载自动回算到输入端。各级功率不能相加。':'IQ is the regulator ground current only. Output loads propagate upstream. Do not add rail powers.'}</p>}
     </details>}
     {(hasBus || hasFet) && <p className="text-slate-400">{zh?'电源和外围电路输入一起重算或清空。':'Recalculate or clear power and peripheral inputs together.'}</p>}
     <p className="text-amber-200">{dirty ? (zh?'输入已改，上方仍是上次审查结果。':'Inputs changed. Results above are from the previous review.') :
