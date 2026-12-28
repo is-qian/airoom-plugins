@@ -87,6 +87,8 @@ pub(super) async fn prepare(
     verify_csv("bom.csv", &bom, &assembly.bom)?;
     verify_csv("placement.csv", &placement, &assembly.placement)?;
     let summary = assembly.summary();
+    let (guide, counts) = assembly.guide(&board, &d.revision)?;
+    files.insert("assembly-guide.txt".into(), guide.into_bytes());
     files.insert("bom.csv".into(), bom.into_bytes());
     files.insert("placement.csv".into(), placement.as_bytes().to_vec());
     // Recheck the fresh export even if the project has an older placement file.
@@ -141,10 +143,20 @@ pub(super) async fn prepare(
     };
     let mut report = json!({"schemaVersion":1,"checks":checks["checks"],"version":version,"artifacts":artifacts,"folder":folder,"source":path,"revision":d.revision,"status":"draft","manufacturing":"not_verified","step":"board_only","components":refs.len(),"layers":copper["layers"],"pads":copper["pads"],"copper":copper["status"]});
     report["assembly"] = summary;
+    report["assemblySides"] = counts;
     if checks.get("factory").is_some() {
         report["factory"] = checks["factory"].clone();
     }
     files.insert("review.json".into(), serde_json::to_vec_pretty(&report)?);
+    let mut sums = String::new();
+    for (key, bytes) in &files {
+        let name = key.to_str().ok_or_else(sexpr::bad)?;
+        if name.contains(['\\', '\n', '\r']) {
+            return Err(invalid("Unsupported manufacturing filename"));
+        }
+        sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(bytes)));
+    }
+    files.insert("SHA256SUMS".into(), sums.into_bytes());
     if snapshot(root.clone(), path.clone()).await?.revision != d.revision {
         return Err(invalid("Source changed during export"));
     }
@@ -226,6 +238,66 @@ impl<'a> Assembly<'a> {
             return Err(invalid(&format!("Netlist reference {r} missing from PCB")));
         }
         Ok(result)
+    }
+
+    fn guide(&self, board: &sexpr::Node, revision: &str) -> Result<(String, Value)> {
+        let mut lines = BTreeMap::new();
+        for f in board.all("footprint") {
+            let r = f.prop("Reference");
+            if !self.placement.contains(r) {
+                continue;
+            }
+            let side = match f.field("layer") {
+                "F.Cu" => "TOP",
+                "B.Cu" => "BOTTOM",
+                _ => return Err(invalid("Invalid assembly side")),
+            };
+            let [x, y] = f.xy("at")?;
+            let rot = f.rotation()?.to_degrees().rem_euclid(360.);
+            let clean = |s: &str| {
+                s.chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>()
+            };
+            lines.insert(
+                (side, r),
+                format!(
+                    "[ ] {}   {}   {}   {x:.6}   {:.6}   {rot:.4}°",
+                    clean(r),
+                    clean(f.prop("Value")),
+                    clean(f.val(1)),
+                    -y
+                ),
+            );
+        }
+        let mut text=format!("Assembly review draft / 装配复核草稿\nRevision  {revision}\n\n[ ] Check SHA256SUMS and supplier rules / 核对文件摘要和工艺要求\n[ ] Check BOM, substitutes, polarity and pin 1 / 核对物料、替代料、极性与一脚方向\n[ ] Check machine origin, bottom mirroring and rotation / 确认设备原点、背面镜像和旋转约定\nKiCad placement coordinates in mm, Y inverted. Grouped by side, process order pending.\n按面分组，工序顺序待确认。坐标按 KiCad 贴装表，单位 mm，Y 取反。\n");
+        let mut counts = json!({});
+        for side in ["TOP", "BOTTOM"] {
+            let items = lines
+                .iter()
+                .filter(|((s, _), _)| *s == side)
+                .map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>();
+            counts[side] = json!(items.len());
+            text.push_str(&format!(
+                "\n{side} ({})   Ref   Value   Footprint   X   Y   Rot\n{}\n",
+                items.len(),
+                items.join("\n")
+            ));
+        }
+        for (label, set) in [
+            ("DNP / 不装", &self.dnp),
+            ("PCB only / 仅板图", &self.board_only),
+            (
+                "Outside placement / 未列入贴装表，单独核对",
+                &self.exclude_pos,
+            ),
+            ("Outside BOM / 未列入物料表，单独核对", &self.exclude_bom),
+        ] {
+            text.push_str(&format!("\n{label}  {}\n", serde_json::to_string(set)?));
+        }
+        text.push_str("\n[ ] Check first article, joints and shorts before power-up / 核对首件、焊点和短路检查记录\n[ ] Record test results and approval separately / 单独记录测试结果与放行意见\n");
+        Ok((text, counts))
     }
 
     fn summary(&self) -> Value {

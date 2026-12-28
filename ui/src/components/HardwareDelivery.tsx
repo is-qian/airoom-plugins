@@ -5,6 +5,7 @@ import { assemblyGroups, type AssemblySummary } from '../assembly';
 type Delivery = {
   factory?:Factory;
   assembly?: AssemblySummary;
+  assemblySides?:{TOP:number;BOTTOM:number};
   proposal: string; folder: string; layers: number; components: number; pads: number;
   checks:[string,string,number?][]; artifacts: {path: string; sha256: string}[];
 };
@@ -89,6 +90,7 @@ export function HardwareDelivery({preset,setPreset,path,revision,zh,query,enable
       {pack.factory && <FactorySummary report={pack.factory} zh={zh}/>}
       {pack.assembly && <div className="space-y-1">
         <p>BOM · {pack.assembly.bomCount} · {zh?'贴装位号':'Placement refs'} · {pack.assembly.placementCount}</p>
+        {pack.assemblySides && <p>{zh?'装配复核草稿':'Assembly checklist'} · assembly-guide.txt · TOP {pack.assemblySides.TOP} · BOTTOM {pack.assemblySides.BOTTOM}</p>}
         {assemblyGroups(pack.assembly,zh).map(({label,refs})=>
           <p className="break-words text-amber-200" key={label}>{label} ({refs.length}) · {refs.join(', ')}</p>)}
       </div>}
@@ -96,7 +98,7 @@ export function HardwareDelivery({preset,setPreset,path,revision,zh,query,enable
       {pack.checks.map(([name,state,count])=><p key={name} className={state==='clear'?'text-teal-200':'text-amber-200'}>
         {zh && name==='Placement' ? '贴装检查' : name} · {zh ? ({clear:'未发现问题',incomplete:'未完成',skipped:'未执行',findings:'待复核'} as Record<string,string>)[state]??state : state} {count||''}</p>)}
       <p className="break-all">{pack.folder}</p>
-      <details><summary>{zh?'文件及校验值':'Files and hashes'} · {pack.artifacts.length} + review.json</summary>
+      <details><summary>{zh?'文件及校验值':'Files and hashes'} · {pack.artifacts.length} + review.json {pack.assemblySides && '+ SHA256SUMS'}</summary>
         <div className="overflow-auto max-h-60">{pack.artifacts.map(f=><div className="text-xs break-all mt-1" key={f.path}>{f.path}<div className="text-slate-400 font-mono">{f.sha256}</div></div>)}</div>
       </details>
       <button className={button} onClick={()=>void run('discard')}>{zh?'取消导出':'Cancel export'}</button>

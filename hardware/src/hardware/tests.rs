@@ -992,6 +992,21 @@ async fn native_delivery() {
     publish(&package);
     assert!(folder.join("fab/NativeDemo-B_Paste.gbr").is_file());
     assert!(folder.join("board.step").is_file());
+    let guide = fs::read_to_string(folder.join("assembly-guide.txt")).unwrap();
+    assert!(guide.contains(&d.revision) && guide.contains("R1") && guide.contains("R2"));
+    let sums = fs::read_to_string(folder.join("SHA256SUMS")).unwrap();
+    assert_eq!(
+        sums.lines().count(),
+        package["artifacts"].as_array().unwrap().len() + 1
+    );
+    for line in sums.lines() {
+        use sha2::{Digest, Sha256};
+        let (hash, name) = line.split_once("  ").unwrap();
+        assert_eq!(
+            hash,
+            format!("{:x}", Sha256::digest(fs::read(folder.join(name)).unwrap()))
+        );
+    }
     let batch = json!({"action":"revise","path":path,"revision":d.revision,"note":"new values","edits":[{"reference":"R1","before":"1k","after":"470"},{"reference":"R2","before":"1k","after":"330"}]});
     let diff = query(root, request(batch), false).await.unwrap();
     assert_eq!(diff["bom"]["added"]["count"], 2);
@@ -1319,6 +1334,9 @@ async fn native_assembly_exclusions_round_trip() {
     );
     proposal::finish(root, None, pack["proposal"].as_str().unwrap(), true).unwrap();
     let dir = root.join(pack["folder"].as_str().unwrap());
+    assert_eq!(pack["assemblySides"], json!({"TOP":1,"BOTTOM":0}));
+    let guide = fs::read_to_string(dir.join("assembly-guide.txt")).unwrap();
+    assert!(guide.contains("[ ] R2 ") && !guide.contains("[ ] R1 ") && guide.contains("H4"));
     for name in ["bom.csv", "placement.csv"] {
         let data = fs::read_to_string(dir.join(name)).unwrap();
         let rows = report::bom(&data).unwrap();
