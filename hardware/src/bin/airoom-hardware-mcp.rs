@@ -7,12 +7,15 @@ use std::{
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    let root = PathBuf::from(
-        std::env::args_os()
-            .nth(1)
-            .ok_or(io::ErrorKind::InvalidInput)?,
-    )
-    .canonicalize()?;
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+    #[cfg(unix)]
+    if first == "--bmad" {
+        return relay(PathBuf::from(
+            args.next().ok_or(io::ErrorKind::InvalidInput)?,
+        ));
+    }
+    let root = PathBuf::from(first).canonicalize()?;
     let dir = std::env::current_exe()?.parent().unwrap().to_owned();
     let generation = std::fs::read(dir.join("generation"))?;
     let mut input = io::stdin().lock();
@@ -59,4 +62,31 @@ async fn main() -> io::Result<()> {
         output.flush()?;
     }
     Ok(())
+}
+
+// Only the host knows which task, member and revision are still authorized.
+#[cfg(unix)]
+fn relay(socket: PathBuf) -> io::Result<()> {
+    let mut host = io::BufReader::new(std::os::unix::net::UnixStream::connect(socket)?);
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    loop {
+        let mut line = String::new();
+        if input.by_ref().take(131073).read_line(&mut line)? == 0 || !line.ends_with('\n') {
+            return Ok(());
+        }
+        if !serde_json::from_str::<Value>(&line)
+            .is_ok_and(|r| r.get("id").is_some() && r["method"].is_string())
+        {
+            continue;
+        }
+        host.get_mut().write_all(line.as_bytes())?;
+        line.clear();
+        host.by_ref().take(1048577).read_line(&mut line)?;
+        if !line.ends_with('\n') {
+            return Ok(());
+        }
+        output.write_all(line.as_bytes())?;
+        output.flush()?;
+    }
 }
