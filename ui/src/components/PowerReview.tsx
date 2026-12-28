@@ -1,3 +1,4 @@
+import { CopperInputs, CopperResults } from './CopperReview';
 import { MosfetReview } from './MosfetReview';
 import { mosfetPlan, type MosfetReport } from '../mosfetReview';
 import { I2cReview } from './I2cReview';
@@ -75,6 +76,7 @@ export function PowerReview({zh, report, i2c, mosfet, findings, run, locate}: Pr
           {result(zh?'降额上限 mA':'Derated limit mA', r.thermal.deratedMa)}
           {result(zh?'降额余量 mA':'Derated margin mA', r.thermal.marginMa,true)}
         </div> : r.upstream && !r.dcdcCandidate && <p className="text-amber-200">{zh?'未核实 LDO 温升及热降额。':'LDO thermals and derating not verified.'}</p>}
+        <CopperResults rail={r} zh={zh} locate={locate}/>
         {!r.complete && <p className="text-amber-200">{zh?'负载缺项或供电关系不明确，仅列已知小计。':'Incomplete loads or ambiguous sources. Known subtotal only.'}</p>}
       </>}
     </div>)}
@@ -146,6 +148,7 @@ export function PowerReview({zh, report, i2c, mosfet, findings, run, locate}: Pr
             {current('load'+row,ref+(iq.has(ref)?' IQ':''),saved?.loadsMa?.[ref],automatic.has(ref))}
           </div>)}
           {current('extra',zh?'其他':'Other',saved?.extraMa)}
+          <CopperInputs rail={r} i={i} saved={saved?.copper} zh={zh} input={input}/>
         </fieldset>;
       })}
       {iq.size>0 && <p className="text-slate-400">{zh?'IQ 只填稳压器自身电流。输出负载自动回算到输入端。各级功率不能相加。':'IQ is the regulator ground current only. Output loads propagate upstream. Do not add rail powers.'}</p>}

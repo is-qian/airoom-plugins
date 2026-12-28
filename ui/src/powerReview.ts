@@ -8,6 +8,7 @@ export type ReviewPlan = {
 };
 export type Triple = [number, number, number];
 export type RailInput = {
+  copper?: { sourcePad:string; extraPad?:string; copperUm:number; platingUm:number; tempC:number; maxDropMv:number; traceAMm2:number; viaAMm2:number };
   volts?: number;
   toleranceV?: number;
   limitMa?: number;
@@ -21,6 +22,13 @@ export type PowerPlan = Record<string, RailInput>;
 export type Rail = {
   net: string;
   drivers: string[];
+  driverPads: string[];
+  copper: {
+    sourcePad:string; cells:number; planeLayer:string; pitchMm:number; viaCount:number; limitMv:number;
+    maxDropMv:Triple; minPadV:Triple|null; lossMw:Triple;
+    pads:{pad:string; ma:Triple; dropMv:Triple}[];
+    hotspots:{mode:string; kind:string; location:string; at:number[]; density:number; currentMa:number; limitMa:number}[];
+  } | null;
   upstream: string | null;
   loads: Record<string, string[]>;
   dcdcCandidate: string | null;
@@ -54,12 +62,13 @@ export function powerKey(workspace: string, room: string | null, file: string, r
 }
 
 export function powerPlan(rails: Rail[], data: FormData, zh: boolean): PowerPlan {
+  let copperRails=0;
   return Object.fromEntries(rails.map((rail, i) => {
     const get = (name: string) => {
       const raw = data.get(i + '-' + name);
       if (raw == null || raw === '') return undefined;
       const n = Number(raw);
-      if (!Number.isFinite(n) || (n < 0 && name !== 'ambientC' && name !== 'limitC')) throw Error(rail.net + (zh ? ' · 数值无效' : ' · Invalid number'));
+      if (!Number.isFinite(n) || (n < 0 && name !== 'tempC' && name !== 'ambientC' && name !== 'limitC')) throw Error(rail.net + (zh ? ' · 数值无效' : ' · Invalid number'));
       return n;
     };
     const read = (key: string, label: string) => {
@@ -93,8 +102,24 @@ export function powerPlan(rails: Rail[], data: FormData, zh: boolean): PowerPlan
         throw Error(rail.net + (zh ? ' · 请填三种工况的整级效率 0.01–100%' : ' · Enter three overall efficiencies from 0.01 to 100%'));
       dcdc = {ref: rail.drivers[0], upstream: rail.dcdcCandidate, efficiencyPct, noLoadMa};
     }
-    return [rail.net, {volts, thermal, dcdc, toleranceV, limitMa: get('limitMa'), headroomV: get('headroomV'),
-      loadsMa, extraMa: read('extra', zh ? '其他负载' : 'Other loads')}];
+    const extraMa = read('extra', zh ? '其他负载' : 'Other loads');
+    const pad = (key:string) => String(data.get(i+'-'+key) ?? '').trim();
+    const sourcePad = pad('sourcePad'), extraPad = pad('extraPad') || undefined;
+    const copperUm=get('copperUm'), platingUm=get('platingUm'), tempC=get('tempC');
+    const maxDropMv=get('maxDropMv'), traceAMm2=get('traceAMm2'), viaAMm2=get('viaAMm2');
+    let copper: RailInput['copper'];
+    if (sourcePad || extraPad || [copperUm,platingUm,tempC,maxDropMv,traceAMm2,viaAMm2].some(n=>n!=null)) {
+      if (++copperRails>4) throw Error(zh?'最多检查四条电源轨':'Select at most four copper rails');
+      const validPad=(s:string)=>/^.+[.][^.]+$/.test(s);
+      if (!validPad(sourcePad) || (extraPad && (!validPad(extraPad) || sourcePad===extraPad)) || (!extraPad && extraMa?.some(n=>n>0)) ||
+        copperUm==null || copperUm<1 || copperUm>500 || platingUm==null || platingUm<1 || platingUm>200 ||
+        tempC==null || tempC< -60 || tempC>200 || maxDropMv==null || maxDropMv<0.001 || maxDropMv>100000 ||
+        traceAMm2==null || traceAMm2<0.001 || traceAMm2>10000 || viaAMm2==null || viaAMm2<0.001 || viaAMm2>10000)
+        throw Error(rail.net + (zh?' · 请核对供电及其他负载焊盘、铜厚、温度与限值':' · Check source and other load pads, copper, temperature and limits'));
+      copper={sourcePad,extraPad,copperUm,platingUm,tempC,maxDropMv,traceAMm2,viaAMm2};
+    }
+    return [rail.net, {volts, thermal, dcdc, copper, toleranceV, limitMa: get('limitMa'), headroomV: get('headroomV'),
+      loadsMa, extraMa}];
   }));
 }
 
@@ -103,7 +128,7 @@ export function powerFindings(rows: string[][]) {
   for (const [source, severity, rule, ref, ...fields] of rows) {
     if (source !== 'Power') continue;
     const detail = rule === 'power.range' ? fields.slice(2,5).join(' · ')
-      : ['power.over','power.dropout','power.current','power.inputs','power.hot','power.thermal','power.conversion'].includes(rule) ? fields.slice(0,-1).join(' · ') : '';
+      : ['power.over','power.dropout','power.current','power.inputs','power.hot','power.thermal','power.conversion','power.copper','power.density','power.drop','power.padLow'].includes(rule) ? fields.slice(0,-1).join(' · ') : '';
     const key = JSON.stringify([severity, rule, detail]);
     const group = groups.get(key) ?? {severity, rule, refs: new Set<string>(), detail};
     if (ref) group.refs.add(ref);

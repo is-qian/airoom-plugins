@@ -86,3 +86,28 @@ test('thermal violations retain mode, rail and limit evidence',()=>{
   assert.deepEqual(warnings.map(w=>w.detail),['VDD33 · run · 121 °C > 115 °C','VDD33 · peak · 121 °C > 115 °C']);
   assert.equal(reviewReference(rows[0]),'U2');
 });
+
+const copperFields = {'1-sourcePad':' U2.5 ','1-tempC':-20,'1-copperUm':35,'1-platingUm':20,
+  '1-maxDropMv':3,'1-traceAMm2':40,'1-viaAMm2':20};
+
+test('copper profile keeps the exact pad keys and independent trace and via limits',()=>{
+  const p=powerPlan(rails,form({...copperFields,'1-extraPad':'U1.16'}),true);
+  assert.deepEqual(p.VDD33.copper,{sourcePad:'U2.5',extraPad:'U1.16',tempC:-20,copperUm:35,
+    platingUm:20,maxDropMv:3,traceAMm2:40,viaAMm2:20});
+  assert.equal(p['/Supply/VBUS'].copper,undefined);
+});
+
+test('an incomplete process, unassigned extra current or duplicate source is rejected',()=>{
+  for(const override of [{'1-platingUm':''},{'1-copperUm':0},{'1-viaAMm2':0},{'1-tempC':201},
+    {'1-sourcePad':'U2'},{'1-extraPad':'U2.5'},{'1-extra-0':0,'1-extra-1':0,'1-extra-2':1}])
+    assert.throws(()=>powerPlan(rails,form({...copperFields,...override}),false),/VDD33/);
+});
+
+test('copper issues keep separate coordinates and pad voltage evidence',()=>{
+  const rows=['track','via'].map(k=>['Power','error','power.density','U2','VDD33','peak',k,'(1, 2) mm','15 > 10','#id']);
+  rows.push(['Power','error','power.padLow','U3','VDD33','peak','U3.3','2.999 V < 3 V','p.6','#id']);
+  const groups=powerFindings(rows);
+  assert.equal(groups.length,3);
+  assert.match(groups[1].detail,/via · \(1, 2\)/);
+  assert.equal(groups[2].detail,'VDD33 · peak · U3.3 · 2.999 V < 3 V · p.6');
+});
