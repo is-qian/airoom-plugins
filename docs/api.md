@@ -70,6 +70,19 @@ Name each archive `airoom-<id>-<version>-linux-x86_64.tar.gz`. Include only `<id
 
 The outer JSON contains `payload` and `signature`. Sign the exact UTF-8 bytes of the payload string and encode the Ed25519 signature as hex. The decoded payload contains `id`, `api`, `version`, `platform`, `title`, `description`, and `sha256`. The last field maps each filename to its lowercase hex digest. Browser and desktop clients verify the signature and script digest again before loading the panel.
 
+## Optional skills and BMAD checks
+
+[hardware/bmad.json](../hardware/bmad.json) is the signed hardware example. The packager embeds its contents in the manifest’s optional `bmad` field. The API stays at 1. Hosts with no matching capability keep their ordinary workflows. When re-signing a staged catalog, the source declarations must match the staged manifest.
+
+- Use `schema: 1`. Give each skill a unique `id` matching its Markdown front matter. The packager looks in the signed `skills.json` or embeds the document from the plugin’s `skills` directory. Employee preferences use `plugin:skill` to include and `!plugin:skill` to exclude. Removing both restores automatic matching.
+- `bind` lists base skills for automatic matching. `chat` enables chat use. `stages` lists eligible task stages. A skill’s optional `checks` list requires a selected match. A required `tool` must actually be available. These declarations never grant permissions.
+- `team` maps stages to ordered base skill IDs. A `tracks` entry supplies an ID, English and Chinese titles and optional stage overrides. Recommendations only use existing group members.
+- The top-level `checks` list advertises supported checks. A host adapter must implement the corresponding project scope, permissions and evidence validation. A new plugin cannot register executable task actions through metadata alone.
+
+The hardware adapter locks the project and revision. It sends confirmed inputs in `review.plan`. Return complete `checks` and `rows`, project path, revision, `contextId`, `checkedAt`, per-input revision digests and the requested results. Include `batchRevision` for a saved manufacturing batch. Missing checks or inconsistent counts prevent acceptance. `assembly` and `simulation` are optional. See the [review guide](hardware-audit.md) for other electrical inputs.
+
+The signed hardware package advertises `scopedMcp: 1` only when the helper supports `--bmad`. In this mode the helper relays requests over a private per-turn Unix socket. The host validates every tool call and records the result. Only the user-facing host can approve a preview and publish a new copy.
+
 ## Acceptance tests
 
 1. Test valid input, missing fields, wrong types, oversized requests, and application errors. Every error must preserve the request ID.

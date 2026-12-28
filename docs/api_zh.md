@@ -61,6 +61,19 @@ type PanelProps = {
 
 清单签名覆盖 payload 字符串的原始 UTF-8 字节。Ed25519 签名编码为十六进制，外层 JSON 字段为 payload 和 signature。payload 解码后有 id、api、version、platform、title、description 和 sha256，其中 sha256 将各文件名映射到小写十六进制摘要。浏览器和桌面 UI 在加载面板前会再次核对签名与脚本摘要。
 
+## 可选技能和 BMAD 检查
+
+[hardware/bmad.json](../hardware/bmad.json) 是硬件插件示例。打包脚本将其内容写入签名清单的可选字段 `bmad`。插件 API 仍为 1。宿主未启用对应能力时保留普通流程。重新签名暂存包时，源码声明必须与构建时的清单一致。
+
+- 使用 `schema: 1`。技能 `id` 唯一并与 Markdown 文件头一致。打包时读取受签名保护的 `skills.json`，或将插件 `skills` 目录中对应的文档嵌入清单。员工偏好以 `plugin:skill` 表示手动绑定，`!plugin:skill` 表示禁用，两者都移除后恢复自动匹配。
+- `bind` 声明自动关联的基础技能，`chat` 控制对话加载，`stages` 限定任务阶段。技能上的 `checks` 非空时须命中已选项目。所需 `tool` 必须实际可用。以上声明均不能授权。
+- `team` 按阶段列出基础技能的优先顺序。`tracks` 提供专业方向 ID、中英文名称和对应阶段的推荐覆盖项。只在已有群成员中推荐。
+- 顶层 `checks` 声明可选检查项目。宿主适配器负责工程范围、权限和证据校验。仅新增清单声明无法注册可执行的任务操作。
+
+硬件适配器锁定工程和版本，通过 `review.plan` 发送已确认的参数。报告需包含完整的 `checks`、`rows`、工程路径、版本、`contextId`、`checkedAt`、各项输入摘要和实际检查结果。核对已保存批次时需返回 `batchRevision`。缺少必检项或数量不符会阻止验收。可选 `assembly` 和 `simulation` 用于装配、仿真联查。其他电气输入参见[审查指南](hardware-audit_zh.md)。
+
+硬件包仅在助手支持 `--bmad` 时声明 `scopedMcp: 1`。该模式通过当前轮次专用的 Unix 套接字转发请求，由宿主逐次校验并记录结果。只有用户通过宿主界面才能批准预览并另存新副本。
+
 ## 验收
 
 1. 测试合法参数、缺字段、错误类型、超限和业务失败，失败响应保留原请求 ID。
