@@ -234,6 +234,20 @@ pub(super) async fn run(
     if !plan.is_object() || plan.to_string().len() > 98304 {
         return Err(invalid("Expected a plan up to 96 KiB"));
     }
+    if let Some(config) = plan.get("priorityPlacement") {
+        let d = snapshot(root, req.path.clone()).await?;
+        if plan.as_object().unwrap().len() != 1
+            || req.revision.as_ref() != Some(&d.revision)
+            || !d.issues.is_empty()
+        {
+            return Err(invalid(
+                "Use priorityPlacement alone on a complete, current design",
+            ));
+        }
+        let mut report = routing::priority::plan(&d, config.clone())?;
+        report["revision"] = json!(d.revision);
+        return Ok(report);
+    }
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
     if plan.get("optimizeLocal").is_some()
@@ -275,6 +289,11 @@ pub(super) async fn run(
         return Err(invalid("Do not mix routing with read-only previews"));
     }
     if plan.get("describe").is_some() {
+        if plan["describe"] == "priorityPlacement" {
+            return Ok(
+                json!({"priorityPlacement":{"fixed":["C1"]},"scope":"Read-only, uses saved same-net pads. Check placementGuide.links. Inspect its plan before running the dry run on an unrouted board."}),
+            );
+        }
         if plan["describe"] == "optimizeLocal" {
             return Ok(
                 json!({"optimizeLocal":{"ref":"R2","nets":["/DATA1","/DATA2"],"radius":4,"step":0.5,"clearance":0.25},"scope":"One unlocked SMD part or an array of 2–16 such objects, up to 32 distinct nets total. List each part’s independent two-pad nets at one layer and width. Input order reserves moving pads. No differential pairs or tuned buses. Grid search up to 16 steps, radius ≤ 10 mm. Clearance screens moving pads. Native routing uses board rules. Each part must reduce total length. Requires clean DRC."}),
@@ -597,7 +616,11 @@ pub(super) async fn run(
         .as_array()
         .is_some_and(|rows| !rows.is_empty())
         && result["drc"]["errors"] != 0;
+    let placement_blocked = plan["board"][0]["place_board"].is_object()
+        && plan["board"][0]["dry_run"] != true
+        && result["operations"]["board"]["results"][0]["strict_geometry_pass"] == false;
     let blocked = signal_errors
+        || placement_blocked
         || result[route_key]["verified"] == false
         || result["local"]["verified"] == false
         || result["tuning"]["verified"] == false

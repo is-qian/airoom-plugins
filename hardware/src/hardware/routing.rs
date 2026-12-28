@@ -62,6 +62,7 @@ pub(super) fn failures(engine: &Value) -> Option<Value> {
 
 mod escape;
 mod local;
+pub(super) mod priority;
 pub(super) use local::Local;
 mod path;
 pub(super) use escape::Escape;
