@@ -60,6 +60,10 @@ pub(super) async fn verify(dir: &Path, layers: usize) -> Result<Value> {
 }
 
 pub(super) async fn generate(d: &Design, root: &Path, package: bool) -> Result<Value> {
+    export(d, root, package, package).await
+}
+
+async fn export(d: &Design, root: &Path, package: bool, all_layers: bool) -> Result<Value> {
     if !d.issues.is_empty() || d.schematic.is_none() {
         return Err(invalid("Complete schematic required"));
     }
@@ -84,7 +88,7 @@ pub(super) async fn generate(d: &Design, root: &Path, package: bool) -> Result<V
         return Err(invalid("Unresolved libraries"));
     }
     let mut plots = layers.clone();
-    if package {
+    if all_layers {
         plots.extend(
             [
                 "F.Mask",
@@ -124,7 +128,7 @@ pub(super) async fn generate(d: &Design, root: &Path, package: bool) -> Result<V
     ] {
         output(d, root, source, &args, out).await?;
     }
-    if package {
+    if all_layers {
         let stem = pcb
             .file_stem()
             .and_then(|s| s.to_str())
@@ -177,62 +181,90 @@ pub(super) async fn output(
 }
 pub(super) async fn run(d: &Design, existing: Option<&Path>) -> Result<Value> {
     let tmp = tempfile::tempdir()?;
-    let root = tmp.path();
-    let mut report = generate(d, root, false).await?;
-    let pcb = d.board.as_ref().ok_or_else(sexpr::bad)?;
     if let Some(workspace) = existing {
-        let (fingerprint, files) = batch(workspace, pcb)?;
-        if files.is_empty() {
-            return Err(invalid("No .gbr or .drl files under fab/"));
-        }
-        let original = report;
-        let fresh = root.join("fresh");
-        fs::rename(root.join("fab"), &fresh)?;
-        fs::remove_file(root.join("copper.json"))?;
-        fs::create_dir(root.join("fab"))?;
-        let mut changed = vec![];
-        for (name, text) in files {
-            if name.ends_with(".gbr") && !text.trim_end().ends_with("M02*")
-                || name.ends_with(".drl") && !text.trim_end().ends_with("M30")
-            {
-                return Err(invalid("Truncated batch file"));
-            }
-            let compared = fresh.join(&name);
-            if name.ends_with(".gbr")
-                && compared.is_file()
-                && normalized(&text) != normalized(&project::read(&compared)?)
-            {
-                changed.push(name.clone());
-            }
-            fs::write(root.join("fab").join(name), text)?;
-        }
-        report = verify(
-            root,
-            original["layers"].as_u64().ok_or_else(sexpr::bad)? as usize,
-        )
-        .await?;
-        if batch(workspace, pcb)?.0 != fingerprint {
-            return Err(invalid("Fabrication files changed"));
-        }
-        for field in ["plated", "npth"] {
-            if report[field] != original[field] || !original[field].is_number() {
-                changed.push(field.to_owned())
-            }
-        }
-        if !changed.is_empty() {
-            if report["status"] == "matched" {
-                report["status"] = json!("incomplete")
-            }
-            report["rows"].as_array_mut().unwrap().push(json!([
-                "batch differs from fresh export",
-                changed.join(", ")
-            ]));
-        }
-        report["batchSource"] = json!("fab");
-        report["batchRevision"] = json!(fingerprint);
-        return Ok(report);
+        let original = export(d, tmp.path(), false, true).await?;
+        return compare(d, workspace, tmp.path(), &original).await;
     }
+    let mut report = generate(d, tmp.path(), false).await?;
     report["batchSource"] = json!("fresh_export");
+    Ok(report)
+}
+
+pub(super) async fn review(
+    d: &Design,
+    workspace: &Path,
+    has_batch: bool,
+) -> Result<(Value, Option<Result<Value>>)> {
+    let tmp = tempfile::tempdir()?;
+    let original = export(d, tmp.path(), false, has_batch).await?;
+    let saved = if has_batch {
+        Some(compare(d, workspace, tmp.path(), &original).await)
+    } else {
+        None
+    };
+    Ok((original, saved))
+}
+
+async fn compare(d: &Design, workspace: &Path, root: &Path, original: &Value) -> Result<Value> {
+    let pcb = d.board.as_ref().ok_or_else(sexpr::bad)?;
+    let (fingerprint, files) = batch(workspace, pcb)?;
+    if files.is_empty() {
+        return Err(invalid("No .gbr or .drl files under fab/"));
+    }
+    let fresh = root.join("fresh");
+    fs::rename(root.join("fab"), &fresh)?;
+    fs::remove_file(root.join("copper.json"))?;
+    fs::create_dir(root.join("fab"))?;
+    let mut expected = original["files"]
+        .as_object()
+        .ok_or_else(sexpr::bad)?
+        .keys()
+        .filter(|name| name.ends_with(".gbr"))
+        .collect::<std::collections::BTreeSet<_>>();
+    let layers = expected.len();
+    let mut changed = vec![];
+    for (name, text) in files {
+        if name.ends_with(".gbr") {
+            if !expected.remove(&name) {
+                changed.push(json!(["unexpected layer", name]));
+            } else if normalized(&text) != normalized(&project::read(&fresh.join(&name))?) {
+                changed.push(json!(["layer differs", name]));
+            }
+        }
+        fs::write(root.join("fab").join(name), text)?;
+    }
+    for name in expected {
+        changed.push(json!(["missing layer", name]));
+    }
+    let mut report = verify(
+        root,
+        original["layers"].as_u64().ok_or_else(sexpr::bad)? as usize,
+    )
+    .await?;
+    if batch(workspace, pcb)?.0 != fingerprint {
+        return Err(invalid("Fabrication files changed"));
+    }
+    report["gerbers"] = json!({"expected":layers,"differences":changed.len()});
+    if report["drills"].is_null() {
+        changed.push(json!(["drill unverified", "Update airoom-gerber"]));
+    }
+    if !changed.is_empty() || original["status"] != "matched" {
+        if report["status"] == "matched" {
+            report["status"] = json!("incomplete")
+        }
+        if original["status"] != "matched" {
+            changed.push(json!(["fresh copper unverified"]));
+        }
+        report["rows"]
+            .as_array_mut()
+            .ok_or_else(sexpr::bad)?
+            .extend(changed);
+    }
+    if report["drills"]["status"] == "different" || report["gerbers"]["differences"] != 0 {
+        report["status"] = json!("failed");
+    }
+    report["batchSource"] = json!("fab");
+    report["batchRevision"] = json!(fingerprint);
     Ok(report)
 }
 
@@ -267,6 +299,9 @@ pub(super) fn batch(root: &Path, pcb: &Path) -> Result<(String, Vec<(String, Str
             return Err(invalid("Fabrication batch exceeds 32 MiB"));
         }
         files.push((name, text));
+    }
+    if files.is_empty() {
+        return Ok((String::new(), files));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut hash = Sha256::new();

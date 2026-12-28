@@ -2263,3 +2263,53 @@ async fn screw_step_detects_offset_component_and_excludes_removed_lid() {
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad, kedit and gerber workers"]
+async fn review_distinguishes_project_from_shifted_saved_drills() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let run = |v| query(root, request(v), false);
+    let design = run(json!({"action":"native","plan":native::example(2).unwrap()}))
+        .await
+        .unwrap();
+    run(json!({"action":"publish","proposal":design["proposal"]}))
+        .await
+        .unwrap();
+    let path = design["project"].as_str().unwrap();
+    let d = Design::open(root, path).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fabrication::generate(&d, dir.path(), true).await.unwrap();
+    let fab = root.join(d.board.as_ref().unwrap().with_file_name("fab"));
+    fs::create_dir(&fab).unwrap();
+    let mut npth = None;
+    for file in fs::read_dir(dir.path().join("fab")).unwrap() {
+        let file = file.unwrap();
+        let to = fab.join(file.file_name());
+        fs::copy(file.path(), &to).unwrap();
+        if to.to_string_lossy().ends_with("-NPTH.drl") {
+            npth = Some(to);
+        }
+    }
+    let req = json!({"action":"review","path":path,"revision":d.revision});
+    let good = run(req.clone()).await.unwrap();
+    assert_eq!(good["drills"]["status"], "matched", "{good}");
+    let file = npth.unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    let hit = text.lines().find(|s| s.starts_with('X')).unwrap();
+    let (x, y) = hit[1..].split_once('Y').unwrap();
+    let shifted = format!("X{:.6}Y{y}", x.parse::<f64>().unwrap() + 0.1);
+    fs::write(file, text.replacen(hit, &shifted, 1)).unwrap();
+    let changed = query(root, request(req), true).await.unwrap();
+    assert_eq!(good["revision"], changed["revision"]);
+    assert_ne!(good["batchRevision"], changed["batchRevision"]);
+    assert_ne!(good["contextId"], changed["contextId"]);
+    assert_eq!(changed["drills"]["missing"], 1);
+    assert_eq!(changed["drills"]["extra"], 1);
+    assert!(changed["summary"]["errors"].as_u64().unwrap() >= 2);
+    assert!(changed["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r[0] == "Batch" && r[1] != "matched"));
+}
