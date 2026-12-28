@@ -1,3 +1,5 @@
+import {BoardOptimization,BoardResultsView,type BoardResults} from './BoardOptimization';
+import {names} from '../boardOptimization';
 import { useState } from 'react';
 import { assemblyLabel, type AssemblyChange, type AssemblyFlag } from '../assembly';
 import { escapePlan, localBatch, differentialPlan, placementPlan, tuningPlan, type HardwareTarget } from '../hardware';
@@ -13,8 +15,8 @@ type Findings = {
   findings: {kind:string;advice?:boolean;fix?:string;items:{message:string;at?:unknown}[]}[];
   more?:number; blocks?:{title:string;boxMm:number[]}[];
 };
-type Placement = {engine?:string; dry_run?:boolean; moves:number; fixed:number; proximity_violations:number; strict_geometry_pass:boolean; proposed?:{ref:string;at:number[];rot:number}[]};
-export type Preview = {
+type Placement = {boundary?:string[];engine?:string; dry_run?:boolean; moves:number; fixed:number; proximity_violations:number; strict_geometry_pass:boolean; proposed?:{ref:string;at:number[];rot:number}[]};
+export type Preview = BoardResults & {
   status?:string;
   intent?:{matched:boolean;expected:number;total:number;issues:unknown[][]};
   local?:Local; routing?:Routing; escape?:Escape; pair?:Pair; tuning?:Tuning;
@@ -252,8 +254,10 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
               {layoutFields.map(([label,value,set,placeholder])=>
                 <label className="min-w-0" key={label}>{label}<input className="block w-full bg-slate-950 p-1.5 rounded" value={value} placeholder={placeholder} onChange={e=>set(e.target.value)} /></label>)}
             </div>
+            <button className={btn+' mt-2 mr-2'} onClick={()=>{edit(pretty({priorityPlacement:{fixed:names(fixed)}}));keep(false)}}>{zh?'识别去耦、时钟与电源关联':'Identify decoupling, clock and supply links'}</button>
             <button className={btn+' mt-2'} disabled={!placement} onClick={()=>{edit(pretty(placement));keep(false)}}>{zh?'填入布局预演计划':'Prepare placement dry run'}</button>
           </details>}
+          {path && <BoardOptimization zh={zh} text={text} prepare={p=>{edit(pretty(p));keep(false)}}/>}
           {path && <LocalForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <EscapeForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
           {path && <TuningForm zh={zh} prepare={plan=>{edit(pretty(plan));keep(false)}}/>}
@@ -262,7 +266,7 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
           <details>
             <summary className="cursor-pointer text-slate-400">{zh?'操作格式与示例':'Operations and examples'}</summary>
             <p className="my-1">{zh?'新建用 create，已有工程按 schematic、board 数组顺序执行。普通操作用毫米，分块图用 1.27 mm 网格。':'Use create for a new project. Supply schematic and board arrays in order. Ordinary operations use mm, blocks use a 1.27 mm grid.'}</p>
-            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','place','place_footprint','check','corridor','route','routePair','escapeBga','tuneGroup','optimizeLocal','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
+            {['pins','plan_check','plan_apply','audit','expect','constraints','add','find','set','delete','move','flip','import_netlist','place_board','priorityPlacement','search','stitch','place','place_footprint','check','corridor','route','routePair','escapeBga','tuneGroup','optimizeLocal','optimize','stackup','netclass','rule','refill','page_settings','title_block','lib_items','lib_item'].map(op=>
               <button className={btn+' text-xs mr-1 mt-1'} key={op} onClick={()=>void run(async()=>setHelp(await query<object>({action:'native',plan:{describe:op}})))}>{op}</button>)}
             {help && <pre className="text-xs max-h-64 overflow-auto whitespace-pre-wrap break-all">{pretty(help)}</pre>}
           </details>
@@ -280,12 +284,13 @@ export function NativeEditor({lang, path, revision, initial, available, query, o
         </>}
         {busy && <p role="status">{zh?'正在处理…':'Working…'}</p>}
         {error && <p role="alert" className="text-red-300 break-all">{error}</p>}
-        {preview && <NativeReview {...{lang,preview,reset,save}} applyLayout={()=>{const p=JSON.parse(text);p.board[0].dry_run=false;reset();edit(pretty(p))}} onInsert={canInsert?onInsert:undefined}/>}
+        {preview && <NativeReview {...{lang,preview,reset,save}} prepare={p=>{reset();edit(pretty(p));keep(false)}} applyLayout={()=>{const p=JSON.parse(text);p.board[0].dry_run=false;reset();edit(pretty(p))}} onInsert={canInsert?onInsert:undefined}/>}
       </fieldset>}
   </details>;
 }
 
-export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
+export function NativeReview({lang,preview,reset,save,onInsert,applyLayout,prepare}: {
+  prepare?:(plan:object)=>void;
   lang:Lang; preview:Preview; reset:()=>void; save:()=>void; applyLayout?:()=>void; onInsert?:(text:string)=>void;
 }){
   const zh=lang==='zh-CN';
@@ -298,6 +303,7 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
   const detail=(row:unknown[])=>row.map(v=>v===null?(zh?'无法核实':'unknown'):typeof v==='number'?+v.toFixed(4):Array.isArray(v)?JSON.stringify(v):String(v)).join(' · ');
   return <>
           {preview.status==='blocked' && <p role="alert" className="text-rose-300">{zh?'预检、布线或约束未通过，未生成可批准的版本。':'Preflight, routing or constraints failed. Nothing staged.'}</p>}
+          <BoardResultsView zh={zh} result={preview} prepare={prepare}/>
           <RoutingReview zh={zh} local={preview.local} escape={preview.escape} pair={preview.pair} tuning={preview.tuning} routing={preview.routing} signals={pcb?.signals}/>
           {([['planning',operations?.planning],['audit',operations?.audit]] as const).map(([key,c])=>{
             if(!c || (key==='audit' && !c.sheets && !c.skipped?.length)) return null;
@@ -321,6 +327,7 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
           {layout && <div className="space-y-1">
             <p>{zh?'整板布局':'Placement'} · {layout.fixed} {zh?'固定':'fixed'} · {layout.moves} {zh?'移动':'moves'}</p>
             <p>{zh?'几何检查':'Geometry'} · {layout.strict_geometry_pass?'✓':'⚠'} · {zh?'距离未满足':'Proximity violations'} {layout.proximity_violations}</p>
+            {!!layout.boundary?.length && <p className="text-amber-200">{zh?'板边待核实':'Check boundary'} · {layout.boundary.join(', ')}</p>}
             {layout.proposed?.map(p=><p key={p.ref}>{detail([p.ref,...p.at,p.rot+'°'])}</p>)}
             {applyLayout && layout.dry_run && layout.moves>0 && <button className={btn} onClick={applyLayout}>{zh?'转为布局修改计划':'Prepare placement edit'}</button>}
           </div>}
@@ -371,7 +378,7 @@ export function NativeReview({lang,preview,reset,save,onInsert,applyLayout}: {
           </details>
           <div className="flex flex-wrap gap-1">
             <button className={btn} onClick={reset}>{preview.proposal?(zh?'拒绝并返回':'Reject and return'):(zh?'返回编辑':'Back to editor')}</button>
-            {onInsert && <button className={btn} onClick={()=>onInsert(pretty({status:preview.status,routing:preview.routing,local:preview.local,pair:preview.pair,intent,pcb,planning:operations?.planning,audit:operations?.audit,layout,erc:preview.erc,drc:preview.drc,operations:!pcb&&!operations?.planning?operations:undefined}).slice(0,6000))}>{zh?'插入报告摘要':'Insert report excerpt'}</button>}
+            {onInsert && <button className={btn} onClick={()=>onInsert(pretty({status:preview.status,search:preview.search,stitch:preview.stitch,placementGuide:preview.placementGuide,routing:preview.routing,local:preview.local,pair:preview.pair,intent,pcb,planning:operations?.planning,audit:operations?.audit,layout,erc:preview.erc,drc:preview.drc,operations:!pcb&&!operations?.planning?operations:undefined}).slice(0,6000))}>{zh?'插入报告摘要':'Insert report excerpt'}</button>}
             {preview.proposal && <button className={btn+' bg-teal-900 text-teal-100'} onClick={save}>{zh?'批准并另存草稿':'Approve and save draft'}</button>}
           </div>
   </>;
