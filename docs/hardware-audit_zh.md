@@ -36,6 +36,23 @@
 
 员工按同一工程版本调用 `hardware_query` 的 `review`。返回的 `summary` 统计全部结果，`checks` 记录各项覆盖，`rows` 前两列为来源与级别。用 `query` 和 `offset` 检索分页，每页核对两个版本及 `contextId`。用 `g431` 查看候选和焊盘距离，`drills` 查看缺失、新增和省略数量，`gerbers` 查看图层统计。用 `batch` 可单独调取已存批次文件摘要。
 
+### USB-C 供电与外部时钟
+
+在「综合检查」展开 USB-C 位号和 STM32G431 位号。点击位号定位到连接器、电阻或振荡器。错误、警告和待核实可分别筛选。无源受电端和直连 HSE 是本轮检查的范围，其他拓扑须另行复核。
+
+- `review.usbC` 按 KiCad 的 `USB_C_Receptacle_PowerOnly_6P` 符号检查 A9/B9 与 A12/B12 是否分别同网且接到其他在装器件。VBUS 与地脚短接、CC1/CC2 同网、CC 与供电或地脚同网列为错误。其他 USB-C 插座符号标为待核实。
+- 按 [ST AN5225 第 10 页表 6](https://www.st.com/resource/en/application_note/an5225-usb-typec-and-power-delivery-technology-stmicroelectronics.pdf#page=10) 的无源受电端模型筛查 A5/B5 各自到插座地脚的标称 5.1 kΩ 下拉。只统计在装的两端 R 或 R_Small，支持 5K1、5.1k 和 5100 Ω。单个阻值偏离标称只提示警告。缺失、多个下拉、其他连接或阻值不明时核实端口角色和外围器件。未判定阻值公差、供电电流、协议协商、数据线或实物插拔。每次最多检查 32 个六脚插座，每条 CC 线最多分析 32 个外围器件。
+- `review.g431[].clocks` 依据 [ST DS12589 第 46、98、100–101 页](https://www.st.com/resource/en/datasheet/stm32g431r6.pdf#page=98) 核对 LQFP64 的 PF0、PF1。直连 ASE-xxxMHz 的输出应进入 PF0，列出电源与使能网络。按 HSE 旁路模式检查，26 MHz 以上到 48 MHz 须确认电压档位，超过 48 MHz 警告。使能未直接接电源时提示核实实际控制方式。
+- 对直连两端 Crystal 或 Crystal_Small，检查 4–48 MHz 频率范围及两端对地电容候选。未识别到候选时不推断板上需要外部时钟。串联电阻、集成电容、寄生、起振裕量、固件配置、时钟波形与实际电压须单独复核。每颗 MCU 最多 8 个候选，每端最多 8 个电容。
+
+### 缓存手册工作电压核对
+
+在「器件审查」选中位号后点击「手册审查」。已有对应缓存时，`component_review.pdfTable` 读取经 SHA-256 校验的 PDF，按精确料号、指定页、表头、行标签、列数与单位提取工作电压。展开每行可核对文本。未自动下载手册。没有绑定模板、未缓存、摘要不符或无法读取时该字段为空，可查看 `pdfStatus`。
+
+- 支持下表中的 ST VDD 和 VBAT、Diodes VIN、TI VCC 以及 Abracon VDD。保留典型值，比较最小值和最大值。VDDA 分条件行与绝对最大额定值不参与提取。
+- `matched` 仅表示目标行上下限与库一致，`different` 表示发现差异，行数不足、重复或解析失败时检查 `incomplete` 和 `expected`。手册提取不会改写参数库或电源预算。需另查工作条件、脚注、原页及实际器件。
+- 复验可在 STM32G431 测试副本将 J1 的 R2 从 5.1k 改成 51k，并将 Y1 从 8 MHz CMOS 改成 60 MHz CMOS。应出现 `usb.value` 和 `hse.range`。仅在副本指定下表的 8 MHz ASE 料号后，应同时提示 `hse.part`。恢复阻值和频率后复查，原板未指定的 Y1 仍需确认料号。
+
 ### 电源树与功耗预算
 
 在「综合检查」展开「电源树与功耗预算」。按电源网络填写标称电压、绝对偏差、电流预算和待机、运行、峰值三种电流，点击「重算并复查」。输入只在面板会话内对同一工作区、房间、工程和设计版本生效。改变预算会改变 `powerRevision` 和 `contextId`，不会修改 KiCad 工程。修改表单期间仍显示上次审查结果。
@@ -49,7 +66,8 @@
 |---|---|---|
 | STM32G431RBT6 | VDD、VBAT、VDDA。VDDA 低于 2.4 V 提示按模拟功能复核，各功能下限不同 | [ST DS12589 Rev 6 表 17](https://www.st.com/resource/en/datasheet/stm32g431r6.pdf#page=71) |
 | AP2112K-3.3TRG1 | VIN、固定输出及线性稳压关系。预算取输入限额和 600 mA 的较小值，手册电流条件为 VIN 4.3 V，其他条件需复核 | [Diodes DS39724 第 3、8 页](https://www.diodes.com/assets/Datasheets/AP2112.pdf#page=8) |
-| SN65HVD230DR | VCC | [TI SLOS346O 第 6 页](https://www.ti.com/lit/ds/symlink/sn65hvd230.pdf#page=6) |
+| SN65HVD230DR、SN65HVD231DR、SN65HVD232DR | 仅核对共同的 VCC 范围，功能脚不视为可互换 | [TI SLOS346O 第 6 页](https://www.ti.com/lit/ds/symlink/sn65hvd230.pdf#page=6) |
+| ASE-8.000MHZ-L-C-T | VDD、标称频率。不得仅凭封装推断料号 | [Abracon ASE 第 1–3 页](https://abracon.com/Oscillators/ASEseries.pdf) |
 | MAX3485ESA+ | VCC，未绑定文件摘要 | [ADI 19-0333 Rev 2 第 3 页](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX3483-MAX3491.pdf#page=3) |
 
 员工先用 `inspect` 固定 `revision`，调用 `review` 读取 `power.rails`、`devices` 和 `sources`。用 `component_review` 核对 `supplyLimits` 与实际引脚。按精确网络名提供以下示例 `plan`，数值为演示假设，单位为 V、mA 和 mW。省略偏差按标称值，其他空项不自动补零。缺少文件摘要时须核对手册原件。

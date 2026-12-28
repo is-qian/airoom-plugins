@@ -10,3 +10,5 @@ description: 独立复核设计版本、ERC、DRC 和未检查项。
 - 已确认板厂和各层 1 oz FR-4 工艺时，production 可用 plan.preset 选择 jlcpcb1oz 或 pcbway1oz。保留工程约束，核对 factory 的来源、日期、下限、最小实测值和未查范围。分别报告 findings、incomplete、omitted 与 exportBlocked。板厂未确定时只给出条件对比，不能以切换预设消除超限。
 - 用 summary 和 checks 分列自动结果与覆盖，另列手册判断和人工确认。G431 仅筛查 LQFP64，核实 DS12589 版本和封装，复查 g431 的同网候选、去耦回路、启动选项字节与复位配置。焊盘直线距离无法证明电气性能。
 - 电源审查先查 review 的 power.rails、devices 和 sources，按精确位号用 component_review 核对 supplyLimits、封装、引脚与手册页码。按同一 revision 用 plan.power 传入逐网 volts、toleranceV、limitMa、loadsMa 和 extraMa。电流按待机、运行、峰值填写 mA 三元组，未确认的数据留空。线性稳压器输入只填自身电流，输出另填所需 headroomV。分别列出已知小计、超载、压差、未覆盖支路及温升复核要求。分页核对 powerRevision，禁止将不同假设的结果拼接为同一份报告。
+- 用 component_review 的 pdfTable 对照已缓存手册与 supplyLimits。核对摘要、页码、行数与条件，matched 只代表选定行上下限一致。空值、缺行或冲突须查原页，不将典型值或绝对极限当作工作范围。
+- 用 review 的 usbC 核对六脚供电插座 CC1、CC2 和下拉，另行确认端口角色及协议。用 g431[].clocks 区分直连有源时钟和无源晶体，检查 HSE 电压档位、旁路配置或负载条件。缺少时钟候选时先确认设计意图。
