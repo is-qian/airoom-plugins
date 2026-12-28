@@ -1,10 +1,12 @@
-# 发布和升级
+# Releases and upgrades
 
-## 发布者配置
+**English** · [简体中文](release_zh.md) · [Documentation](../README.md#documentation)
 
-为仓库启用 GitHub Actions，配置受保护的 plugin-release 环境，限制发布标签和审批人。在该环境的 Actions secret `PLUGIN_SIGNING_PEM` 中配置与 [release.pub](../release.pub) 对应的 Ed25519 PEM 私钥。私钥保存在仓库之外，禁止写入代码、日志、构建产物和 PR。签名步骤会用仓库公钥回验，密钥缺失或不匹配时停止发布。普通分支构建和 PR 不使用签名私钥。
+## Publisher setup
 
-airoom 的 `ui/src/pluginTrust.json` 中 publicKey 是同一公钥的原始 32 字节十六进制。独立分发或本地开发可在隔离副本中建立自己的信任链。先创建仅本人可读的专用目录，然后执行以下命令。不要覆盖已有私钥或官方仓库的信任配置。
+Enable GitHub Actions and protect the `plugin-release` environment with tag restrictions and reviewers. Configure its `PLUGIN_SIGNING_PEM` Actions secret with the Ed25519 PEM private key corresponding to [release.pub](../release.pub). Keep private keys outside the repository, logs, artifacts, and pull requests. The release workflow verifies signatures against the repository public key and stops if the key is absent or mismatched. Branch and pull request builds run without the signing key.
+
+The airoom host stores the same raw 32-byte public key in hex as `publicKey` in `ui/src/pluginTrust.json`. For an independent distribution or local development, use isolated checkouts and a private directory accessible only to your account. Run the following in the development plugin checkout. It writes `release.pub`, so keep it separate from the official checkout and preserve existing keys.
 
 ```sh
 umask 077
@@ -15,19 +17,23 @@ openssl pkey -in "$PLUGIN_SIGNING_KEY" -pubout -out release.pub
 openssl pkey -pubin -in release.pub -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n'
 ```
 
-将最后一行的**公钥**写到独立宿主开发副本的 publicKey，重新构建该副本的 UI 和 Rust 宿主。仅初次建立信任或轮换公钥时需重建。生成示例包可运行 `WITH_EXAMPLE=1 bash scripts/build-plugins-linux.sh`。在开发宿主用「从插件包安装或升级」选择 Hello 压缩包，打开 Hello 并点击按钮验证返回值。开发密钥生成的包只在信任它的宿主上生效。
+Copy only the final **public key** into `publicKey` in the development host. Rebuild its UI and Rust host when setting up trust or rotating the public key. Run `WITH_EXAMPLE=1 bash scripts/build-plugins-linux.sh`, use the development host's package installer to select the Hello archive, then open Hello and click its button to verify the response. Development packages work only on hosts that trust that key.
 
 ## GitHub Actions
 
-[plugins.yml](../.github/workflows/plugins.yml) 在 PR、main 推送和手动运行时测试 Rust 和前端、编译所有正式插件、检查包和握手，保留构建产物。只有推送 `vX.Y.Z` 稳定标签才进入发布任务。发布任务下载同一轮的构建产物，签名并生成归档，不执行插件二进制。标签对应整批目录快照，插件分别使用各自的版本。
+[plugins.yml](../.github/workflows/plugins.yml) runs Rust and UI tests, builds the production plugins, checks packages and handshakes, and retains artifacts on pull requests, pushes to `main`, and manual runs. Pushing a tag that starts with `v` triggers the release job. The [packager](../scripts/package-plugins.py) requires a stable `vX.Y.Z` tag. That job downloads artifacts from the same run and signs and packages them without running plugin executables. The tag identifies the catalog snapshot. Each plugin has its own version.
 
-1. 提高有变化的插件版本，提交锁文件和测试。公共 SDK 或共用面板改动时提高所有受影响的插件版本。
-2. 合并评审通过的修改，确认 main 构建成功。在批准发布后创建并推送一个新标签。不要覆盖旧标签或重复使用已发布版本。
-3. Release 应包含 catalog.json 及每个正式插件一份压缩包。核对签名、摘要和文件大小。公共客户端需要可匿名读取的发布源，私有仓库应另外提供受信任的可访问镜像。
-4. 使用前一个已安装版本验证升级、禁用状态保留、异常下载和离线启动。修复已发布问题时使用更高版本重新发布。
+1. Bump each changed plugin, including all plugins affected by shared SDK or panel changes. Commit the lockfile and tests.
+2. Merge reviewed changes and verify the `main` build. After release approval, create and push a new tag. Preserve previous tags and never reuse a published version.
+3. Include `catalog.json` and one archive per production plugin. Check signatures, digests, and sizes. Public clients need anonymous read access. Provide a trusted, accessible mirror for private repositories.
+4. Upgrade from the previous installed version. Test disabled state retention, interrupted downloads, and offline startup. Ship fixes under higher versions.
 
-## 扩展中心
+## Extensions
 
-宿主请求 `<releases>/latest/download/catalog.json`。默认来源为官方主仓库同属的 airoom-plugins 仓库。管理员可在宿主进程设置 `AIROOM_PLUGIN_RELEASES` 指向 HTTPS 镜像的 releases 根地址。切换来源不会更改受信任密钥。目录最多 512 KiB、256 项，签名外层格式见[接口](api.md)。payload 内含 schema=1、tag 和 plugins 数组。每个条目包含 id、title、description、version、api、platform、asset、size 和 sha256。asset 是文件名，size 为字节数。
+The host requests `<releases>/latest/download/catalog.json` from the official airoom owner's `airoom-plugins` repository by default. To use an HTTPS mirror, set `AIROOM_PLUGIN_RELEASES` to its releases root in the host process. Changing the source leaves the trusted key unchanged.
 
-客户端只显示兼容条目，按目录中固定的标签从 `<releases>/download/<tag>/<asset>` 下载。网络故障保留已验签的缓存，缓存只记录元数据，离线安装还需本地包。宿主核验归档大小、摘要、清单签名和文件，在临时目录握手成功后切换。Linux 使用同一文件系统上的原子目录交换，失败时保留原版。已禁用插件升级后仍禁用，启用中的会话会重启。需要回到旧版时，保存工作并卸载后手动安装保留的可信旧包。
+The catalog allows up to 512 KiB and 256 entries and uses the [signed envelope](api.md#files-and-signatures). The payload contains `schema=1`, `tag`, and a `plugins` array. Each entry has `id`, `title`, `description`, `version`, `api`, `platform`, `asset` (filename), `size` (bytes), and `sha256`.
+
+Clients display compatible entries and use the pinned tag to fetch `<releases>/download/<tag>/<asset>`. Network errors preserve verified catalog metadata. Offline installation requires a local archive. The host verifies archive size and digest, manifest signature, and files, then checks the handshake in a staging directory. Linux swaps directories atomically on the same filesystem. Failures leave the previous installation intact.
+
+Disabled plugins stay disabled. Active sessions restart. To roll back, save work, uninstall the plugin, and manually install a retained trusted archive.

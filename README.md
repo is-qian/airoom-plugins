@@ -1,23 +1,39 @@
 # airoom-plugins
 
-这里维护 airoom 的独立插件、Rust SDK、React 面板和发布流水线。仓库可以单独克隆，也可以放在 airoom 的 `plugins/` 目录。构建只读取本仓库，使用自己的 Cargo 和 npm 锁文件。主程序可以在没有本仓库的情况下编译。
+**English** · [简体中文](README_zh.md)
 
-| 插件 | 后端 | 界面 | 额外条件 |
+Install serial tools, a project terminal, or a hardware design workspace in [airoom](https://github.com/is-qian/airoom). This repository contains the plugin processes, React panels, Rust SDK, and release workflow. Clone it on its own or under `plugins/` in an airoom checkout. Each repository builds independently.
+
+| Plugin | Backend | Panel | Host requirements |
 | --- | --- | --- | --- |
-| 串口工具 | [serial](serial/src/main.rs) | [SerialPanel](ui/src/components/SerialPanel.tsx) | 主机有设备访问权限 |
-| 终端 | [terminal](terminal/src/main.rs) | [ProjectTerminal](ui/src/components/ProjectTerminal.tsx) | 项目所在主机有可用 Shell |
-| 硬件设计 | [hardware](hardware/src/main.rs) | [HardwarePanel](ui/src/components/HardwarePanel.tsx) | KiCad 和 CAD 运行时另装 |
-| Hello 示例 | [examples/hello](examples/hello/src/main.rs) | [Hello](ui/src/Hello.tsx) | 开发示例，默认不发布 |
+| Serial tools | [serial](serial/src/main.rs) | [SerialPanel](ui/src/components/SerialPanel.tsx) | Access to the serial device |
+| Terminal | [terminal](terminal/src/main.rs) | [ProjectTerminal](ui/src/components/ProjectTerminal.tsx) | A shell on the project host |
+| Hardware design | [hardware](hardware/src/main.rs) | [HardwarePanel](ui/src/components/HardwarePanel.tsx) | Separate KiCad and CAD runtimes for advanced features |
+| Hello example | [examples/hello](examples/hello/src/main.rs) | [Hello](ui/src/Hello.tsx) | Development only, excluded from releases by default |
 
-## 用户安装
+## Install a plugin
 
-支持新版 airoom 扩展中心和 Linux x86_64 服务端。打开右侧 **扩展**，选择安装。也可以保留下载包原名，点击 **从插件包安装或升级**。只有经过受信任发布密钥签名的包才能安装。插件以当前账户权限运行，界面与宿主共享 React 环境。只安装信任的插件。
+On a Linux x86_64 server with a recent airoom host, open **Extensions** in the right sidebar and select **Install**. For offline installation or upgrades, download the signed archive from [Releases](https://github.com/is-qian/airoom-plugins/releases/latest), keep its filename, and select **Install or upgrade from archive…** in **Extensions**.
 
-主机按账户共享安装。升级或禁用前先保存终端和硬件草稿。升级保留原启用状态。卸载保留工程、员工和外部运行时。硬件运行时可单独执行 `bash scripts/install-hardware-linux.sh` 安装，详见[硬件配置](docs/hardware-audit_zh.md)、[原生编辑](docs/kicad-native_zh.md)和[器件库、工程导入与 BOM 编辑](docs/component-library_zh.md)。
+Plugins run with your account permissions and share React with the host. Install only plugins you trust. The host accepts packages signed by a trusted publisher. Projects under the same host account share the installation.
 
-## 独立构建
+Save terminal work and hardware drafts before upgrading or disabling a plugin. Upgrades preserve the enabled state. Uninstalling leaves projects, agents, and external runtimes in place. For hardware design, see [runtime setup](docs/hardware-audit.md#installation-and-verification) before running `bash scripts/install-hardware-linux.sh`.
 
-使用 Linux x86_64、当前 stable Rust、Node.js 22、npm、Python 3.11 以上、OpenSSL 3。Debian 和 Ubuntu 构建依赖包括 `build-essential pkg-config libudev-dev`。无需 airoom 源码、桌面组件或 KiCad。
+## Documentation
+
+| Guide | What you can do |
+| --- | --- |
+| [KiCad projects](docs/kicad-integration.md) | Start a design, inspect an existing board, or preview an enclosure |
+| [Native KiCad editing](docs/kicad-native.md) | Plan sheets, compare placement and routing candidates, and export manufacturing files |
+| [Components and datasheets](docs/component-library.md) | Import EasyEDA parts, check pins, edit a BOM, and annotate drawings |
+| [Hardware review](docs/hardware-audit.md) | Set up runtimes, check circuits, estimate power and voltage drop, and compare firmware pins |
+| [Engineering and mechanical design](docs/hardware-engineering.md) | Simulate circuits, model assemblies, and check motion, cables, mass, and clearances |
+| [Plugin API](docs/api.md) | Implement a process and panel, handle requests, and validate package contents |
+| [Releases and upgrades](docs/release.md) | Configure signing, publish a catalog, and test upgrades |
+
+## Build from source
+
+Use Linux x86_64, stable Rust, Node.js 22, npm, Python 3.11 or later, and OpenSSL 3. On Debian or Ubuntu, install `build-essential pkg-config libudev-dev`. The standard build uses this repository's Cargo and npm lockfiles and requires neither the airoom desktop stack nor KiCad.
 
 ```sh
 npm --prefix ui ci
@@ -27,14 +43,14 @@ bash scripts/build-plugins-linux.sh
 python3 scripts/check-packages.py
 ```
 
-- `target/dist/` 生成一个目录索引和每个插件各自的压缩包。未签名构建仅用于开发检查。
-- `target/plugin-catalog/<id>/` 保存解包后的文件。检查脚本核对文件摘要并以 JSON-RPC 对每个程序发送 hello。
-- 开发单个后端时可运行 `cargo build --locked -p airoom-plugin-serial`。界面构建使用 `npm --prefix ui run build`。
-- 硬件联调另需专用运行时和测试数据。参见[测试环境](docs/hardware-audit_zh.md)。
+- `target/dist/` contains a catalog and one archive per plugin. Unsigned builds are for development checks only.
+- `target/plugin-catalog/<id>/` holds the unpacked files. The package checker verifies file digests and sends a JSON-RPC `hello` to each executable.
+- To build one backend, run `cargo build --locked -p airoom-plugin-serial`. Build the panels with `npm --prefix ui run build`.
+- Hardware integration tests need [additional runtimes and fixtures](docs/hardware-audit.md#installation-and-verification).
 
-## 添加一个插件
+## Add a plugin
 
-在干净的工作区中执行以下命令。脚手架会创建后端、React 面板、Cargo 成员和目录条目，并更新锁文件。
+Start with a clean working tree. The scaffolder creates a backend and React panel, registers the Cargo workspace member and catalog entry, and updates the lockfile.
 
 ```sh
 python3 scripts/new-plugin.py meter 'Meter' 'Read a measurement'
@@ -46,12 +62,12 @@ bash scripts/build-plugins-linux.sh
 python3 scripts/check-packages.py
 ```
 
-第一条响应包含 `{"api":1,"id":"meter"}`，第二条包含 `{"message":"Hello, Meter"}`。修改 `meter/src/main.rs`、`ui/src/meter.tsx`、`meter/Cargo.toml` 和 [catalog.json](catalog.json)，给真实业务补上参数校验和测试。不要修改宿主的插件列表。通用插件通过导出 Panel 和实现 query 接入。
+Expect `{"api":1,"id":"meter"}` in the first result and `{"message":"Hello, Meter"}` in the second. Edit `meter/src/main.rs`, `ui/src/meter.tsx`, `meter/Cargo.toml`, and [catalog.json](catalog.json). Add input validation and tests. Export `Panel` and implement `query` without changing the host's plugin list.
 
-提交 PR 时附使用场景、所需系统权限、外部依赖、测试说明和截图。未审核插件无法获得正式签名。涉及员工工具、串口权限、设备操作、后台事件或修改工程时，须单独设计宿主授权接口。通用 query 只提供面板与对应进程之间的通信。
+Include the use case, required permissions, external dependencies, test results, and screenshots in your pull request. Official signing requires review. The generic `query` connects a panel to its own process. Agent tools, serial access, device operations, background events, and project edits need separate host authorization interfaces.
 
-[接口和包格式](docs/api.md) · [发布、签名和升级](docs/release.md) · [GitHub Actions](.github/workflows/plugins.yml) · [Rust SDK](sdk/src/lib.rs)
+[GitHub Actions](.github/workflows/plugins.yml) · [Rust SDK](sdk/src/lib.rs)
 
-## 来源
+## Attribution
 
-硬件插件内的编辑器与制造检查使用了 Backplane 代码。分发时保留 [KiCad 编辑器许可](crates/airoom-kedit/src/Backplane-LICENSE)和 [Gerber 许可](crates/airoom-gerber/src/upstream/LICENSE)。这两个副本的许可文本相同，硬件包附带 Backplane-LICENSE。外部运行时按各自许可单独分发。
+The hardware editor and manufacturing checks incorporate Backplane code. Retain the [KiCad editor license](crates/airoom-kedit/src/Backplane-LICENSE) and [Gerber license](crates/airoom-gerber/src/upstream/LICENSE) when distributing them. The texts are identical and the hardware package includes `Backplane-LICENSE`. External runtimes ship separately under their own licenses.

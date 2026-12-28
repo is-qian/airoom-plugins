@@ -1,8 +1,10 @@
 # API 1
 
-## 登记和版本
+**English** · [简体中文](api_zh.md) · [Documentation](../README.md#documentation)
 
-[catalog.json](../catalog.json) 是构建输入。每个 ID 对应一个同名目录，包名为 `airoom-plugin-<id>`，独立版本来自该目录 Cargo.toml 的 package.version。使用三段稳定版本号，代码、面板或依赖发生可交付变化时提高对应插件版本。扩展中心只升级到更高版本。
+## Registration and versions
+
+The build reads [catalog.json](../catalog.json). Keep each plugin in a directory named after its ID and use the package name `airoom-plugin-<id>`. The plugin version comes from `package.version` in that directory's `Cargo.toml`. Use a stable three-part version and increment it when shipping changes to the process, panel, or dependencies. Extensions only offers upgrades to higher versions.
 
 ```json
 {
@@ -14,21 +16,21 @@
 }
 ```
 
-ID 匹配 `[a-z][a-z0-9-]{0,47}`，禁止重复。保留 project、changes、extensions、constructor、prototype 和示例 hello。serial、terminal、hardware 使用已有专用接口。入口相对于 ui/src，外部贡献使用 Panel 导出。
+IDs must be unique and match `[a-z][a-z0-9-]{0,47}`. Reserved IDs include `project`, `changes`, `extensions`, `constructor`, `prototype`, and the `hello` example. The existing `serial`, `terminal`, and `hardware` plugins have dedicated APIs. Resolve `entry` relative to `ui/src` and export `Panel` for contributed plugins.
 
-## 进程接口
+## Process protocol
 
-程序在安装目录中启动，以标准输入输出传输 UTF-8 JSON-RPC 2.0，每行一个完整对象，发送后刷新。标准输出只允许协议消息。宿主不保证保留标准错误。安装和启用时会启动临时实例完成握手，避免启动时自动操作设备、写入工程或产生常驻子进程。收到 EOF 应及时释放资源并退出。
+The host starts the program in its installation directory. Read and write UTF-8 JSON-RPC 2.0 on stdin and stdout. Send one object per line and flush after each message. Reserve stdout for the protocol. The host may discard stderr. Installation and activation launch temporary instances for the handshake. Avoid device access, project writes, and persistent child processes on startup. Release resources and exit promptly on EOF.
 
-| 方法 | 参数 | 成功结果 | 使用范围 |
+| Method | Parameters | Success result | Caller |
 | --- | --- | --- | --- |
-| hello | null | 包含 api 和 id 的对象，必须完全匹配 | 全部插件，由 SDK 自动处理 |
-| query | 面板传入的 JSON 对象 | 可序列化的 JSON 值 | 普通自定义插件 |
-| query、agent | root、request，用户请求还带 room | 查询或提案结果 | hardware 专用，宿主判定工作树及授权 |
-| status、start、write、resize、close | workspace、cwd、cols、rows、data 的相应子集 | 状态或空结果 | terminal 专用 |
-| list、open、close、monitor、stop、status、cancel、write、logs、lines | 见[方法分派](../serial/src/main.rs) | 设备列表、会话状态、日志或空结果 | serial 专用 |
+| `hello` | `null` | Object with exactly matching `api` and `id` values | All plugins, handled by the SDK |
+| `query` | JSON object from the panel | Any serializable JSON value | Generic plugins |
+| `query`, `agent` | `root` and `request`, plus `room` for user requests | Query or proposal result | Hardware, with host worktree selection and authorization |
+| `status`, `start`, `write`, `resize`, `close` | Applicable subset of `workspace`, `cwd`, `cols`, `rows`, `data` | Status or empty result | Terminal |
+| `list`, `open`, `close`, `monitor`, `stop`, `status`, `cancel`, `write`, `logs`, `lines` | See [method dispatch](../serial/src/main.rs) | Device list, session status, logs, or empty result | Serial |
 
-请求、成功及失败响应示例
+Example requests, results, and an error response
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"hello","params":null}
@@ -38,11 +40,11 @@ ID 匹配 `[a-z][a-z0-9-]{0,47}`，禁止重复。保留 project、changes、ext
 {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Invalid input"}}
 ```
 
-每个宿主按插件串行调用。握手等待 5 秒，普通调用等待 20 秒，硬件等待 600 秒。进程响应单行上限 128 MiB，通用面板请求体上限 64 KiB。超时、进程退出或响应 ID 错误会结束实例，下一次请求可重新启动。宿主不会自动重放请求。涉及写操作时应自行实现幂等校验和异常恢复。
+Each host serializes calls per plugin. Timeouts are 5 seconds for handshakes, 20 seconds for ordinary calls, and 600 seconds for hardware calls. A response line can contain up to 128 MiB. Generic panel request bodies are limited to 64 KiB. A timeout, process exit, or mismatched response ID ends the instance. The next request may start a new one. The host never replays requests automatically. Implement recovery and idempotency checks for writes.
 
-event 通知只适用于串口和终端。允许的事件名和字段见 [SDK 类型](../sdk/src/models.rs)，其他事件会导致连接关闭。通用插件不接收工作树、房间、工具授权或密钥参数。进程隔离不提供操作系统沙箱。
+Only serial and terminal support `event` notifications. Use the names and fields in the [SDK types](../sdk/src/models.rs). Other events close the connection. Generic plugins receive no worktree, room, tool grants, or credentials as parameters. A separate process still runs with the host account's OS permissions.
 
-## React 面板
+## React panels
 
 ```ts
 type PanelProps = {
@@ -51,17 +53,26 @@ type PanelProps = {
 }
 ```
 
-面板以 ESM 加载，使用宿主共享的 React 和 JSX 运行时。导出具名函数 Panel，参考 [Hello.tsx](../ui/src/Hello.tsx)。query 始终发送给当前插件的 query 方法。捕获 Promise 异常并显示错误，卸载时清理计时器、资源和订阅。使用局部样式和完整 Tailwind 类名，构建器会从引用的源文件生成 panelStyles。避免修改全局样式、读取其他插件或依赖宿主内部对象。三个已有插件的专用适配代码仅用于兼容。
+The host loads the panel as an ES module and shares its React and JSX runtimes. Export a named `Panel` function as in [Hello.tsx](../ui/src/Hello.tsx). The `query` prop calls the current plugin's `query` method. Display rejected promises as errors and clean up timers, resources, and subscriptions on unmount.
 
-## 文件和签名
+Scope styles locally and use complete Tailwind class names. The builder generates `panelStyles` from referenced sources. Avoid global style changes, access to other plugins, and reliance on host internals. The three dedicated adapters exist for compatibility.
 
-每个归档按 `airoom-<id>-<version>-linux-x86_64.tar.gz` 命名，内部只有 `<id>/plugin.json`、`<id>/panel.js`、`<id>/airoom-plugin-<id>`。hardware 额外允许三个辅助程序、Backplane-LICENSE、skills.json、tool.json。禁止链接、重复文件、其他路径或额外文件。压缩包最多 24 MiB，解压流最多 128 MiB，单文件小于 64 MiB，清单最多 64 KiB。
+## Files and signatures
 
-清单签名覆盖 payload 字符串的原始 UTF-8 字节。Ed25519 签名编码为十六进制，外层 JSON 字段为 payload 和 signature。payload 解码后有 id、api、version、platform、title、description 和 sha256，其中 sha256 将各文件名映射到小写十六进制摘要。浏览器和桌面 UI 在加载面板前会再次核对签名与脚本摘要。
+Name each archive `airoom-<id>-<version>-linux-x86_64.tar.gz`. Include only `<id>/plugin.json`, `<id>/panel.js`, and `<id>/airoom-plugin-<id>`. Hardware also allows three helpers, `Backplane-LICENSE`, `skills.json`, and `tool.json`. The installer rejects links, duplicate entries, other paths, and extra files.
 
-## 验收
+| Item | Limit |
+| --- | --- |
+| Archive | 24 MiB |
+| Decompressed stream | 128 MiB |
+| Individual file | Less than 64 MiB |
+| Manifest | 64 KiB |
 
-1. 测试合法参数、缺字段、错误类型、超限和业务失败，失败响应保留原请求 ID。
-2. 独立测试握手、关闭和重新启动。不应在握手阶段产生持久副作用。
-3. 使用受信任的开发构建检查面板安装、禁用、重启、升级和卸载。确认工作区文件不受影响。
-4. 对调两个包、改动一个文件或破坏签名，宿主应该拒绝安装。升级失败时原版本仍可打开。
+The outer JSON contains `payload` and `signature`. Sign the exact UTF-8 bytes of the payload string and encode the Ed25519 signature as hex. The decoded payload contains `id`, `api`, `version`, `platform`, `title`, `description`, and `sha256`. The last field maps each filename to its lowercase hex digest. Browser and desktop clients verify the signature and script digest again before loading the panel.
+
+## Acceptance tests
+
+1. Test valid input, missing fields, wrong types, oversized requests, and application errors. Every error must preserve the request ID.
+2. Exercise handshake, shutdown, and restart independently. Check that the handshake leaves no persistent changes.
+3. On a trusted development build, install, disable, restart, upgrade, and remove the plugin. Verify that workspace files remain intact.
+4. Swap archives, change a file, or corrupt a signature. Installation must fail and the previous version must still open after a failed upgrade.

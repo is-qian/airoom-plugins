@@ -1,10 +1,14 @@
 # 硬件设计与验证
 
+[English](hardware-audit.md) · **简体中文** · [文档](../README_zh.md#文档)
+
 [器件资料、原厂手册与引脚核对](component-library_zh.md)
 
 [本轮实施计划、进度和验收](hardware-engineering_zh.md) · [基础使用及工程格式](kicad-integration_zh.md) · [员工交稿约定](../hardware/skills/hardware-design.md) · [结构参数](../hardware/skills/mechanical-design.md)
 
 普通聊天和右侧硬件面板共用 [Rust 硬件服务](../hardware/src/hardware/mod.rs)。工程定位依赖当前工作树与相对路径。版本为输入文件摘要。检查结果的 contextId 关联路径、房间、版本、工具版本、可用的批次版本、电源预算、I²C 与 MOSFET 输入摘要，调用方仍需核对项目、工作树和操作类型。保留原生 KiCad 文件交付、人工审核和新目录保存。没有新增 ZIP 扫描、面板员工管理和 BMAD 阶段。
+
+[安装与验证](#安装与验证) · [批次复核](#综合检查与批次复核) · [固件引脚](#stm32cubemx-引脚一致性) · [电源预算](#电源树与功耗预算) · [压降与载流](#pcb-供电压降与载流检查) · [板厂预设](#板厂预设)
 
 ## 快速验收
 

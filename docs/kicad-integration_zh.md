@@ -1,5 +1,7 @@
 # airoom 与 KiCad
 
+[English](kicad-integration.md) · **简体中文** · [文档](../README_zh.md#文档)
+
 [原生编辑和迁移](kicad-native_zh.md) · [硬件设计与验证](hardware-audit_zh.md) · [工程验收](hardware-engineering_zh.md)
 
 ## 从空项目开始
