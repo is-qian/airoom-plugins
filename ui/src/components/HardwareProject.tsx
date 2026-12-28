@@ -1,3 +1,4 @@
+import { FirmwareReview } from './FirmwareReview';
 import { PowerReview } from './PowerReview';
 import type { MosfetReport } from '../mosfetReview';
 import type { I2cReport } from '../i2cReview';
@@ -49,6 +50,8 @@ type Report = Partial<Omit<PartsReport, 'summary'>> & BatchAudit & {
   g431?: G431Screen[];
   usbC?: UsbPort[];
   mosfet?: MosfetReport;
+  firmwareRevision?: string;
+  firmware?: import('../boardOptimization').FirmwareReport;
   mosfetRevision?: string;
   i2c?: I2cReport;
   i2cRevision?: string;
@@ -543,12 +546,21 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     {!stale && action==='components' && view && 'rows' in view && view.summary && project &&
       <ComponentLibrary focus={focus} save={issues.save} key={path+project.revision+focus} report={view as PartsReport} {...{zh,path,query}} revision={project.revision}
         locate={r=>void locate(r,!!project.board)} insert={canInsert?line=>onInsert([path,project.revision,title,line].join(' · ')):undefined}/>}
+    {!stale && action==='review' && project && view && 'rows' in view && <FirmwareReview
+      key={path+project.revision+(view.firmwareRevision??'')} zh={zh} report={view.firmware} digest={view.firmwareRevision}
+      input={reviewInputs.current?.plan.firmware} locate={r=>void locate(r,!!project.board)}
+      submit={firmware=>{
+        const plan={...reviewInputs.current?.plan,firmware};
+        reviewInputs.current={key:powerKey(workspaceId,roomId,path,project.revision),plan};
+        void load(false,path,'review');
+      }}/>}
     {!stale && action!=='route' && action!=='components' && view && 'rows' in view && <Rows lang={lang} report={view}
       budget={action==='review' && project ? plan=>{
-        reviewInputs.current=plan ? {key:powerKey(workspaceId,roomId,path,project.revision),plan} : null;
+        const firmware=reviewInputs.current?.plan.firmware;
+        reviewInputs.current=plan || firmware ? {key:powerKey(workspaceId,roomId,path,project.revision),plan:{...plan,firmware}} : null;
         void load(false,path,'review');
       } : undefined} save={['review','erc','drc'].includes(action)?issues.save:undefined} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
-      row => onInsert([path, action==='review' ? project?.revision : project?.revision.slice(0,10), ...(view.batchRevision ? ['fab '+view.batchRevision] : []), ...(view.mosfetRevision ? ['mosfet '+view.mosfetRevision] : []), ...(view.i2cRevision ? ['i2c '+view.i2cRevision] : []), ...(view.powerRevision ? ['power '+view.powerRevision] : []), title, row].join(' · ')) : undefined} />}
+      row => onInsert([path, action==='review' ? project?.revision : project?.revision.slice(0,10), ...(view.batchRevision ? ['fab '+view.batchRevision] : []), ...(view.firmwareRevision ? ['CubeMX '+view.firmwareRevision] : []), ...(view.mosfetRevision ? ['mosfet '+view.mosfetRevision] : []), ...(view.i2cRevision ? ['i2c '+view.i2cRevision] : []), ...(view.powerRevision ? ['power '+view.powerRevision] : []), title, row].join(' · ')) : undefined} />}
     {!path && !busy && !view && <p className="text-slate-400">{scan?.projects.length ? t.hwSearchHint : t.hwHint}</p>}
   </div>;
 }

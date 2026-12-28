@@ -1,3 +1,4 @@
+mod firmware;
 mod g431;
 mod g431_clock;
 mod i2c;
@@ -115,6 +116,9 @@ impl Review {
             for key in ["gerbers", "drills", "batchRevision"] {
                 self.metadata.insert(key.into(), r[key].take());
             }
+        } else if name == "CubeMX" {
+            self.metadata
+                .insert("firmware".into(), r["firmware"].take());
         } else if name == "Power" {
             self.metadata.insert("power".into(), r["power"].take());
         } else if name == "I2C" {
@@ -231,11 +235,13 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
     }
     let power = plan.and_then(|v| v.get("power"));
     let bus = plan.and_then(|v| v.get("i2c"));
+    let fw = plan.and_then(|v| v.get("firmware"));
     let gates = plan.and_then(|v| v.get("mosfet"));
     for (key, inputs) in [
         ("powerRevision", power),
         ("i2cRevision", bus),
         ("mosfetRevision", gates),
+        ("firmwareRevision", fw),
     ] {
         if let Some(inputs) = inputs {
             report.metadata.insert(
@@ -252,6 +258,15 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
         let doc = roxmltree::Document::parse(net["xml"].as_str().ok_or_else(sexpr::bad)?)
             .map_err(|_| invalid("Invalid netlist"))?;
         let circuit = netlist::read(&doc)?;
+        if let Some(input) = fw {
+            report.record(
+                "CubeMX",
+                firmware::screen(&circuit, input).map(|mut r| {
+                    r["skippedLibraries"] = net["skippedLibraries"].clone();
+                    r
+                }),
+            );
+        }
         let supplies = power::audit_board(
             &circuit,
             power,
@@ -283,6 +298,9 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
     }
     .await;
     if let Err(e) = screen {
+        if fw.is_some() {
+            report.unavailable("CubeMX", "failed", &e.to_string());
+        }
         for name in ["G431", "USB-C", "Power", "I2C", "MOSFET"] {
             report.unavailable(
                 name,
@@ -359,6 +377,9 @@ pub fn identify(result: &mut Value, path: &str, room: Option<&str>, version: Opt
     }
     if let Some(id) = result.get("i2cRevision") {
         key.as_array_mut().unwrap().push(json!({"i2c":id}));
+    }
+    if let Some(id) = result.get("firmwareRevision") {
+        key.as_array_mut().unwrap().push(json!({"firmware":id}));
     }
     if let Some(id) = result.get("mosfetRevision") {
         key.as_array_mut().unwrap().push(json!({"mosfet":id}));

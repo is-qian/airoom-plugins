@@ -2,6 +2,7 @@ import type { I2cReport } from './i2cReview';
 import type { MosfetReport } from './mosfetReview';
 
 export type ReviewPlan = {
+  firmware?: import("./boardOptimization").FirmwareInput;
   power?: PowerPlan;
   i2c?: NonNullable<I2cReport['inputs']>;
   mosfet?: NonNullable<MosfetReport['inputs']>;

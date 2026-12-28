@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {addSearch,names} from '../src/boardOptimization.ts';
+import {firmwareInput,pinSnapshot,addSearch,names} from '../src/boardOptimization.ts';
+import {reviewReference} from '../src/designReview.ts';
+
+test('CubeMX snapshot keeps only device identity and pin signals or labels',()=>{
+  const text='\uFEFFMcu.CPN=STM32G431RBT6\r\nMcu.Package=LQFP64\r\nProjectManager.ProjectName=Demo\r\nPA2.Signal=USART2_TX\r\nPA2.GPIO_Label=TX485\r\nPA13 (JTMS-SWDIO).Signal=SYS_JTMS-SWDIO';
+  const fw=firmwareInput(' U1 ',text,'TX485 = USART2_TX\n/Bus/RX = USART2_RX',false);
+  assert.equal(fw.ioc.split('\n').length,5);
+  assert.ok(fw.ioc.includes('PA13 (JTMS-SWDIO).Signal'));
+  assert.equal(fw.ref,'U1');
+  assert.equal(fw.expected['/Bus/RX'],'USART2_RX');
+  assert.equal(pinSnapshot('PA2.Mode=Alternate\nPA2.GPIO_PuPd=GPIO_PULLUP'),'');
+  assert.equal(reviewReference(['CubeMX','error','ioc.signal','U1','14','PA2']),'U1');
+});
+
+test('duplicate net intent or missing .ioc signal cannot be submitted',()=>{
+  for(const map of ['A=TX\nA=RX','A=TX=RX','A=','B'])assert.throws(()=>firmwareInput('U1','PA2.Signal=USART2_TX',map,true));
+  assert.throws(()=>firmwareInput('U1','Mcu.Package=LQFP64','',false));
+});
 
 test('search keeps netlist, widths and all existing limits',()=>{
   const p={board:[{route:['/TX','/RX'],width:0.22,atomic:true}],constraints:{fixed:['U1'],minWidth:{'/TX':0.22}},expect:{'/TX':['U1.1']}};
