@@ -2,6 +2,7 @@ mod g431;
 mod g431_clock;
 mod i2c;
 mod limits;
+mod mosfet;
 mod netlist;
 mod power;
 mod tables;
@@ -118,6 +119,8 @@ impl Review {
             self.metadata.insert("power".into(), r["power"].take());
         } else if name == "I2C" {
             self.metadata.insert("i2c".into(), r["i2c"].take());
+        } else if name == "MOSFET" {
+            self.metadata.insert("mosfet".into(), r["mosfet"].take());
         } else if name == "USB-C" {
             self.metadata.insert("usbC".into(), r["ports"].take());
         } else if name == "G431" {
@@ -227,18 +230,19 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
         }
     }
     let power = plan.and_then(|v| v.get("power"));
-    if let Some(inputs) = power {
-        report.metadata.insert(
-            "powerRevision".into(),
-            json!(format!("{:x}", Sha256::digest(inputs.to_string()))),
-        );
-    }
     let bus = plan.and_then(|v| v.get("i2c"));
-    if let Some(inputs) = bus {
-        report.metadata.insert(
-            "i2cRevision".into(),
-            json!(format!("{:x}", Sha256::digest(inputs.to_string()))),
-        );
+    let gates = plan.and_then(|v| v.get("mosfet"));
+    for (key, inputs) in [
+        ("powerRevision", power),
+        ("i2cRevision", bus),
+        ("mosfetRevision", gates),
+    ] {
+        if let Some(inputs) = inputs {
+            report.metadata.insert(
+                key.into(),
+                json!(format!("{:x}", Sha256::digest(inputs.to_string()))),
+            );
+        }
     }
     let screen = async {
         if d.schematic.is_none() {
@@ -252,6 +256,7 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
         let empty = power::Voltages::new();
         let rails = supplies.as_ref().map_or(&empty, |s| &s.voltages);
         let lines = i2c::screen(&circuit, rails, bus);
+        let switches = mosfet::screen(&circuit, rails, gates);
         for (name, result) in [
             (
                 "G431",
@@ -260,6 +265,7 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
             ("USB-C", usb::screen(&circuit)),
             ("Power", supplies.map(|s| s.report)),
             ("I2C", lines),
+            ("MOSFET", switches),
         ] {
             report.record(
                 name,
@@ -273,7 +279,7 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
     }
     .await;
     if let Err(e) = screen {
-        for name in ["G431", "USB-C", "Power", "I2C"] {
+        for name in ["G431", "USB-C", "Power", "I2C", "MOSFET"] {
             report.unavailable(
                 name,
                 if d.schematic.is_none() {
@@ -349,6 +355,9 @@ pub fn identify(result: &mut Value, path: &str, room: Option<&str>, version: Opt
     }
     if let Some(id) = result.get("i2cRevision") {
         key.as_array_mut().unwrap().push(json!({"i2c":id}));
+    }
+    if let Some(id) = result.get("mosfetRevision") {
+        key.as_array_mut().unwrap().push(json!({"mosfet":id}));
     }
     result["contextId"] = json!(format!("{:x}", Sha256::digest(key.to_string())));
     result["path"] = json!(path);
