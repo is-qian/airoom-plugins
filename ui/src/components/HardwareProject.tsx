@@ -1,5 +1,6 @@
 import { PowerReview } from './PowerReview';
-import { powerKey, type PowerPlan, type PowerReport } from '../powerReview';
+import type { ReviewPlan, I2cReport } from '../i2cReview';
+import { powerKey, type PowerReport } from '../powerReview';
 import { SolidEditor } from './SolidEditor';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BomEditor, PartTools } from './PartTools';
@@ -46,6 +47,8 @@ type Report = Partial<Omit<PartsReport, 'summary'>> & BatchAudit & {
   summary?: PartsReport['summary'] | ReviewCounts;
   g431?: G431Screen[];
   usbC?: UsbPort[];
+  i2c?: I2cReport;
+  i2cRevision?: string;
   power?: PowerReport;
   powerRevision?: string;
   factory?:Factory;
@@ -69,7 +72,7 @@ type Action = 'components' | 'electrical' | 'route' | 'batch' | 'production' | '
 const button = 'inline-flex items-center justify-center gap-1 p-1.5 rounded border border-slate-700 hover:bg-slate-800 cursor-pointer';
 const select = 'min-w-0 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5';
 
-function Rows({ lang, report, insert, locate, save, budget }: { budget?:(plan?:PowerPlan)=>void; save?:SaveIssue; locate?:(ref:string)=>void; lang: Lang; report: Report; insert?: (row: string) => void }) {
+function Rows({ lang, report, insert, locate, save, budget }: { budget?:(plan?:ReviewPlan)=>void; save?:SaveIssue; locate?:(ref:string)=>void; lang: Lang; report: Report; insert?: (row: string) => void }) {
   const t = getT(lang);
   const zh=lang==='zh-CN';
   const status=(key:string)=>zh ? ({matched:'连接匹配',failed:'失败',skipped:'未执行',incomplete:'未完成',clear:'未发现问题',findings:'有待核对项'} as Record<string,string>)[key]??key : key;
@@ -91,7 +94,7 @@ function Rows({ lang, report, insert, locate, save, budget }: { budget?:(plan?:P
     {report.checks && counts && <>
       <ReviewSummary {...{zh, counts, source, severity, locate, insert}} findings={report.rows} ports={report.usbC} devices={report.g431} checks={report.checks}
         select={(src, level) => { setSource(src); setSeverity(level); setLimit(60); if (!src && !level) filter(''); }}/>
-      {budget && report.power && <PowerReview zh={zh} report={report.power} findings={report.rows} run={budget} locate={locate}/>}
+      {budget && (report.power || report.i2c) && <PowerReview i2c={report.i2c} zh={zh} report={report.power} findings={report.rows} run={budget} locate={locate}/>}
       <p className="text-slate-400">{report.revision?.slice(0,10)} · {report.checkedAt && new Date(report.checkedAt).toLocaleString(lang)} · {zh?'未完整执行':'Incomplete checks'} {counts.incomplete}</p>
       <p className="text-slate-400">{zh?'自动筛查。手册判断、人工批注、实物与装配验收需单独复核。':'Automated checks. Review datasheets, annotations, assembly and physical tests separately.'}</p>
     </>}
@@ -167,7 +170,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
   const [circuit,setCircuit]=useState('{"parts":[["V",1,0,5],["R",1,2,1000],["R",2,0,1000]],"sweep":[0.9,1,1.1]}');
   const [follow,setFollow]=useState(false);
   const [autoReview, setAutoReview]=useState(false);
-  const power = useRef<{key:string;plan:PowerPlan} | null>(null);
+  const reviewInputs = useRef<{key:string;plan:ReviewPlan} | null>(null);
   const previousReview=useRef<{key:string;report:Report} | null>(null);
   const [stale,outdated]=useState(false);
   const [scan, setScan] = useState<Scan>();
@@ -211,7 +214,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
         if (!matched) { tab = 'source'; page = undefined; }
       }
       if (refresh || path !== file || !info) {
-        if (file!==path) {factory="";setPreset("");power.current=null;}
+        if (file!==path) {factory="";setPreset("");reviewInputs.current=null;}
         choose(file);
         inspect(undefined);
         if (!file) return;
@@ -224,8 +227,8 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
       const idx = page ?? (tab === 'source' && info.schematic || tab === 'versions' && !info.board ? 1 : 0);
       selectPage(idx);
       if((tab==='simulate'||tab==='electrical') && !run) return;
-      const budget = tab==='review' && power.current?.key===powerKey(workspaceId,roomId,file,info.revision)
-        ? {power:power.current.plan} : undefined;
+      if (reviewInputs.current && reviewInputs.current.key!==powerKey(workspaceId,roomId,file,info.revision)) reviewInputs.current=null;
+      const budget = tab==='review' ? reviewInputs.current?.plan : undefined;
       const result = await query<Drawing | Report | { source: string; path: string }>({
         action: tab === 'enclosure' || tab === 'assembly' || tab === 'versions' ? 'source' : tab, path: file, revision: info.revision, index: idx,
         query: tab==='library'?search:tab==='schematic'?ref:'', plan: tab==='simulate'?JSON.parse(circuit):tab==='electrical'?JSON.parse(profile):tab==='production'?factoryPlan(factory):budget,
@@ -271,7 +274,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
     setPreset("");
     setAutoReview(false);
     previousReview.current=null;
-    power.current=null;
+    reviewInputs.current=null;
     const recent = messages.slice(-20).reverse().find(m => m.sender_kind === 'agent');
     const hint = recent && hardwareTargets(recent).find(item => item.file && !item.change);
     const requested = target?.file ?? hint?.file ?? '';
@@ -539,10 +542,10 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
         locate={r=>void locate(r,!!project.board)} insert={canInsert?line=>onInsert([path,project.revision,title,line].join(' · ')):undefined}/>}
     {!stale && action!=='route' && action!=='components' && view && 'rows' in view && <Rows lang={lang} report={view}
       budget={action==='review' && project ? plan=>{
-        power.current=plan ? {key:powerKey(workspaceId,roomId,path,project.revision),plan} : null;
+        reviewInputs.current=plan ? {key:powerKey(workspaceId,roomId,path,project.revision),plan} : null;
         void load(false,path,'review');
       } : undefined} save={['review','erc','drc'].includes(action)?issues.save:undefined} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
-      row => onInsert([path, action==='review' ? project?.revision : project?.revision.slice(0,10), ...(view.batchRevision ? ['fab '+view.batchRevision] : []), ...(view.powerRevision ? ['power '+view.powerRevision] : []), title, row].join(' · ')) : undefined} />}
+      row => onInsert([path, action==='review' ? project?.revision : project?.revision.slice(0,10), ...(view.batchRevision ? ['fab '+view.batchRevision] : []), ...(view.i2cRevision ? ['i2c '+view.i2cRevision] : []), ...(view.powerRevision ? ['power '+view.powerRevision] : []), title, row].join(' · ')) : undefined} />}
     {!path && !busy && !view && <p className="text-slate-400">{scan?.projects.length ? t.hwSearchHint : t.hwHint}</p>}
   </div>;
 }

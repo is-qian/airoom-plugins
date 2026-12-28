@@ -1,22 +1,25 @@
+import { I2cReview } from './I2cReview';
+import { i2cPlan, type ReviewPlan, type I2cReport } from '../i2cReview';
 import { useState } from 'react';
 import { label } from './ReviewSummary';
-import { powerFindings, powerPlan, type PowerPlan, type PowerReport, type Triple } from '../powerReview';
+import { powerFindings, powerPlan, type PowerReport, type Triple } from '../powerReview';
 
 type Props = {
   zh: boolean;
-  report: PowerReport;
+  report?: PowerReport;
+  i2c?: I2cReport;
   findings: string[][];
-  run: (plan?: PowerPlan) => void;
+  run: (plan?: ReviewPlan) => void;
   locate?: (ref: string) => void;
 };
 const input = 'w-full rounded bg-slate-950 text-slate-100 border border-slate-700 px-1 py-1 text-right font-mono min-w-0';
 const grid = 'grid grid-cols-[1.35fr_1fr_1fr_1fr] gap-1 items-center';
 const fmt = (v: number) => String(Number(v.toFixed(4)));
 
-export function PowerReview({zh, report, findings, run, locate}: Props) {
+export function PowerReview({zh, report, i2c, findings, run, locate}: Props) {
   const [error, fail] = useState('');
   const [dirty, edit] = useState(false);
-  const {inputs, rails, devices, sources} = report;
+  const {inputs, rails, devices, sources} = report ?? {inputs:null, rails:[], devices:[], sources:{}};
   const modes = zh ? ['待机','运行','峰值'] : ['Standby','Run','Peak'];
   const iq = new Set(rails.filter(r => r.upstream).map(r => r.drivers[0]));
   const header = (label: string) => <div className={grid+' text-slate-400 text-right'}>
@@ -26,8 +29,17 @@ export function PowerReview({zh, report, findings, run, locate}: Props) {
     <span className="text-left text-slate-300">{title}</span>
     {values.map((v,i) => <span key={i} className={'font-mono break-all '+(margin && v<0?'text-red-300':'text-teal-200')}>{fmt(v)}</span>)}
   </div>;
-  if (!rails.length) return null;
-  return <details open={!!inputs} className="rounded border border-slate-700 p-2 space-y-2">
+  const hasBus = !!i2c?.lines.length;
+  if (!rails.length && !hasBus) return null;
+  return <form className="space-y-2" onChange={()=>{edit(true);fail('');}} onSubmit={event=>{
+    event.preventDefault();
+    try {
+      const data = new FormData(event.currentTarget);
+      run({power: rails.length ? powerPlan(rails,data,zh) : undefined, i2c: i2cPlan(i2c?.lines??[],data,zh)});
+    } catch(e) { fail((e as Error).message); }
+  }}>
+    {hasBus && <I2cReview zh={zh} report={i2c} findings={findings} locate={locate}/>}
+    {!!rails.length && <details open={!!inputs} className="rounded border border-slate-700 p-2 space-y-2">
     <summary className="cursor-pointer text-teal-200">{zh?'电源树与功耗预算':'Power tree and budget'} · {rails.length} {zh?'条电源轨':'rails'}</summary>
     {powerFindings(findings).map(({severity,rule,refs,detail},i)=><p key={i}
       className={'break-words '+(severity==='error'?'text-red-300':'text-amber-200')}>
@@ -64,10 +76,6 @@ export function PowerReview({zh, report, findings, run, locate}: Props) {
       })}
     </details>
     <p className="text-slate-400">{zh?'仅统计原理图电源脚。请将接口、无源支路及其他负载合计填入「其他」。空行表示未知，无负载请填 0。公差留空按标称值。':'Schematic power pins only. Include ports, passive branches and other loads under Other. Blank rows are unknown. Enter 0 for no load. Blank tolerance uses nominal voltage.'}</p>
-    <form className="space-y-2" onChange={()=>{edit(true);fail('');}} onSubmit={event=>{
-      event.preventDefault();
-      try { run(powerPlan(rails,new FormData(event.currentTarget),zh)); } catch(e) { fail((e as Error).message); }
-    }}>
       {rails.map((r,i)=>{
         const saved = inputs?.[r.net];
         const field=(name:'volts'|'toleranceV'|'limitMa'|'headroomV',title:string)=><label className="min-w-0">{title}
@@ -90,13 +98,14 @@ export function PowerReview({zh, report, findings, run, locate}: Props) {
         </fieldset>;
       })}
       {iq.size>0 && <p className="text-slate-400">{zh?'IQ 只填稳压器自身电流。输出负载自动回算到输入端。各级功率不能相加，另查温升与降额。':'IQ is the regulator ground current only. Output loads propagate upstream. Do not add rail powers. Check thermal derating separately.'}</p>}
-      <p className="text-amber-200">{dirty ? (zh?'输入已改，上方仍是上次审查结果。':'Inputs changed. Results above are from the previous review.') :
+    </details>}
+    {hasBus && <p className="text-slate-400">{zh?'电源和 I²C 输入一起重算或清空。':'Recalculate or clear both power and I²C inputs together.'}</p>}
+    <p className="text-amber-200">{dirty ? (zh?'输入已改，上方仍是上次审查结果。':'Inputs changed. Results above are from the previous review.') :
         (zh?'输入仅保留在本次会话的当前设计版本。':'Inputs apply to this revision in this session only.')}</p>
       {error && <p role="alert" className="text-red-300">{error}</p>}
       <div className="flex gap-3">
         <button type="submit" className="cursor-pointer px-3 py-1.5 bg-teal-800 rounded">{zh?'重算并复查':'Recalculate and review'}</button>
         <button type="button" className="cursor-pointer text-slate-300" onClick={()=>run()}>{zh?'清空并复查':'Clear and review'}</button>
       </div>
-    </form>
-  </details>;
+  </form>;
 }
