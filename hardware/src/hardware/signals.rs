@@ -2,6 +2,7 @@ use super::*;
 use sexpr::Node;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod coupling;
 type Point = [f64; 2];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -9,6 +10,7 @@ pub(super) struct MatchGroup {
     nets: Vec<String>,
     max_delta_mm: Option<f64>,
     timing: Option<Timing>,
+    coupling: Option<coupling::Coupling>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -24,11 +26,13 @@ pub(super) struct ReturnPath {
     reference: String,
     planes: BTreeMap<String, String>,
     stitch_mm: Option<f64>,
+    corridor_mm: Option<f64>,
+    anchor_via: Option<Point>,
 }
 
 #[derive(Default)]
 struct Route<'a> {
-    lines: Vec<(&'a str, Point, Point)>,
+    lines: Vec<(&'a str, Point, Point, f64)>,
     vias: Vec<Point>,
     arcs: bool,
     pads: usize,
@@ -36,7 +40,7 @@ struct Route<'a> {
 impl Route<'_> {
     fn length(&self) -> Option<f64> {
         (!self.lines.is_empty() && !self.arcs)
-            .then(|| self.lines.iter().map(|(_, a, b)| distance(*a, *b)).sum())
+            .then(|| self.lines.iter().map(|(_, a, b, _)| distance(*a, *b)).sum())
     }
     fn delay(&self, t: &Timing) -> Option<f64> {
         if self.pads != 2 {
@@ -48,7 +52,7 @@ impl Route<'_> {
         } else {
             self.vias.len() as f64 * t.via_ps?
         };
-        for (layer, a, b) in &self.lines {
+        for (layer, a, b, _) in &self.lines {
             sum += distance(*a, *b) * t.ps_per_mm.get(*layer)?;
         }
         Some(sum)
@@ -56,6 +60,33 @@ impl Route<'_> {
 }
 fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+// KiCad joins hole contours with an exactly retraced edge that has no physical boundary.
+fn boundaries(area: &[Vec<Point>]) -> Vec<(Point, Point)> {
+    let mut edges = vec![];
+    for poly in area {
+        let mut counts = BTreeMap::new();
+        let key = |p: Point| p.map(|x| if x == 0. { 0 } else { x.to_bits() });
+        for (&p, &q) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+            if p == q {
+                continue;
+            }
+            let (mut a, mut b) = (key(p), key(q));
+            let reverse = b < a;
+            if reverse {
+                std::mem::swap(&mut a, &mut b)
+            }
+            let entry = counts.entry((a, b)).or_insert((0i32, p, q));
+            entry.0 += if reverse { -1 } else { 1 };
+        }
+        edges.extend(
+            counts
+                .into_values()
+                .filter_map(|(count, p, q)| (count != 0).then_some((p, q))),
+        );
+    }
+    edges
 }
 
 fn span(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
@@ -69,8 +100,33 @@ fn span(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     Some(hi - lo)
 }
 
+pub(super) fn polygon(poly: &Node) -> Result<Vec<Point>> {
+    let pts = poly.get("pts").ok_or_else(sexpr::bad)?;
+    if pts.children.len() < 3 {
+        return Err(sexpr::bad());
+    }
+    pts.children
+        .iter()
+        .map(|p| {
+            if p.tag() != "xy" {
+                return Err(sexpr::bad());
+            }
+            Ok([p.num(1)?, p.num(2)?])
+        })
+        .collect()
+}
+
+pub(super) fn contains(area: &[Vec<Point>], at: Point, budget: &mut usize) -> Result<bool> {
+    Ok(gap([at[0] - 0.001, at[1]], [at[0] + 0.001, at[1]], area, budget)?.is_none())
+}
+
 // Slice each filled polygon along the trace. Even/odd crossings retain interior cutouts.
-fn gap(a: Point, b: Point, polys: &[Vec<Point>], budget: &mut usize) -> Result<Option<Point>> {
+pub(super) fn gap(
+    a: Point,
+    b: Point,
+    polys: &[Vec<Point>],
+    budget: &mut usize,
+) -> Result<Option<Point>> {
     let len = distance(a, b);
     if len < 1e-6 {
         return Err(sexpr::bad());
@@ -160,24 +216,42 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
     for item in &pcb.children {
         let name = resolve(item.field("net"));
         match item.tag() {
-            "segment" => routes.entry(name).or_default().lines.push((
-                item.field("layer"),
-                item.xy("start")?,
-                item.xy("end")?,
-            )),
+            "segment" => {
+                let route = routes.entry(name).or_default();
+                let width = item
+                    .get("width")
+                    .map(|w| w.num(1))
+                    .transpose()?
+                    .unwrap_or_default();
+                let (mut a, mut b) = (item.xy("start")?, item.xy("end")?);
+                if a > b {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                route.lines.push((item.field("layer"), a, b, width));
+            }
             "via" => routes.entry(name).or_default().vias.push(item.xy("at")?),
             "arc" => routes.entry(name).or_default().arcs = true,
             _ => (),
         }
     }
+    // KiCad may reorder saved tracks when it regenerates UUIDs.
+    for route in routes.values_mut() {
+        route
+            .lines
+            .sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+        route
+            .vias
+            .sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+    }
+    let mut budget = 15_000_000usize;
     for g in groups {
         if g.nets.len() < 2
             || g.nets.iter().any(|x| !valid(x))
             || g.nets.iter().collect::<BTreeSet<_>>().len() != g.nets.len()
-            || (g.max_delta_mm.is_none() && g.timing.is_none())
+            || (g.max_delta_mm.is_none() && g.timing.is_none() && g.coupling.is_none())
         {
             return Err(invalid(
-                "Match groups require distinct nets and a length or timing limit",
+                "Match groups require distinct nets and a length, coupling or timing limit",
             ));
         }
         let mut members = vec![];
@@ -205,11 +279,16 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
             let route = routes.get(n.as_str());
             members.push(json!({"net":n,"mm":route.and_then(Route::length),"ps":g.timing.as_ref().and_then(|t|route?.delay(t)),"vias":route.map(|r|r.vias.len())}));
         }
+        let coupling = g
+            .coupling
+            .as_ref()
+            .map(|c| c.check(g, &routes, &mut budget, &mut out))
+            .transpose()?;
         out.rows.push(
-            json!({"members":members,"deltaMm":delta,"skewPs":skew,"timing":g.timing.is_some()}),
+            json!({"coupling":coupling,"members":members,"deltaMm":delta,"skewPs":skew,"timing":g.timing.is_some()}),
         )
     }
-    let mut budget = 15_000_000usize;
+
     let layers: Vec<_> = pcb
         .get("layers")
         .into_iter()
@@ -226,6 +305,9 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
             || rule.planes.iter().any(|(s, p)| {
                 s == p || !layers.contains(&s.as_str()) || !layers.contains(&p.as_str())
             })
+            || rule
+                .corridor_mm
+                .is_some_and(|v| !(0.001..=20.).contains(&v))
             || rule.stitch_mm.is_some_and(|v| !(0.0..=1000.).contains(&v))
         {
             return Err(invalid("Supply different signal/reference nets and a reference layer for each routed layer"));
@@ -237,6 +319,20 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
             out.limit("returnPath", net, None, 0.)?;
             continue;
         };
+        let mut ground = pcb
+            .all("via")
+            .filter(|v| resolve(v.field("net")) == rule.reference)
+            .filter(|v| {
+                v.get("layers").is_some_and(|l| {
+                    matches!((l.val(1), l.val(2)), ("F.Cu", "B.Cu") | ("B.Cu", "F.Cu"))
+                })
+            })
+            .map(|v| v.xy("at"))
+            .collect::<Result<Vec<_>>>()?;
+        let mut rejected = 0usize;
+        let anchor = rule
+            .anchor_via
+            .and_then(|p| ground.iter().copied().find(|&q| distance(p, q) < 1e-5));
         let mut fills = BTreeMap::<&str, Vec<Vec<Point>>>::new();
         for z in pcb
             .all("zone")
@@ -247,28 +343,46 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
                 if !rule.planes.values().any(|p| p == plane) {
                     continue;
                 }
-                let points = poly
-                    .get("pts")
-                    .ok_or_else(sexpr::bad)?
-                    .children
-                    .iter()
-                    .map(|p| {
-                        if p.tag() != "xy" {
-                            return Err(sexpr::bad());
-                        }
-                        Ok([p.num(1)?, p.num(2)?])
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if points.len() < 3 {
-                    return Err(sexpr::bad());
+                let points = polygon(poly)?;
+                if rule.anchor_via.is_some() {
+                    let connected = match anchor {
+                        Some(p) => contains(std::slice::from_ref(&points), p, &mut budget)?,
+                        None => false,
+                    };
+                    if !connected {
+                        rejected += 1;
+                        continue;
+                    }
                 }
                 fills.entry(plane).or_default().push(points)
+            }
+        }
+        if rule.anchor_via.is_some() {
+            out.limit("referenceAnchor", net, anchor.map(|_| 0.), 0.)?;
+            if rule.stitch_mm.is_some() {
+                let mut verified = vec![];
+                for p in ground {
+                    let mut ok = !fills.is_empty();
+                    for area in fills.values() {
+                        if !contains(area, p, &mut budget)? {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        verified.push(p);
+                    }
+                }
+                ground = verified;
             }
         }
         let mut gaps = 0;
         let mut first = Value::Null;
         let mut missing = BTreeSet::new();
-        for &(layer, a, b) in &route.lines {
+        let mut edges = BTreeMap::new();
+        let mut narrow = 0;
+        let mut first_narrow = None;
+        for &(layer, a, b, _) in &route.lines {
             let Some((plane, area)) = rule
                 .planes
                 .get(layer)
@@ -282,6 +396,19 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
                     first = json!({"layer":layer,"plane":plane,"at":at})
                 }
                 gaps += 1;
+            } else if let Some(width) = rule.corridor_mm {
+                let clearance = edges
+                    .entry(plane)
+                    .or_insert_with(|| boundaries(area))
+                    .iter()
+                    .map(|&(p, q)| routing::separation(a, b, p, q))
+                    .fold(f64::INFINITY, f64::min);
+                if clearance + 1e-6 < width / 2. {
+                    narrow += 1;
+                    first_narrow.get_or_insert(
+                        json!({"layer":layer,"from":a,"to":b,"clearanceMm":clearance}),
+                    );
+                }
             }
         }
         out.limit(
@@ -290,19 +417,17 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
             missing.is_empty().then_some(gaps as f64),
             0.,
         )?;
+        if rule.corridor_mm.is_some() {
+            out.limit(
+                "referenceCorridor",
+                net,
+                missing.is_empty().then_some((narrow + gaps) as f64),
+                0.,
+            )?;
+        }
         let mut far = 0;
         let mut via_at = None;
         if let Some(mm) = rule.stitch_mm {
-            let ground = pcb
-                .all("via")
-                .filter(|v| resolve(v.field("net")) == rule.reference)
-                .filter(|v| {
-                    v.get("layers").is_some_and(|l| {
-                        matches!((l.val(1), l.val(2)), ("F.Cu", "B.Cu") | ("B.Cu", "F.Cu"))
-                    })
-                })
-                .map(|v| v.xy("at"))
-                .collect::<Result<Vec<_>>>()?;
             for &p in &route.vias {
                 budget = budget
                     .checked_sub(ground.len())
@@ -315,7 +440,7 @@ pub(super) fn check(pcb: &Node, groups: &[MatchGroup], paths: &[ReturnPath]) -> 
             out.limit("missingStitch", net, Some(far as f64), 0.)?;
         }
         out.rows.push(json!({"net":net,"reference":rule.reference,"segments":route.lines.len(),"gaps":gaps,"firstGap":first,
-            "missingLayers":missing,"vias":route.vias.len(),"stitchMm":rule.stitch_mm,"missingStitch":far,"firstVia":via_at}))
+            "anchorVia":rule.anchor_via,"anchorFound":anchor.is_some(),"excludedFills":rejected,"narrow":narrow,"firstNarrow":first_narrow,"corridorMm":rule.corridor_mm,"missingLayers":missing,"vias":route.vias.len(),"stitchMm":rule.stitch_mm,"missingStitch":far,"firstVia":via_at}))
     }
     Ok(out)
 }
@@ -383,6 +508,12 @@ mod tests {
             [4., -0.1],
             [-1., -1.],
         ];
+        let edges = boundaries(std::slice::from_ref(&ring));
+        assert_eq!(edges.len(), 8);
+        assert!(edges.contains(&([4., -0.1], [4., 0.1])));
+        assert!(edges
+            .iter()
+            .all(|&(p, q)| routing::separation([0., -0.28], [1., -0.28], p, q) > 0.5));
         assert_eq!(gap(a, b, &[ring], &mut budget).unwrap(), Some([4., 0.]));
         assert!(gap(a, b, &slices, &mut 1).is_err());
     }
@@ -404,7 +535,27 @@ mod tests {
             )
             .unwrap()
         };
+        let anchored = |src: &str| {
+            let rule = serde_json::from_value(
+                json!({"net":"D","reference":"GND","planes":{"F.Cu":"In1.Cu"},"anchorVia":[4,1]}),
+            )
+            .unwrap();
+            check(&Node::parse(src).unwrap(), &[], &[rule]).unwrap()
+        };
+        assert!(anchored(text).issues.is_empty());
+        assert!(!anchored(&text.replace("at 4 1", "at 4 1.5"))
+            .issues
+            .is_empty());
+        let isolated = text.replace("(xy 6 2)(xy -1 2)", "(xy 6 0.4)(xy -1 0.4)");
+        assert_eq!(anchored(&isolated).rows[0]["excludedFills"], 1);
         assert!(run(text).issues.is_empty());
+        let rule = serde_json::from_value(
+            json!({"net":"D","reference":"GND","planes":{"F.Cu":"In1.Cu"},"corridorMm":2.2}),
+        )
+        .unwrap();
+        let r = check(&Node::parse(text).unwrap(), &[], &[rule]).unwrap();
+        assert_eq!(r.rows[0]["narrow"], 1);
+        assert_eq!(r.issues[0][0], "referenceCorridor");
         for s in [
             text.replace("F.Cu B.Cu", "F.Cu In1.Cu"),
             text.replace("at 4 1", "at 4 1.01"),

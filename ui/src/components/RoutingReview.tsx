@@ -71,6 +71,7 @@ export type Local = LocalMove | {parts:LocalMove[]; verified:boolean; savedMm:nu
 export type Signal =
   | {
       members: { net: string; mm: number | null; ps: number | null; vias: number | null }[];
+      coupling?:{net:string;coupledMm:number|null;uncoupledMm:number|null;first?:{at:Point;layer:string}}[];
       timing: boolean;
       deltaMm: number | null;
       skewPs: number | null;
@@ -81,6 +82,10 @@ export type Signal =
       gaps: number;
       segments: number;
       firstGap?: { at: Point; layer: string; plane: string };
+      anchorVia?:Point; anchorFound?:boolean; excludedFills?:number;
+      corridorMm?:number;
+      narrow?:number;
+      firstNarrow?:{layer:string;from:Point;to:Point;clearanceMm:number};
       missingLayers: string[];
       stitchMm: number | null;
       missingStitch: number;
@@ -225,9 +230,13 @@ export function RoutingReview({ zh, routing, pair, escape, tuning, local, signal
       <strong>{t('信号约束复核', 'Signal constraints')}</strong>
       {signals.map((s, i) => 'members' in s ? <div key={i}>
         <p className="text-teal-200">ΔL {fmt(s.deltaMm)} mm {s.timing && <>· Δt ≈ {fmt(s.skewPs)} ps</>}</p>
+        {s.coupling?.map(c=><p key={c.net}>{c.net} · {t('平行耦合','Parallel')} {fmt(c.coupledMm)} mm · {t('未耦合','Uncoupled')} {fmt(c.uncoupledMm)} mm {c.first && <>· {c.first.layer} {point(c.first.at)}</>}</p>)}
         {s.members.map(m => <p key={m.net}>{m.net} · {fmt(m.mm)} mm {s.timing && <>· ≈ {fmt(m.ps)} ps</>}</p>)}
       </div> : <div key={i}>
         <p>{s.net} → {s.reference} · {t('有缺口线段', 'Segments with gaps')} {s.gaps}/{s.segments}</p>
+        {s.anchorVia && <p>{t('回流锚点','Return anchor')} {point(s.anchorVia)} · {s.anchorFound?'✓':'?'} · {t('排除铜区','Excluded fills')} {s.excludedFills}</p>}
+        {s.corridorMm!=null && <p>{t('参考带宽度','Reference corridor')} {s.corridorMm} mm · {t('过窄线段','Narrow segments')} {s.narrow}
+          {s.firstNarrow && <> · {s.firstNarrow.layer} {point(s.firstNarrow.from)} → {point(s.firstNarrow.to)} · {fmt(s.firstNarrow.clearanceMm)} mm</>}</p>}
         {!!s.missingLayers.length && <p>{t('未指定参考层或缺少填充', 'Missing mapping or fill')} · {s.missingLayers.join(', ')}</p>}
         {s.firstGap && <p>{s.firstGap.layer} → {s.firstGap.plane} · {point(s.firstGap.at)}</p>}
         {s.stitchMm != null && <p>{s.stitchMm} mm {t('内缺少回流通孔', 'radius, missing return vias')} · {s.missingStitch} {s.firstVia && point(s.firstVia)}</p>}

@@ -317,8 +317,10 @@ pub(super) async fn run(
         let mut help = execute(dir, "", plan).await?;
         if plan["describe"] == "constraints" {
             help["constraints"]["matchGroups"] = example(3)?["constraints"]["matchGroups"].clone();
-            help["constraints"]["returnPaths"] = json!([{"net":"/CLK","reference":"GND","planes":{"F.Cu":"In1.Cu","B.Cu":"In2.Cu"},"stitchMm":2.0}]);
-            help["signalScope"]=json!("Illustrative values only. Two-pad net delay totals need user psPerMm for all layers and viaPs when vias are present. Return paths check saved fill under segment centrelines and nearby through vias. No field solver.");
+            help["constraints"]["matchGroups"][0]["coupling"] =
+                json!({"gapMm":0.25,"toleranceMm":0.02,"maxUncoupledMm":3});
+            help["constraints"]["returnPaths"] = json!([{"net":"/CLK","reference":"GND","planes":{"F.Cu":"In1.Cu","B.Cu":"In2.Cu"},"stitchMm":2.0,"corridorMm":0.5}]);
+            help["signalScope"]=json!("Illustrative values only. Two-pad net delay totals need user psPerMm for all layers and viaPs when vias are present. Coupling measures parallel edge spacing on the same layer. Return paths use saved fill, optional full corridor width and nearby through vias. Optional anchorVia:[x,y] requires saved fill directly containing that reference through via. No field solver.");
         }
         if plan["describe"] == true {
             help["routePair"] = example(3)?["routePair"].clone();
