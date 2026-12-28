@@ -188,7 +188,7 @@ def simulate(doc, plan):
         or parts[plan["pulse"] - 1][0] != "V"
     ):
         raise ValueError()
-    rows, waves, candidates = [], [], []
+    rows, waves, candidates, dc = [], [], [], []
     samples = plan.get("sweep", [1])
     if not isinstance(samples, list) or not 1 <= len(samples) <= (
         3 if tran is not None else 16
@@ -261,6 +261,8 @@ def simulate(doc, plan):
                 value = data[signal]
                 if not math.isfinite(value):
                     raise ValueError()
+                if request.get("verifyDc"):
+                    dc.append(value)
                 rows.append([label(signal), f"{value:.8g}", f"×{factor}"])
                 if target is not None and label(signal).lower() == target[0].lower():
                     candidates.append((abs(value - number(target[1])), factor, value))
@@ -280,6 +282,7 @@ def simulate(doc, plan):
     return {
         "rows": rows,
         "ngspice": result.ngspice_version,
+        **({"dc": dc} if dc else {}),
         "waves": waves,
         "ports": ports,
         "scope": "schematic connectivity, supplied device models"

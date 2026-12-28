@@ -5,6 +5,10 @@ pub(super) fn available() -> bool {
 }
 
 pub(super) async fn run(d: &Design, req: &Request) -> Result<Value> {
+    execute(d, req, false).await
+}
+
+pub(super) async fn execute(d: &Design, req: &Request, verify_dc: bool) -> Result<Value> {
     let python = cli::runtime("ipc-v1/bin/python")
         .ok_or_else(|| invalid("IPC Python environment missing"))?;
     let runtime = cli::runtime("bp-17.3").ok_or_else(|| invalid("Backplane KiCad missing"))?;
@@ -20,6 +24,9 @@ pub(super) async fn run(d: &Design, req: &Request) -> Result<Value> {
         .ok_or_else(|| invalid("Missing IPC input"))?;
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
+    if verify_dc {
+        parameters["verifyDc"] = json!(true);
+    }
     if parameters.to_string().len() > 16384 {
         return Err(invalid("IPC request exceeds 16 KiB"));
     }

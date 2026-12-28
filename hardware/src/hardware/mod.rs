@@ -356,7 +356,7 @@ pub async fn scoped_query(
                 .map_err(|_| invalid("Electrical analysis failed"))??
         }
         Action::Production => dfm::run(&design, req.plan.as_ref())?,
-        Action::Review => review::run(&design, &root, req.plan.as_ref()).await?,
+        Action::Review => review::run(&design, &root, &req.path, req.plan.as_ref()).await?,
         Action::Ipc | Action::Simulate => ipc::run(&design, &req).await?,
         Action::Batch => fabrication::run(&design, Some(&root)).await?,
         Action::Fabrication => fabrication::run(&design, None).await?,

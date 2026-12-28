@@ -735,6 +735,32 @@ async fn linear_simulation() {
     let mut params = json!({"models":{"R1":["R",["1","2"],1000],"R2":["R",["1","2"],1000]},"ground":"GND","sources":[["V","/VIN","GND",5]],"target":["/LED_A",2.5],"vary":1,"sweep":[0.5,1,2]});
     let r = run(params.clone()).await.unwrap();
     assert_eq!(r["rows"][0][3], "2.5 V");
+    params.as_object_mut().unwrap().remove("target");
+    let report = query(
+        root,
+        request(json!({"action":"review","path":r["path"],"plan":{
+            "simulation":{"plan":params,"net":"/LED_A","minV":2.4,"maxV":2.6}
+        }})),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        report["simulation"]["result"]["dc"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row[0] == "Simulation" && row[1] == "error")
+            .count(),
+        2
+    );
     params["models"].as_object_mut().unwrap().remove("R2");
     assert!(run(params).await.is_err());
     let r = run(
@@ -1840,6 +1866,15 @@ async fn solid_pcba_gap_overlap_coverage_and_revision() {
         {"op":"new","kind":"box","at":[0,0,0],"size":[4,4,3]}]}]}});
     let free = run(req.clone()).await.unwrap();
     assert_eq!(free["coverage"]["included"], 2);
+    let checked = run(json!({"action":"review","path":path,"plan":{"assembly":req["plan"]}}))
+        .await
+        .unwrap();
+    assert_eq!(checked["assembly"]["status"], "clear");
+    assert!(checked["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c[0] == "Assembly" && c[1] == "screened"));
     assert!(free["fixedMeshes"][0]["mesh"].as_str().unwrap().len() > 100);
     let mut shell = req.clone();
     shell["plan"]["enclosure"] = run(json!({"action":"mechanical","path":path}))

@@ -1,3 +1,4 @@
+mod engineering;
 mod firmware;
 mod g431;
 mod g431_clock;
@@ -221,7 +222,7 @@ pub(super) fn supply_limits(mpn: &str) -> Value {
     json!(limits::lookup(mpn))
 }
 
-pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value> {
+pub async fn run(d: &Design, root: &Path, path: &str, plan: Option<&Value>) -> Result<Value> {
     let mut report = Review::default();
     for (name, action, available) in [
         ("ERC", Action::Erc, d.schematic.is_some()),
@@ -364,6 +365,9 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
             }
         }
     }
+    if let Some(plan) = plan {
+        engineering::verify(&mut report, root, path, d, plan).await;
+    }
     Ok(report.finish(d))
 }
 
@@ -383,6 +387,11 @@ pub fn identify(result: &mut Value, path: &str, room: Option<&str>, version: Opt
     }
     if let Some(id) = result.get("mosfetRevision") {
         key.as_array_mut().unwrap().push(json!({"mosfet":id}));
+    }
+    for name in ["simulationRevision", "assemblyRevision"] {
+        if let Some(id) = result.get(name) {
+            key.as_array_mut().unwrap().push(json!({(name):id}));
+        }
     }
     result["contextId"] = json!(format!("{:x}", Sha256::digest(key.to_string())));
     result["path"] = json!(path);
