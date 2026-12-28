@@ -1,6 +1,5 @@
 use super::{
-    g431::capacitance_nf,
-    netlist::{Circuit, Part},
+    netlist::{capacitance_nf, Circuit, Part},
     *,
 };
 use std::sync::LazyLock;

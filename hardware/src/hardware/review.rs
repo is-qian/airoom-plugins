@@ -1,5 +1,6 @@
 mod g431;
 mod g431_clock;
+mod i2c;
 mod limits;
 mod netlist;
 mod power;
@@ -115,6 +116,8 @@ impl Review {
             }
         } else if name == "Power" {
             self.metadata.insert("power".into(), r["power"].take());
+        } else if name == "I2C" {
+            self.metadata.insert("i2c".into(), r["i2c"].take());
         } else if name == "USB-C" {
             self.metadata.insert("usbC".into(), r["ports"].take());
         } else if name == "G431" {
@@ -230,6 +233,13 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
             json!(format!("{:x}", Sha256::digest(inputs.to_string()))),
         );
     }
+    let bus = plan.and_then(|v| v.get("i2c"));
+    if let Some(inputs) = bus {
+        report.metadata.insert(
+            "i2cRevision".into(),
+            json!(format!("{:x}", Sha256::digest(inputs.to_string()))),
+        );
+    }
     let screen = async {
         if d.schematic.is_none() {
             return Err(invalid("Missing schematic"));
@@ -238,13 +248,18 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
         let doc = roxmltree::Document::parse(net["xml"].as_str().ok_or_else(sexpr::bad)?)
             .map_err(|_| invalid("Invalid netlist"))?;
         let circuit = netlist::read(&doc)?;
+        let supplies = power::audit(&circuit, power);
+        let empty = power::Voltages::new();
+        let rails = supplies.as_ref().map_or(&empty, |s| &s.voltages);
+        let lines = i2c::screen(&circuit, rails, bus);
         for (name, result) in [
             (
                 "G431",
                 g431::screen(&circuit, d.board.as_ref().map(|p| d.files[p].as_str())),
             ),
             ("USB-C", usb::screen(&circuit)),
-            ("Power", power::audit(&circuit, power)),
+            ("Power", supplies.map(|s| s.report)),
+            ("I2C", lines),
         ] {
             report.record(
                 name,
@@ -258,7 +273,7 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
     }
     .await;
     if let Err(e) = screen {
-        for name in ["G431", "USB-C", "Power"] {
+        for name in ["G431", "USB-C", "Power", "I2C"] {
             report.unavailable(
                 name,
                 if d.schematic.is_none() {
@@ -331,6 +346,9 @@ pub fn identify(result: &mut Value, path: &str, room: Option<&str>, version: Opt
     }
     if let Some(id) = result.get("powerRevision") {
         key.as_array_mut().unwrap().push(id.clone());
+    }
+    if let Some(id) = result.get("i2cRevision") {
+        key.as_array_mut().unwrap().push(json!({"i2c":id}));
     }
     result["contextId"] = json!(format!("{:x}", Sha256::digest(key.to_string())));
     result["path"] = json!(path);

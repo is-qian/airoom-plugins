@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Part<'a> {
     pub(super) mpn: &'a str,
     pub(super) footprint: &'a str,
+    pub(super) functions: BTreeMap<&'a str, &'a str>,
     pub(super) power: BTreeMap<&'a str, (&'a str, &'a str)>,
     pub(super) value: &'a str,
     pub(super) kind: &'a str,
@@ -114,6 +115,12 @@ pub(super) fn read<'a>(doc: &'a roxmltree::Document<'_>) -> Result<Circuit<'a>> 
                 return Err(bad());
             }
             let role = pin.attribute("pintype").unwrap_or("");
+            if let Some(label) = pin
+                .attribute("pinfunction")
+                .filter(|_| !role.contains("no_connect"))
+            {
+                part.functions.insert(number, label);
+            }
             if matches!(role, "power_in" | "power_out") {
                 part.power
                     .insert(number, (role, pin.attribute("pinfunction").unwrap_or("")));
@@ -142,4 +149,36 @@ pub(super) fn read<'a>(doc: &'a roxmltree::Document<'_>) -> Result<Circuit<'a>> 
         populated,
         grounded,
     })
+}
+
+pub(super) fn ohms(value: &str) -> Option<f64> {
+    use std::sync::LazyLock;
+    static RESISTOR: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^([0-9]+)(?:\.([0-9]+))?\s*([kKRr]?)([0-9]*)\s*(?:Ω|[oO]hm[sS]?)?$")
+            .unwrap()
+    });
+    let m = RESISTOR.captures(value.trim())?;
+    if !m[4].is_empty() && (m.get(2).is_some() || m[3].is_empty()) {
+        return None;
+    }
+    let fraction = m.get(2).map_or(&m[4], |f| f.as_str());
+    let scale = if matches!(&m[3], "k" | "K") {
+        1000.
+    } else {
+        1.
+    };
+    let n = format!("{}.{fraction}", &m[1]).parse::<f64>().ok()? * scale;
+    n.is_finite().then_some(n)
+}
+
+pub(super) fn capacitance_nf(value: &str) -> Option<f64> {
+    let value = value.trim().trim_end_matches(['F', 'f']).trim_end();
+    let (n, factor) = match value.chars().next_back()? {
+        'p' | 'P' => (value.strip_suffix(['p', 'P'])?, 0.001),
+        'n' | 'N' => (value.strip_suffix(['n', 'N'])?, 1.),
+        'u' | 'U' | 'µ' | 'μ' => (value.strip_suffix(['u', 'U', 'µ', 'μ'])?, 1000.),
+        _ => return None,
+    };
+    let n = n.trim_end().parse::<f64>().ok()? * factor;
+    (n.is_finite() && n > 0.).then_some(n)
 }

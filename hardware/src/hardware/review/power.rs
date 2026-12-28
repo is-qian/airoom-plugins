@@ -86,7 +86,14 @@ fn voltage(rail: &Rail) -> Option<(f64, f64)> {
     Some((v - rail.input.tolerance_v, v + rail.input.tolerance_v))
 }
 
-pub(super) fn audit(circuit: &Circuit, plan: Option<&Value>) -> Result<Value> {
+pub(super) type Voltages<'a> = BTreeMap<&'a str, Option<[f64; 2]>>;
+
+pub(super) struct Audit<'a> {
+    pub(super) report: Value,
+    pub(super) voltages: Voltages<'a>,
+}
+
+pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<Audit<'a>> {
     let mut rails = BTreeMap::<&str, Rail>::new();
     let mut rows = vec![];
     let mut sources = BTreeMap::new();
@@ -342,7 +349,9 @@ pub(super) fn audit(circuit: &Circuit, plan: Option<&Value>) -> Result<Value> {
         parent.complete &= complete;
     }
     let mut results = vec![];
+    let mut voltages = BTreeMap::new();
     for (net, rail) in rails {
+        voltages.insert(net, voltage(&rail).map(|(lo, hi)| [lo, hi]));
         let driver = rail.drivers.first().copied().unwrap_or("");
         let limit = rail
             .input
@@ -382,9 +391,10 @@ pub(super) fn audit(circuit: &Circuit, plan: Option<&Value>) -> Result<Value> {
     } else {
         "screened"
     };
-    Ok(
-        json!({"rows":rows,"status":status,"power":{"rails":results,"devices":devices,"sources":sources,"modes":MODES,"inputs":plan}}),
-    )
+    Ok(Audit {
+        voltages,
+        report: json!({"rows":rows,"status":status,"power":{"rails":results,"devices":devices,"sources":sources,"modes":MODES,"inputs":plan}}),
+    })
 }
 
 #[cfg(test)]
@@ -407,7 +417,7 @@ mod tests {
     }
     fn run(xml: &str, p: &Value) -> Result<Value> {
         let doc = roxmltree::Document::parse(xml).unwrap();
-        audit(&netlist::read(&doc)?, Some(p))
+        audit(&netlist::read(&doc)?, Some(p)).map(|a| a.report)
     }
     fn has(r: &Value, rule: &str) -> bool {
         r["rows"].as_array().unwrap().iter().any(|v| v[1] == rule)

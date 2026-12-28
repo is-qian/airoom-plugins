@@ -1,26 +1,9 @@
-use super::{netlist::Circuit, *};
-use std::sync::LazyLock;
+use super::{
+    netlist::{ohms, Circuit},
+    *,
+};
 
 const SOURCE: &str = "ST AN5225 · passive sink · 5.1 kΩ nominal";
-
-fn ohms(value: &str) -> Option<f64> {
-    static RESISTOR: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^([0-9]+)(?:\.([0-9]+))?\s*([kKRr]?)([0-9]*)\s*(?:Ω|[oO]hm[sS]?)?$")
-            .unwrap()
-    });
-    let m = RESISTOR.captures(value.trim())?;
-    if !m[4].is_empty() && (m.get(2).is_some() || m[3].is_empty()) {
-        return None;
-    }
-    let fraction = m.get(2).map_or(&m[4], |f| f.as_str());
-    let scale = if matches!(&m[3], "k" | "K") {
-        1000.
-    } else {
-        1.
-    };
-    let n = format!("{}.{fraction}", &m[1]).parse::<f64>().ok()? * scale;
-    n.is_finite().then_some(n)
-}
 
 pub(super) fn screen(c: &Circuit) -> Result<Value> {
     let mut ports = vec![];

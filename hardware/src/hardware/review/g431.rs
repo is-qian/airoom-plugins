@@ -5,19 +5,7 @@ const SOURCE: &str = "ST DS12589 Rev 6";
 const VDD: [&str; 4] = ["16", "32", "48", "64"];
 const VSS: [&str; 4] = ["15", "31", "47", "63"];
 
-use super::netlist::{Circuit, Part};
-
-pub(super) fn capacitance_nf(value: &str) -> Option<f64> {
-    let value = value.trim().trim_end_matches(['F', 'f']).trim_end();
-    let (n, factor) = match value.chars().next_back()? {
-        'p' | 'P' => (value.strip_suffix(['p', 'P'])?, 0.001),
-        'n' | 'N' => (value.strip_suffix(['n', 'N'])?, 1.),
-        'u' | 'U' | 'µ' | 'μ' => (value.strip_suffix(['u', 'U', 'µ', 'μ'])?, 1000.),
-        _ => return None,
-    };
-    let n = n.trim_end().parse::<f64>().ok()? * factor;
-    (n.is_finite() && n > 0.).then_some(n)
-}
+use super::netlist::{capacitance_nf, Circuit, Part};
 
 fn model(s: &str) -> bool {
     let Some(s) = s.strip_prefix("STM32G431R") else {
