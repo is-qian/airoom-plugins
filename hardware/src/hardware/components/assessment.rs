@@ -41,6 +41,7 @@ pub(in crate::hardware) async fn run(
             },
         },
     };
+    report["supplyLimits"] = review::supply_limits(report["mpn"].as_str().unwrap_or(""));
     report["pdf"] = source.map(|s| s.describe()).unwrap_or(Value::Null);
     report["pdfStatus"] = json!(status);
     report["excerpts"] = json!(excerpts);

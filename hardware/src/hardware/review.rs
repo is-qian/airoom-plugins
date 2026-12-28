@@ -1,4 +1,7 @@
 mod g431;
+mod limits;
+mod netlist;
+mod power;
 use super::*;
 use sha2::{Digest, Sha256};
 
@@ -106,6 +109,8 @@ impl Review {
             for key in ["gerbers", "drills", "batchRevision"] {
                 self.metadata.insert(key.into(), r[key].take());
             }
+        } else if name == "Power" {
+            self.metadata.insert("power".into(), r["power"].take());
         } else if name == "G431" {
             self.metadata.insert("g431".into(), r["devices"].take());
         }
@@ -196,7 +201,11 @@ impl Review {
     }
 }
 
-pub async fn run(d: &Design, root: &Path) -> Result<Value> {
+pub(super) fn supply_limits(mpn: &str) -> Value {
+    json!(limits::lookup(mpn))
+}
+
+pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value> {
     let mut report = Review::default();
     for (name, action, available) in [
         ("ERC", Action::Erc, d.schematic.is_some()),
@@ -208,18 +217,51 @@ pub async fn run(d: &Design, root: &Path) -> Result<Value> {
             report.unavailable(name, "skipped", "Missing input")
         }
     }
-    if d.schematic.is_some() {
-        let result = cli::run(d, Action::Components, 0).await.and_then(|net| {
-            let mut r = g431::audit(
-                net["xml"].as_str().ok_or_else(sexpr::bad)?,
-                d.board.as_ref().map(|p| d.files[p].as_str()),
-            )?;
-            r["skippedLibraries"] = net["skippedLibraries"].clone();
-            Ok(r)
-        });
-        report.record("G431", result);
-    } else {
-        report.unavailable("G431", "skipped", "Missing schematic")
+    let power = plan.and_then(|v| v.get("power"));
+    if let Some(inputs) = power {
+        report.metadata.insert(
+            "powerRevision".into(),
+            json!(format!("{:x}", Sha256::digest(inputs.to_string()))),
+        );
+    }
+    let screen = async {
+        if d.schematic.is_none() {
+            return Err(invalid("Missing schematic"));
+        }
+        let net = cli::run(d, Action::Components, 0).await?;
+        let doc = roxmltree::Document::parse(net["xml"].as_str().ok_or_else(sexpr::bad)?)
+            .map_err(|_| invalid("Invalid netlist"))?;
+        let circuit = netlist::read(&doc)?;
+        for (name, result) in [
+            (
+                "G431",
+                g431::screen(&circuit, d.board.as_ref().map(|p| d.files[p].as_str())),
+            ),
+            ("Power", power::audit(&circuit, power)),
+        ] {
+            report.record(
+                name,
+                result.map(|mut r| {
+                    r["skippedLibraries"] = net["skippedLibraries"].clone();
+                    r
+                }),
+            );
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = screen {
+        for name in ["G431", "Power"] {
+            report.unavailable(
+                name,
+                if d.schematic.is_none() {
+                    "skipped"
+                } else {
+                    "failed"
+                },
+                &e.to_string(),
+            );
+        }
     }
     report.production(d);
     report.evidence(d);
@@ -278,6 +320,9 @@ pub async fn run(d: &Design, root: &Path) -> Result<Value> {
 pub fn identify(result: &mut Value, path: &str, room: Option<&str>, version: Option<String>) {
     let mut key = json!([path, room, result["revision"], version]);
     if let Some(id) = result.get("batchRevision") {
+        key.as_array_mut().unwrap().push(id.clone());
+    }
+    if let Some(id) = result.get("powerRevision") {
         key.as_array_mut().unwrap().push(id.clone());
     }
     result["contextId"] = json!(format!("{:x}", Sha256::digest(key.to_string())));

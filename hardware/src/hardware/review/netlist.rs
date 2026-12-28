@@ -1,0 +1,135 @@
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default)]
+pub(super) struct Part<'a> {
+    pub(super) mpn: &'a str,
+    pub(super) footprint: &'a str,
+    pub(super) power: BTreeMap<&'a str, (&'a str, &'a str)>,
+    pub(super) value: &'a str,
+    pub(super) kind: &'a str,
+    pub(super) pins: BTreeMap<&'a str, &'a str>,
+    pub(super) fitted: bool,
+}
+
+impl<'a> Part<'a> {
+    pub(super) fn net(&self, pin: &str) -> &'a str {
+        self.pins.get(pin).copied().unwrap_or("")
+    }
+}
+
+pub(super) struct Circuit<'a> {
+    pub(super) parts: BTreeMap<&'a str, Part<'a>>,
+    pub(super) populated: BTreeSet<&'a str>,
+    pub(super) grounded: BTreeSet<&'a str>,
+}
+
+pub(super) fn read<'a>(doc: &'a roxmltree::Document<'_>) -> Result<Circuit<'a>> {
+    let bad = || invalid("Incomplete or ambiguous KiCad netlist");
+    let root = doc.root_element();
+    let mut parts = BTreeMap::new();
+    for c in root
+        .children()
+        .find(|n| n.has_tag_name("components"))
+        .ok_or_else(bad)?
+        .children()
+        .filter(|n| n.has_tag_name("comp"))
+    {
+        let reference = c
+            .attribute("ref")
+            .filter(|s| !s.is_empty())
+            .ok_or_else(bad)?;
+        let field = |name: &str| {
+            c.children()
+                .find(|n| n.has_tag_name(name))
+                .and_then(|n| n.text())
+                .unwrap_or("")
+        };
+        let value = field("value");
+        let mpn = c
+            .children()
+            .find(|n| n.has_tag_name("property") && n.attribute("name") == Some("MPN"))
+            .and_then(|n| n.attribute("value"))
+            .unwrap_or("");
+        let kind = c
+            .children()
+            .find(|n| n.has_tag_name("libsource"))
+            .and_then(|n| n.attribute("part"))
+            .unwrap_or("");
+        let fitted = !c
+            .children()
+            .any(|n| n.has_tag_name("property") && n.attribute("name") == Some("dnp"));
+        if parts
+            .insert(
+                reference,
+                Part {
+                    value,
+                    kind,
+                    mpn,
+                    footprint: field("footprint").rsplit(':').next().unwrap_or(""),
+                    fitted,
+                    ..Default::default()
+                },
+            )
+            .is_some()
+        {
+            return Err(bad());
+        }
+    }
+    let mut net_names = BTreeSet::new();
+    let mut populated = BTreeSet::new();
+    let mut grounded = BTreeSet::new();
+    for net in root
+        .children()
+        .find(|n| n.has_tag_name("nets"))
+        .ok_or_else(bad)?
+        .children()
+        .filter(|n| n.has_tag_name("net"))
+    {
+        let name = net
+            .attribute("name")
+            .filter(|s| !s.is_empty())
+            .ok_or_else(bad)?;
+        if !net_names.insert(name) {
+            return Err(bad());
+        }
+        let mut devices = BTreeSet::new();
+        for pin in net.children().filter(|n| n.has_tag_name("node")) {
+            let r = pin.attribute("ref").ok_or_else(bad)?;
+            let number = pin.attribute("pin").ok_or_else(bad)?;
+            let Some(part) = parts.get_mut(r) else {
+                continue;
+            };
+            if part.pins.insert(number, name).is_some() {
+                return Err(bad());
+            }
+            let role = pin.attribute("pintype").unwrap_or("");
+            if matches!(role, "power_in" | "power_out") {
+                part.power
+                    .insert(number, (role, pin.attribute("pinfunction").unwrap_or("")));
+            }
+            if part.fitted
+                && !pin
+                    .attribute("pintype")
+                    .unwrap_or("")
+                    .contains("no_connect")
+            {
+                devices.insert(r);
+            }
+        }
+        if devices.len() >= 2 {
+            populated.insert(name);
+        }
+        if matches!(
+            name.rsplit('/').next(),
+            Some("GND" | "VSS" | "AGND" | "DGND" | "0")
+        ) {
+            grounded.insert(name);
+        }
+    }
+    Ok(Circuit {
+        parts,
+        populated,
+        grounded,
+    })
+}

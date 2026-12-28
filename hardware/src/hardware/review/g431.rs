@@ -5,18 +5,9 @@ const SOURCE: &str = "ST DS12589 Rev 6";
 const VDD: [&str; 4] = ["16", "32", "48", "64"];
 const VSS: [&str; 4] = ["15", "31", "47", "63"];
 
-#[derive(Default)]
-struct Part<'a> {
-    value: &'a str,
-    kind: &'a str,
-    pins: BTreeMap<&'a str, &'a str>,
-    fitted: bool,
-}
+use super::netlist::{Circuit, Part};
 
-impl<'a> Part<'a> {
-    fn net(&self, pin: &str) -> &'a str {
-        self.pins.get(pin).copied().unwrap_or("")
-    }
+impl Part<'_> {
     fn bridges(&self, a: &str, b: &str) -> bool {
         self.fitted
             && a != b
@@ -55,59 +46,24 @@ fn model(s: &str) -> bool {
     )
 }
 
-pub(super) fn audit(xml: &str, board: Option<&str>) -> Result<Value> {
-    let bad = || invalid("Incomplete or ambiguous KiCad netlist");
-    let doc = roxmltree::Document::parse(xml).map_err(|_| bad())?;
-    let root = doc.root_element();
-    let mut parts = BTreeMap::new();
+pub(super) fn screen(circuit: &Circuit, board: Option<&str>) -> Result<Value> {
+    let Circuit {
+        parts,
+        grounded,
+        populated,
+    } = circuit;
     let mut mcus = vec![];
     let mut rows = vec![];
     let mut evidence = vec![];
-    for c in root
-        .children()
-        .find(|n| n.has_tag_name("components"))
-        .ok_or_else(bad)?
-        .children()
-        .filter(|n| n.has_tag_name("comp"))
-    {
-        let reference = c
-            .attribute("ref")
-            .filter(|s| !s.is_empty())
-            .ok_or_else(bad)?;
-        let field = |name: &str| {
-            c.children()
-                .find(|n| n.has_tag_name(name))
-                .and_then(|n| n.text())
-                .unwrap_or("")
-        };
-        let value = field("value");
-        let mpn = c
-            .children()
-            .find(|n| n.has_tag_name("property") && n.attribute("name") == Some("MPN"))
-            .and_then(|n| n.attribute("value"))
-            .unwrap_or("");
-        let kind = c
-            .children()
-            .find(|n| n.has_tag_name("libsource"))
-            .and_then(|n| n.attribute("part"))
-            .unwrap_or("");
-        let fitted = !c
-            .children()
-            .any(|n| n.has_tag_name("property") && n.attribute("name") == Some("dnp"));
-        if parts
-            .insert(
-                reference,
-                Part {
-                    value,
-                    kind,
-                    fitted,
-                    ..Default::default()
-                },
-            )
-            .is_some()
-        {
-            return Err(bad());
-        }
+    for (&reference, part) in parts {
+        let Part {
+            value,
+            mpn,
+            kind,
+            fitted,
+            footprint,
+            ..
+        } = *part;
         if !fitted
             || ![value, mpn, kind]
                 .iter()
@@ -115,7 +71,6 @@ pub(super) fn audit(xml: &str, board: Option<&str>) -> Result<Value> {
         {
             continue;
         }
-        let footprint = field("footprint").rsplit(':').next().unwrap_or("");
         let id = if matches!(mpn, "" | "~") { value } else { mpn };
         if !model(id)
             || !footprint.starts_with("LQFP-64_")
@@ -178,52 +133,6 @@ pub(super) fn audit(xml: &str, board: Option<&str>) -> Result<Value> {
         }
     }
     let mut nearest = BTreeSet::new();
-    let mut net_names = BTreeSet::new();
-    let mut populated = BTreeSet::new();
-    let mut grounded = BTreeSet::new();
-    for net in root
-        .children()
-        .find(|n| n.has_tag_name("nets"))
-        .ok_or_else(bad)?
-        .children()
-        .filter(|n| n.has_tag_name("net"))
-    {
-        let name = net
-            .attribute("name")
-            .filter(|s| !s.is_empty())
-            .ok_or_else(bad)?;
-        if !net_names.insert(name) {
-            return Err(bad());
-        }
-        let mut devices = BTreeSet::new();
-        for pin in net.children().filter(|n| n.has_tag_name("node")) {
-            let r = pin.attribute("ref").ok_or_else(bad)?;
-            let number = pin.attribute("pin").ok_or_else(bad)?;
-            let Some(part) = parts.get_mut(r) else {
-                continue;
-            };
-            if part.pins.insert(number, name).is_some() {
-                return Err(bad());
-            }
-            if part.fitted
-                && !pin
-                    .attribute("pintype")
-                    .unwrap_or("")
-                    .contains("no_connect")
-            {
-                devices.insert(r);
-            }
-        }
-        if devices.len() >= 2 {
-            populated.insert(name);
-        }
-        if matches!(
-            name.rsplit('/').next(),
-            Some("GND" | "VSS" | "AGND" | "DGND" | "0")
-        ) {
-            grounded.insert(name);
-        }
-    }
     let mut shared = BTreeMap::new();
     for r in &mcus {
         *shared
@@ -280,7 +189,7 @@ pub(super) fn audit(xml: &str, board: Option<&str>) -> Result<Value> {
         let mut down = vec![];
         let mut up = vec![];
         let (nrst, boot) = (m.net("7"), m.net("61"));
-        for (&reference, part) in &parts {
+        for (&reference, part) in parts {
             if matches!(
                 part.kind,
                 "C" | "C_Small" | "C_Polarized" | "C_Polarized_Small"
@@ -423,6 +332,10 @@ pub(super) fn audit(xml: &str, board: Option<&str>) -> Result<Value> {
 mod tests {
     use super::*;
 
+    fn audit(xml: &str, board: Option<&str>) -> Result<Value> {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        screen(&netlist::read(&doc)?, board)
+    }
     fn xml() -> String {
         let mut components = String::from(
             r#"<comp ref="U1"><value>STM32G431RBTx</value><footprint>Package_QFP:LQFP-64_10x10mm</footprint></comp>"#,
