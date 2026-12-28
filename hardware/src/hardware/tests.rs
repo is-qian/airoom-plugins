@@ -2313,3 +2313,40 @@ async fn review_distinguishes_project_from_shifted_saved_drills() {
         .iter()
         .any(|r| r[0] == "Batch" && r[1] != "matched"));
 }
+
+#[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn ranked_local_proposals_preserve_approval_and_rules() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let sample = native::example(7).unwrap();
+    let x = query(
+        root,
+        request(json!({"action":"native","plan":sample})),
+        false,
+    )
+    .await
+    .unwrap();
+    proposal::finish(root, None, x["proposal"].as_str().unwrap(), true).unwrap();
+    let path = x["project"].as_str().unwrap();
+    let d = Design::open(root, path).unwrap();
+    let mut req = json!({"action":"native","path":path,"revision":d.revision,"plan":{
+        "optimizeLocal":{"ref":"R2","nets":["/DATA1","/DATA2"],"radius":4,"step":0.5,"clearance":0.25},
+        "constraints":{"fixed":["R1"]},"search":{"viaCostMm":2}
+    }});
+    let preview = query(root, request(req.clone()), false).await.unwrap();
+    assert_eq!(preview["search"]["winner"], 1);
+    assert_eq!(preview["search"]["scoreMm"], 50.);
+    assert_eq!(preview["search"]["trials"].as_array().unwrap().len(), 3);
+    proposal::finish(root, None, preview["proposal"].as_str().unwrap(), false).unwrap();
+    req["plan"]["constraints"]["maxLength"] = json!({"/DATA1":20});
+    let blocked = query(root, request(req), true).await.unwrap();
+    assert_eq!(blocked["status"], "blocked");
+    assert!(blocked.get("proposal").is_none());
+    assert!(blocked["search"]["trials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["scoreMm"].is_null()));
+    assert_eq!(Design::open(root, path).unwrap().revision, d.revision);
+}

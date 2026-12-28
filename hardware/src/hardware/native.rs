@@ -190,11 +190,27 @@ async fn report(d: &Design, action: Action) -> Result<Value> {
     Ok(v)
 }
 
+mod search;
 pub(super) async fn run(
+    root: PathBuf,
+    room: Option<&str>,
+    req: Request,
+    agent: bool,
+) -> Result<Value> {
+    if matches!(req.action, Action::Native)
+        && req.plan.as_ref().is_some_and(|p| p.get("search").is_some())
+    {
+        return search::run(root, room, req, agent).await;
+    }
+    one(root, room, req, agent, None).await
+}
+
+async fn one(
     root: PathBuf,
     room: Option<&str>,
     mut req: Request,
     agent: bool,
+    search: Option<Value>,
 ) -> Result<Value> {
     let mut route = None;
     let mut edits = vec![];
@@ -308,6 +324,11 @@ pub(super) async fn run(
         if plan["describe"] == "stitch" {
             return Ok(
                 json!({"stitch":{"nets":["/SWDIO"],"reference":"GND","planes":["In1.Cu","B.Cu"],"size":0.6,"drill":0.3,"clearance":0.25,"radius":2},"scope":"Illustrative mm. Saved board with 2–8 filled reference layers. Confirm fabrication rules, return path and plane connectivity separately."}),
+            );
+        }
+        if plan["describe"] == "search" {
+            return Ok(
+                json!({"search":{"viaCostMm":2},"board":[{"route":["/D1","/D2"],"atomic":true,"layers":["F.Cu"]}],"scope":"Add search to optimizeLocal, routePair.detour or one atomic route. Inspect trials and winner. Only straight board geometry, clean checks and unchanged netlist/BOM qualify."}),
             );
         }
         if plan["describe"] == "optimizeLocal" {
@@ -669,6 +690,14 @@ pub(super) async fn run(
         result["status"] = json!("blocked")
     } else if inspection {
         result["status"] = json!("inspection")
+    }
+    if let Some(report) = search {
+        if !search::confirmed(&result, &report) {
+            result["status"] = json!("blocked");
+            result["search"] = report;
+            return Ok(result);
+        }
+        result["search"] = report;
     }
     if agent {
         if result.to_string().len() > 32000 {
