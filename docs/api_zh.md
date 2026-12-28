@@ -69,6 +69,8 @@ type PanelProps = {
 - `bind` 声明自动关联的基础技能，`chat` 控制对话加载，`stages` 限定任务阶段。技能上的 `checks` 非空时须命中已选项目。所需 `tool` 必须实际可用。以上声明均不能授权。
 - `team` 按阶段列出基础技能的优先顺序。`tracks` 提供专业方向 ID、中英文名称和对应阶段的推荐覆盖项。只在已有群成员中推荐。
 - 顶层 `checks` 声明可选检查项目。宿主适配器负责工程范围、权限和证据校验。仅新增清单声明无法注册可执行的任务操作。
+- `sharedInputs` 列出可共享输入的其他检查项。例如 `I2C` 和 `MOSFET` 可以从 `power` 获取电源轨电压。宿主仍校验输入摘要，只有勾选的项目参与验收。
+- 插件声明 `regeneratePlacement: true` 时，兼容宿主可在用户发起的 `native` 预览请求顶层设置同名标志。插件从修改后的 PCB 重新导出 `placement.csv`，排除不装件并核对位号、坐标、角度和面别。预览返回 `placement.sha256` 和 `copyRevision`。批准后才保存副本，不生成生产批次。员工调用不能设置该标志。
 
 硬件适配器锁定工程和版本，通过 `review.plan` 发送已确认的参数。报告需包含完整的 `checks`、`rows`、工程路径、版本、`contextId`、`checkedAt`、各项输入摘要和实际检查结果。核对已保存批次时需返回 `batchRevision`。缺少必检项或数量不符会阻止验收。可选 `assembly` 和 `simulation` 用于装配、仿真联查。其他电气输入参见[审查指南](hardware-audit_zh.md)。
 

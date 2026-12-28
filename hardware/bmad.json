@@ -1,6 +1,8 @@
 {
   "schema": 1,
   "scopedMcp": 1,
+  "sharedInputs": {"power":["I2C","MOSFET"]},
+  "regeneratePlacement": true,
   "checks": ["ERC", "DRC", "Gerber", "Batch", "Placement", "DFM", "MPN", "Evidence", "G431", "USB-C", "Power", "I2C", "MOSFET", "CubeMX", "Simulation", "Assembly"],
   "team": {
     "analyze": ["architecture-design", "hardware-architecture"],

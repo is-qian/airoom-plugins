@@ -7,6 +7,13 @@ def contributions(directory, package):
     if not spec.is_file():
         return {}
     data = json.loads(spec.read_text())
+    checks = data.get("checks", [])
+    for key, consumers in data.get("sharedInputs", {}).items():
+        if not key or not isinstance(consumers, list) or not consumers or not set(consumers) <= set(checks):
+            raise ValueError("Unknown shared input consumers for " + key)
+    if "regeneratePlacement" in data and (not isinstance(data["regeneratePlacement"], bool)
+                                         or "Placement" not in checks):
+        raise ValueError("Placement regeneration requires a declared Placement check")
     skills = json.loads((package / "skills.json").read_text()) if (package / "skills.json").exists() else {}
     ids = set()
     for rule in data["skills"]:
