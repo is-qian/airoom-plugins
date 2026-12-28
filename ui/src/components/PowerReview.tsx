@@ -1,12 +1,15 @@
+import { MosfetReview } from './MosfetReview';
+import { mosfetPlan, type MosfetReport } from '../mosfetReview';
 import { I2cReview } from './I2cReview';
-import { i2cPlan, type ReviewPlan, type I2cReport } from '../i2cReview';
+import { i2cPlan, type I2cReport } from '../i2cReview';
 import { useState } from 'react';
 import { label } from './ReviewSummary';
-import { powerFindings, powerPlan, type PowerReport, type Triple } from '../powerReview';
+import { powerFindings, powerPlan, type ReviewPlan, type PowerReport, type Triple } from '../powerReview';
 
 type Props = {
   zh: boolean;
   report?: PowerReport;
+  mosfet?: MosfetReport;
   i2c?: I2cReport;
   findings: string[][];
   run: (plan?: ReviewPlan) => void;
@@ -16,7 +19,7 @@ const input = 'w-full rounded bg-slate-950 text-slate-100 border border-slate-70
 const grid = 'grid grid-cols-[1.35fr_1fr_1fr_1fr] gap-1 items-center';
 const fmt = (v: number) => String(Number(v.toFixed(4)));
 
-export function PowerReview({zh, report, i2c, findings, run, locate}: Props) {
+export function PowerReview({zh, report, i2c, mosfet, findings, run, locate}: Props) {
   const [error, fail] = useState('');
   const [dirty, edit] = useState(false);
   const {inputs, rails, devices, sources} = report ?? {inputs:null, rails:[], devices:[], sources:{}};
@@ -30,14 +33,17 @@ export function PowerReview({zh, report, i2c, findings, run, locate}: Props) {
     {values.map((v,i) => <span key={i} className={'font-mono break-all '+(margin && v<0?'text-red-300':'text-teal-200')}>{fmt(v)}</span>)}
   </div>;
   const hasBus = !!i2c?.lines.length;
-  if (!rails.length && !hasBus) return null;
+  const hasFet = !!mosfet?.devices.length;
+  if (!rails.length && !hasBus && !hasFet) return null;
   return <form className="space-y-2" onChange={()=>{edit(true);fail('');}} onSubmit={event=>{
     event.preventDefault();
     try {
       const data = new FormData(event.currentTarget);
-      run({power: rails.length ? powerPlan(rails,data,zh) : undefined, i2c: i2cPlan(i2c?.lines??[],data,zh)});
+      run({power: rails.length ? powerPlan(rails,data,zh) : undefined,
+        i2c: i2cPlan(i2c?.lines??[],data,zh), mosfet: mosfetPlan(mosfet?.devices??[],data,zh)});
     } catch(e) { fail((e as Error).message); }
   }}>
+    {hasFet && <MosfetReview zh={zh} report={mosfet} findings={findings} locate={locate}/>}
     {hasBus && <I2cReview zh={zh} report={i2c} findings={findings} locate={locate}/>}
     {!!rails.length && <details open={!!inputs} className="rounded border border-slate-700 p-2 space-y-2">
     <summary className="cursor-pointer text-teal-200">{zh?'电源树与功耗预算':'Power tree and budget'} · {rails.length} {zh?'条电源轨':'rails'}</summary>
@@ -99,7 +105,7 @@ export function PowerReview({zh, report, i2c, findings, run, locate}: Props) {
       })}
       {iq.size>0 && <p className="text-slate-400">{zh?'IQ 只填稳压器自身电流。输出负载自动回算到输入端。各级功率不能相加，另查温升与降额。':'IQ is the regulator ground current only. Output loads propagate upstream. Do not add rail powers. Check thermal derating separately.'}</p>}
     </details>}
-    {hasBus && <p className="text-slate-400">{zh?'电源和 I²C 输入一起重算或清空。':'Recalculate or clear both power and I²C inputs together.'}</p>}
+    {(hasBus || hasFet) && <p className="text-slate-400">{zh?'电源和外围电路输入一起重算或清空。':'Recalculate or clear power and peripheral inputs together.'}</p>}
     <p className="text-amber-200">{dirty ? (zh?'输入已改，上方仍是上次审查结果。':'Inputs changed. Results above are from the previous review.') :
         (zh?'输入仅保留在本次会话的当前设计版本。':'Inputs apply to this revision in this session only.')}</p>
       {error && <p role="alert" className="text-red-300">{error}</p>}

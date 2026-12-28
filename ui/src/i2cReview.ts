@@ -1,4 +1,3 @@
-import type {PowerPlan} from './powerReview';
 
 type Input = {
   modeKhz?: number;
@@ -9,7 +8,6 @@ type Input = {
   highMinV?: number;
   highMaxV?: number;
 };
-export type ReviewPlan = {power?: PowerPlan; i2c?: Record<string, Input>};
 type Line = {
   net: string;
   peer: string | null;

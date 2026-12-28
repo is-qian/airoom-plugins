@@ -1,3 +1,11 @@
+import type { I2cReport } from './i2cReview';
+import type { MosfetReport } from './mosfetReview';
+
+export type ReviewPlan = {
+  power?: PowerPlan;
+  i2c?: NonNullable<I2cReport['inputs']>;
+  mosfet?: NonNullable<MosfetReport['inputs']>;
+};
 export type Triple = [number, number, number];
 export type RailInput = {
   volts?: number;

@@ -1,6 +1,7 @@
 import { PowerReview } from './PowerReview';
-import type { ReviewPlan, I2cReport } from '../i2cReview';
-import { powerKey, type PowerReport } from '../powerReview';
+import type { MosfetReport } from '../mosfetReview';
+import type { I2cReport } from '../i2cReview';
+import { powerKey, type ReviewPlan, type PowerReport } from '../powerReview';
 import { SolidEditor } from './SolidEditor';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BomEditor, PartTools } from './PartTools';
@@ -47,6 +48,8 @@ type Report = Partial<Omit<PartsReport, 'summary'>> & BatchAudit & {
   summary?: PartsReport['summary'] | ReviewCounts;
   g431?: G431Screen[];
   usbC?: UsbPort[];
+  mosfet?: MosfetReport;
+  mosfetRevision?: string;
   i2c?: I2cReport;
   i2cRevision?: string;
   power?: PowerReport;
@@ -94,7 +97,7 @@ function Rows({ lang, report, insert, locate, save, budget }: { budget?:(plan?:R
     {report.checks && counts && <>
       <ReviewSummary {...{zh, counts, source, severity, locate, insert}} findings={report.rows} ports={report.usbC} devices={report.g431} checks={report.checks}
         select={(src, level) => { setSource(src); setSeverity(level); setLimit(60); if (!src && !level) filter(''); }}/>
-      {budget && (report.power || report.i2c) && <PowerReview i2c={report.i2c} zh={zh} report={report.power} findings={report.rows} run={budget} locate={locate}/>}
+      {budget && (report.power || report.i2c || report.mosfet) && <PowerReview mosfet={report.mosfet} i2c={report.i2c} zh={zh} report={report.power} findings={report.rows} run={budget} locate={locate}/>}
       <p className="text-slate-400">{report.revision?.slice(0,10)} · {report.checkedAt && new Date(report.checkedAt).toLocaleString(lang)} · {zh?'未完整执行':'Incomplete checks'} {counts.incomplete}</p>
       <p className="text-slate-400">{zh?'自动筛查。手册判断、人工批注、实物与装配验收需单独复核。':'Automated checks. Review datasheets, annotations, assembly and physical tests separately.'}</p>
     </>}
@@ -545,7 +548,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
         reviewInputs.current=plan ? {key:powerKey(workspaceId,roomId,path,project.revision),plan} : null;
         void load(false,path,'review');
       } : undefined} save={['review','erc','drc'].includes(action)?issues.save:undefined} locate={!stale && ['netlist','bom','evidence','erc','drc','review'].includes(action)?r=>void locate(r,!!project?.board && action!=='erc'):undefined} insert={canInsert && !stale ?
-      row => onInsert([path, action==='review' ? project?.revision : project?.revision.slice(0,10), ...(view.batchRevision ? ['fab '+view.batchRevision] : []), ...(view.i2cRevision ? ['i2c '+view.i2cRevision] : []), ...(view.powerRevision ? ['power '+view.powerRevision] : []), title, row].join(' · ')) : undefined} />}
+      row => onInsert([path, action==='review' ? project?.revision : project?.revision.slice(0,10), ...(view.batchRevision ? ['fab '+view.batchRevision] : []), ...(view.mosfetRevision ? ['mosfet '+view.mosfetRevision] : []), ...(view.i2cRevision ? ['i2c '+view.i2cRevision] : []), ...(view.powerRevision ? ['power '+view.powerRevision] : []), title, row].join(' · ')) : undefined} />}
     {!path && !busy && !view && <p className="text-slate-400">{scan?.projects.length ? t.hwSearchHint : t.hwHint}</p>}
   </div>;
 }
