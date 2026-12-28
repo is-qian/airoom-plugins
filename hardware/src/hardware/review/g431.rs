@@ -7,19 +7,7 @@ const VSS: [&str; 4] = ["15", "31", "47", "63"];
 
 use super::netlist::{Circuit, Part};
 
-impl Part<'_> {
-    fn bridges(&self, a: &str, b: &str) -> bool {
-        self.fitted
-            && a != b
-            && !a.is_empty()
-            && !b.is_empty()
-            && self.pins.len() == 2
-            && self.pins.values().any(|n| *n == a)
-            && self.pins.values().any(|n| *n == b)
-    }
-}
-
-fn capacitance_nf(value: &str) -> Option<f64> {
+pub(super) fn capacitance_nf(value: &str) -> Option<f64> {
     let value = value.trim().trim_end_matches(['F', 'f']).trim_end();
     let (n, factor) = match value.chars().next_back()? {
         'p' | 'P' => (value.strip_suffix(['p', 'P'])?, 0.001),
@@ -312,6 +300,7 @@ pub(super) fn screen(circuit: &Circuit, board: Option<&str>) -> Result<Value> {
             }
         }
         evidence.push(json!({
+            "clocks":super::g431_clock::screen(circuit,r,m,&mut rows)?,
             "ref":r, "distances":distances, "vdd":v, "vss":g,
             "vdda":m.net("29"), "vssa":m.net("27"), "vref":m.net("28"), "vbat":m.net("1"),
             "bypass":small, "bulk":bulk, "railDevices":required,

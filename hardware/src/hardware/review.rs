@@ -1,9 +1,13 @@
 mod g431;
+mod g431_clock;
 mod limits;
 mod netlist;
 mod power;
+mod tables;
+mod usb;
 use super::*;
 use sha2::{Digest, Sha256};
+pub(super) use tables::read_limits;
 
 #[derive(Default)]
 struct Review {
@@ -111,6 +115,8 @@ impl Review {
             }
         } else if name == "Power" {
             self.metadata.insert("power".into(), r["power"].take());
+        } else if name == "USB-C" {
+            self.metadata.insert("usbC".into(), r["ports"].take());
         } else if name == "G431" {
             self.metadata.insert("g431".into(), r["devices"].take());
         }
@@ -237,6 +243,7 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
                 "G431",
                 g431::screen(&circuit, d.board.as_ref().map(|p| d.files[p].as_str())),
             ),
+            ("USB-C", usb::screen(&circuit)),
             ("Power", power::audit(&circuit, power)),
         ] {
             report.record(
@@ -251,7 +258,7 @@ pub async fn run(d: &Design, root: &Path, plan: Option<&Value>) -> Result<Value>
     }
     .await;
     if let Err(e) = screen {
-        for name in ["G431", "Power"] {
+        for name in ["G431", "USB-C", "Power"] {
             report.unavailable(
                 name,
                 if d.schematic.is_none() {

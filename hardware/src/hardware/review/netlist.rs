@@ -16,6 +16,16 @@ impl<'a> Part<'a> {
     pub(super) fn net(&self, pin: &str) -> &'a str {
         self.pins.get(pin).copied().unwrap_or("")
     }
+
+    pub(super) fn bridges(&self, a: &str, b: &str) -> bool {
+        self.fitted
+            && a != b
+            && !a.is_empty()
+            && !b.is_empty()
+            && self.pins.len() == 2
+            && self.pins.values().any(|n| *n == a)
+            && self.pins.values().any(|n| *n == b)
+    }
 }
 
 pub(super) struct Circuit<'a> {

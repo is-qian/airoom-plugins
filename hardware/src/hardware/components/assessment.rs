@@ -23,6 +23,7 @@ pub(in crate::hardware) async fn run(
     .map_err(|_| invalid("Cannot review component"))??;
     let source = documents::find(report["mpn"].as_str().unwrap_or(""), "pdf");
     let mut excerpts = Vec::new();
+    let mut table = Value::Null;
     let status = match source {
         None => "unregistered",
         Some(s) if s.sha256.is_none() => "link_only",
@@ -30,6 +31,11 @@ pub(in crate::hardware) async fn run(
             None => "missing_or_invalid",
             Some(bytes) => match documents::extract(bytes).await {
                 Ok(text) => {
+                    table = review::read_limits(
+                        report["mpn"].as_str().unwrap_or(""),
+                        s.sha256.as_deref(),
+                        &text,
+                    );
                     excerpts = topics(&text);
                     if excerpts.is_empty() {
                         "no_hits"
@@ -41,6 +47,7 @@ pub(in crate::hardware) async fn run(
             },
         },
     };
+    report["pdfTable"] = table;
     report["supplyLimits"] = review::supply_limits(report["mpn"].as_str().unwrap_or(""));
     report["pdf"] = source.map(|s| s.describe()).unwrap_or(Value::Null);
     report["pdfStatus"] = json!(status);

@@ -91,6 +91,18 @@ static PARTS: &[(&str, Datasheet)] = &[
         },
     ),
     (
+        "ASE-8.000MHZ-L-C-T",
+        Datasheet {
+            source: "Abracon ASE · 2022-02-18",
+            page: 1,
+            sha256: Some("5f5a3070e85cac34ace32dc6dfbec8066f5b09e63e19ca7084fb208296e261f1"),
+            package: "Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm",
+            inputs: &[input("4", "VDD", 3.135, 3.465)],
+            ground: "2",
+            ldo: None,
+        },
+    ),
+    (
         "MAX3485ESA+",
         Datasheet {
             source: "ADI 19-0333 Rev 2",
@@ -105,5 +117,9 @@ static PARTS: &[(&str, Datasheet)] = &[
 ];
 
 pub(super) fn lookup(mpn: &str) -> Option<&'static Datasheet> {
+    let mpn = match mpn {
+        "SN65HVD231DR" | "SN65HVD232DR" => "SN65HVD230DR",
+        _ => mpn,
+    };
     PARTS.iter().find(|(key, _)| *key == mpn).map(|(_, s)| s)
 }
