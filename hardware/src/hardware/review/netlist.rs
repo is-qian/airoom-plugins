@@ -8,6 +8,7 @@ pub(super) struct Part<'a> {
     pub(super) functions: BTreeMap<&'a str, &'a str>,
     pub(super) power: BTreeMap<&'a str, (&'a str, &'a str)>,
     pub(super) value: &'a str,
+    pub(super) library: &'a str,
     pub(super) kind: &'a str,
     pub(super) pins: BTreeMap<&'a str, &'a str>,
     pub(super) fitted: bool,
@@ -62,11 +63,9 @@ pub(super) fn read<'a>(doc: &'a roxmltree::Document<'_>) -> Result<Circuit<'a>> 
             .find(|n| n.has_tag_name("property") && n.attribute("name") == Some("MPN"))
             .and_then(|n| n.attribute("value"))
             .unwrap_or("");
-        let kind = c
-            .children()
-            .find(|n| n.has_tag_name("libsource"))
-            .and_then(|n| n.attribute("part"))
-            .unwrap_or("");
+        let symbol = c.children().find(|n| n.has_tag_name("libsource"));
+        let library = symbol.and_then(|n| n.attribute("lib")).unwrap_or("");
+        let kind = symbol.and_then(|n| n.attribute("part")).unwrap_or("");
         let fitted = !c
             .children()
             .any(|n| n.has_tag_name("property") && n.attribute("name") == Some("dnp"));
@@ -75,6 +74,7 @@ pub(super) fn read<'a>(doc: &'a roxmltree::Document<'_>) -> Result<Circuit<'a>> 
                 reference,
                 Part {
                     value,
+                    library,
                     kind,
                     mpn,
                     footprint: field("footprint").rsplit(':').next().unwrap_or(""),

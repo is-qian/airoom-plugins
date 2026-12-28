@@ -1,3 +1,4 @@
+mod conversion;
 use super::{limits, netlist::Circuit, *};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +14,8 @@ struct Input {
     limit_ma: Option<f64>,
     headroom_v: Option<f64>,
     extra_ma: Option<Currents>,
+    dcdc: Option<conversion::Dcdc>,
+    thermal: Option<conversion::Thermal>,
     #[serde(default)]
     loads_ma: BTreeMap<String, Currents>,
 }
@@ -24,9 +27,20 @@ struct Rail<'a> {
     ldo: Option<(&'a str, &'a str, &'static limits::Ldo)>,
     input: Input,
     known: Currents,
+    worst: Currents,
+    candidate: Option<&'a str>,
+    thermal: Option<conversion::Estimate>,
     complete: bool,
     loss: Option<Currents>,
     available_v: Option<f64>,
+}
+
+impl<'a> Rail<'a> {
+    fn upstream(&self) -> Option<&'a str> {
+        self.ldo
+            .map(|l| l.0)
+            .or_else(|| self.input.dcdc.as_ref().and(self.candidate))
+    }
 }
 
 fn pins_match(part: &netlist::Part, spec: &limits::Datasheet) -> bool {
@@ -56,6 +70,16 @@ fn add(sum: &mut Currents, values: Currents) {
 }
 
 fn validate(input: &Input, rail: &Rail) -> Result<()> {
+    if input.dcdc.as_ref().is_some_and(|d| !d.valid(rail)) {
+        return Err(invalid(
+            "Check DC-DC reference, upstream, efficiency (0.01–100%) and no-load current",
+        ));
+    }
+    if input.thermal.as_ref().is_some_and(|t| !t.valid(rail)) {
+        return Err(invalid(
+            "Check LDO thermal limits and positive board thermal resistance",
+        ));
+    }
     if input.volts.is_some_and(|v| v <= 0. || v > 1000.)
         || input.tolerance_v < 0.
         || (input.tolerance_v > 0. && input.tolerance_v >= input.volts.unwrap_or(0.))
@@ -99,6 +123,7 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
     let mut sources = BTreeMap::new();
     let mut devices = vec![];
     let mut links = vec![];
+    let mut candidates = vec![];
     let mut returns = BTreeSet::new();
     for part in circuit.parts.values().filter(|p| p.fitted) {
         for (&pin, &(_, label)) in &part.power {
@@ -118,6 +143,9 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
     for (&r, part) in &circuit.parts {
         if !part.fitted {
             continue;
+        }
+        if let Some((vin, out)) = conversion::candidate(part, circuit) {
+            candidates.push((vin, out, r));
         }
         let profile = limits::lookup(part.mpn);
         let matched = profile.filter(|s| pins_match(part, s));
@@ -204,16 +232,38 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
             ambiguous_inputs.insert(vin);
         }
     }
+    for (vin, out, r) in candidates {
+        if rails
+            .get(vin)
+            .is_some_and(|rail| rail.loads.contains_key(r))
+        {
+            if let Some(rail) = rails
+                .get_mut(out)
+                .filter(|rail| rail.drivers.len() == 1 && rail.drivers.contains(r))
+            {
+                rail.candidate = Some(vin);
+            }
+        }
+    }
     let mut inputs: BTreeMap<String, Input> = match plan {
         None => BTreeMap::new(),
         Some(v) => serde_json::from_value(v.clone()).map_err(|_| {
             invalid("Expected power inputs by exact net, with three mA values per load")
         })?,
     };
+    let mut converted = BTreeSet::new();
     for (&net, rail) in &mut rails {
         let input = inputs.remove(net).unwrap_or_default();
         validate(&input, rail)?;
+        if input.dcdc.is_some() {
+            converted.insert((rail.candidate.unwrap(), *rail.drivers.first().unwrap()));
+        }
         rail.input = input;
+    }
+    if !inputs.is_empty() {
+        return Err(invalid("Power profile names an unknown rail"));
+    }
+    for (&net, rail) in &mut rails {
         if rail.drivers.len() > 1 {
             rows.push(json!([
                 "unverified",
@@ -222,7 +272,7 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
                 net,
                 rail.drivers.iter().copied().collect::<Vec<_>>().join(", ")
             ]));
-        } else if rail.ldo.is_none() && !rail.drivers.is_empty() {
+        } else if rail.upstream().is_none() && !rail.drivers.is_empty() {
             rows.push(json!([
                 "unverified",
                 "power.driver",
@@ -242,6 +292,14 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
         rail.known = rail.input.extra_ma.unwrap_or_default();
         for (&r, pins) in &rail.loads {
             let part = &circuit.parts[r];
+            if converted.contains(&(net, r)) {
+                if rail.input.loads_ma.contains_key(r) {
+                    return Err(invalid(
+                        "DC-DC efficiency already includes the input current",
+                    ));
+                }
+                continue;
+            }
             if let Some(&ma) = rail.input.loads_ma.get(r) {
                 add(&mut rail.known, ma);
             } else {
@@ -277,18 +335,15 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
                 }
             }
         }
-    }
-    if !inputs.is_empty() {
-        return Err(invalid("Power profile names an unknown rail"));
+        rail.worst = rail.known;
     }
     let mut pending = rails.keys().copied().collect::<BTreeSet<_>>();
-    // Fold each downstream current into its LDO input exactly once.
+    // Fold each downstream current into its regulator input exactly once.
     while !pending.is_empty() {
-        let next = pending.iter().copied().find(|net| {
-            !pending
-                .iter()
-                .any(|n| rails[n].ldo.is_some_and(|(vin, _, _)| vin == *net))
-        });
+        let next = pending
+            .iter()
+            .copied()
+            .find(|net| !pending.iter().any(|n| rails[n].upstream() == Some(*net)));
         let Some(net) = next else {
             for &n in &pending {
                 rows.push(json!(["error", "power.cycle", rails[n].drivers.first(), n]));
@@ -298,17 +353,39 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
         };
         pending.remove(net);
         let out = &rails[net];
+        if let Some(converter) = &out.input.dcdc {
+            let vin = out.candidate.unwrap();
+            let transfer = converter.propagate(&rails[vin], out)?;
+            if transfer.loss.is_none() {
+                rows.push(json!([
+                    "unverified",
+                    "power.conversion",
+                    converter.reference,
+                    vin,
+                    net
+                ]));
+            }
+            let parent = rails.get_mut(vin).unwrap();
+            add(&mut parent.known, transfer.nominal);
+            add(&mut parent.worst, transfer.worst);
+            parent.complete &= transfer.loss.is_some();
+            rails.get_mut(net).unwrap().loss = transfer.loss;
+            continue;
+        }
         let Some((vin, r, ldo)) = out.ldo else {
             continue;
         };
         let upstream = &rails[vin];
         let complete = out.complete;
         let current = out.known;
+        let worst = out.worst;
         let iq = upstream.input.loads_ma.get(r);
         if out.input.headroom_v.is_none() {
             rows.push(json!(["unverified", "power.headroom", r, net]));
         }
-        if let (Some((min_in, _)), Some((_, max_out))) = (voltage(upstream), voltage(out)) {
+        if let (Some((min_in, max_in)), Some((min_out, max_out))) =
+            (voltage(upstream), voltage(out))
+        {
             let delta = min_in - max_out;
             let needed = out.input.headroom_v.unwrap_or_default();
             if delta < needed - 1e-9 {
@@ -332,20 +409,29 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
                     format!("{} V", ldo.nominal_v)
                 ]));
             }
-            let loss = if let Some(iq) =
-                iq.filter(|_| complete && delta >= needed - 1e-9 && out.input.headroom_v.is_some())
-            {
+            let iq =
+                iq.filter(|_| complete && delta >= needed - 1e-9 && out.input.headroom_v.is_some());
+            let loss = iq.map(|iq| {
                 let v = upstream.input.volts.unwrap();
-                Some(std::array::from_fn(|i| (v - vout) * current[i] + v * iq[i]))
-            } else {
-                None
-            };
+                std::array::from_fn(|i| (v - vout) * current[i] + v * iq[i])
+            });
+            let thermal = out
+                .input
+                .thermal
+                .as_ref()
+                .zip(iq)
+                .map(|(t, iq)| t.estimate(out, (max_in, min_out), iq, &mut rows, net));
             let output = rails.get_mut(net).unwrap();
+            output.thermal = thermal;
             output.loss = loss;
             output.available_v = Some(delta);
         }
+        if rails[net].input.thermal.is_some() && rails[net].thermal.is_none() {
+            rows.push(json!(["unverified", "power.thermal", r, net]));
+        }
         let parent = rails.get_mut(vin).unwrap();
         add(&mut parent.known, current);
+        add(&mut parent.worst, worst);
         parent.complete &= complete;
     }
     let mut results = vec![];
@@ -358,7 +444,7 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
             .limit_ma
             .map(|ma| rail.ldo.map_or(ma, |(_, _, l)| ma.min(l.limit_ma)));
         let ceiling = limit.or_else(|| rail.ldo.map(|(_, _, l)| l.limit_ma));
-        for (mode, ma) in MODES.iter().zip(rail.known) {
+        for (mode, ma) in MODES.iter().zip(rail.worst) {
             if let Some(max) = ceiling.filter(|max| ma > *max + 1e-9) {
                 rows.push(json!([
                     "error",
@@ -370,16 +456,17 @@ pub(super) fn audit<'a>(circuit: &Circuit<'a>, plan: Option<&Value>) -> Result<A
                 ]));
             }
         }
-        let upstream = rail.ldo.map(|(n, _, _)| n);
+        let upstream = rail.upstream();
         let margin = limit
             .filter(|_| rail.complete)
-            .map(|max| rail.known.map(|ma| max - ma));
+            .map(|max| rail.worst.map(|ma| max - ma));
         let mw = rail
             .input
             .volts
             .filter(|_| rail.complete)
             .map(|v| rail.known.map(|ma| ma * v));
         results.push(json!({"net":net,"drivers":rail.drivers,"loads":rail.loads,"upstream":upstream,
+            "dcdcCandidate":rail.candidate,"thermal":rail.thermal,"worstMa":rail.worst,
             "knownMa":rail.known,"complete":rail.complete,"effectiveLimitMa":limit,"marginMa":margin,"powerMw":mw,"lossMw":rail.loss,"availableV":rail.available_v}));
     }
     let status = if rows.iter().any(|r| r[0] == "unverified") {
@@ -530,5 +617,135 @@ mod tests {
         let r = run(&xml, &plan).unwrap();
         assert!(has(&r, "power.drivers"));
         assert!(r["power"]["rails"][0]["marginMa"].is_null());
+    }
+    fn cascade() -> (String, Value) {
+        let xml = XML.replace(r#"<comp ref="J1"/>"#,r#"<comp ref="J1"/><comp ref="U5"><libsource lib="Converter_DCDC" part="Module"/></comp>"#)
+            .replace(r#"<net name="IN"><node ref="J1" pin="1"/>"#,r#"
+            <net name="AUX"><node ref="J1" pin="1"/><node ref="U5" pin="1" pintype="power_in" pinfunction="IN_1"/></net>
+            <net name="IN"><node ref="U5" pin="3" pintype="power_out" pinfunction="OUT_3"/>"#)
+            .replace(r#"<net name="GND">"#,r#"<net name="GND"><node ref="U5" pin="2" pintype="power_in" pinfunction="GND_2"/>"#);
+        let mut p = input();
+        p["AUX"] = json!({"volts":12,"toleranceV":0.6,"limitMa":150,"extraMa":[0,0,0]});
+        p["IN"]["dcdc"] = json!({"ref":"U5","upstream":"AUX","efficiencyPct":[75,90,88]});
+        p["OUT"]["thermal"] = json!({"ambientC":40,"thetaJa":120,"limitC":115});
+        (xml, p)
+    }
+
+    fn close(value: &Value, expected: f64) {
+        assert!(
+            (value.as_f64().unwrap() - expected).abs() < 1e-8,
+            "{value} != {expected}"
+        );
+    }
+
+    #[test]
+    fn converter_propagates_power_and_limits_at_voltage_corners() {
+        let (xml, p) = cascade();
+        let report = run(&xml, &p).unwrap();
+        let rails = &report["power"]["rails"];
+        let (vin, out) = (&rails[0], &rails[1]);
+        assert_eq!(out["upstream"], "AUX");
+        for (i, eta) in [0.75, 0.9, 0.88].into_iter().enumerate() {
+            let load = [1.1, 100.1, 300.1][i];
+            close(&vin["knownMa"][i], 5. * load / eta / 12.);
+            close(&vin["worstMa"][i], 5.25 * load / eta / 11.4);
+            close(&out["lossMw"][i], 5. * load * (1. / eta - 1.));
+        }
+        assert!(has(&report, "power.over"));
+        close(&vin["marginMa"][2], 150. - 5.25 * 300.1 / 0.88 / 11.4);
+        assert!(!has(&report, "power.current"));
+    }
+
+    #[test]
+    fn conservative_thermal_derating_is_separate_from_nominal_loss() {
+        let (xml, mut p) = cascade();
+        let report = run(&xml, &p).unwrap();
+        let out = &report["power"]["rails"][2];
+        close(&out["lossMw"][2], 510.5);
+        let hot = &out["thermal"];
+        close(&hot["worstLossMw"][2], 675.525);
+        close(&hot["junctionC"][2], 121.063);
+        close(&hot["marginC"][2], -6.063);
+        close(&hot["deratedMa"][2], (625. - 0.525) / 2.25);
+        assert!(has(&report, "power.hot"));
+        p["OUT"]["thermal"]["ambientC"] = json!(-20);
+        let cold = run(&xml, &p).unwrap();
+        assert!(!has(&cold, "power.hot"));
+        close(&cold["power"]["rails"][2]["thermal"]["deratedMa"][2], 300.);
+        p["OUT"]["thermal"]["ambientC"] = json!(120);
+        let extreme = run(&xml, &p).unwrap();
+        close(&extreme["power"]["rails"][2]["thermal"]["deratedMa"][2], 0.);
+    }
+
+    #[test]
+    fn reject_ambiguous_switch_nodes_stale_references_and_double_counting() {
+        let (xml, mut p) = cascade();
+        for other in [
+            xml.replace("OUT_3", "SW_3"),
+            xml.replace("IN_1\"/></net>", "IN_9\"/></net>"),
+            xml.replace("Converter_DCDC", "Regulator_Linear"),
+            xml.replace(
+                r#"<comp ref="U5">"#,
+                r#"<comp ref="U5"><property name="dnp"/>"#,
+            ),
+            xml.replace(
+                r#"<net name="IN">"#,
+                r#"<net name="IN"><node ref="J1" pin="8" pintype="power_out"/>"#,
+            ),
+        ] {
+            assert!(run(&other, &p).is_err(), "{other}");
+        }
+        for (path, bad) in [
+            ("/IN/dcdc/ref", json!("Q1")),
+            ("/IN/dcdc/upstream", json!("OUT")),
+            ("/IN/dcdc/efficiencyPct/1", json!(0)),
+            ("/IN/dcdc/efficiencyPct/0", json!(101)),
+            ("/OUT/thermal/thetaJa", json!(0)),
+            ("/OUT/thermal/ambientC", json!(-274)),
+        ] {
+            let mut invalid = p.clone();
+            *invalid.pointer_mut(path).unwrap() = bad;
+            assert!(run(&xml, &invalid).is_err(), "{path}");
+        }
+        p["AUX"]["loadsMa"] = json!({"U5":[0,0,0]});
+        assert!(run(&xml, &p).is_err());
+    }
+
+    #[test]
+    fn zero_load_needs_explicit_input_and_missing_loads_invalidate_cascade() {
+        let (xml, mut p) = cascade();
+        p["IN"]["loadsMa"]["U2"][0] = json!(0);
+        p["OUT"]["loadsMa"]["U3"][0] = json!(0);
+        let report = run(&xml, &p).unwrap();
+        assert!(has(&report, "power.conversion"));
+        assert!(has(&report, "power.over"));
+        assert!(report["power"]["rails"][0]["marginMa"].is_null());
+        p["IN"]["dcdc"]["noLoadMa"] = json!(2.5);
+        let report = run(&xml, &p).unwrap();
+        close(&report["power"]["rails"][0]["knownMa"][0], 2.5);
+        close(&report["power"]["rails"][1]["lossMw"][0], 30.);
+        p["OUT"]["loadsMa"] = json!({});
+        let report = run(&xml, &p).unwrap();
+        assert!(has(&report, "power.thermal"));
+        assert!(has(&report, "power.conversion"));
+        for rail in report["power"]["rails"].as_array().unwrap() {
+            for key in ["lossMw", "thermal", "powerMw", "marginMa"] {
+                assert!(rail[key].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn thermal_requires_headroom_and_ground_current() {
+        let (xml, mut p) = cascade();
+        p["IN"]["volts"] = json!(3.8);
+        let r = run(&xml, &p).unwrap();
+        assert!(has(&r, "power.dropout") && has(&r, "power.thermal"));
+        assert!(r["power"]["rails"][2]["thermal"].is_null());
+        p["IN"]["volts"] = json!(5);
+        p["IN"]["loadsMa"] = json!({});
+        let r = run(&xml, &p).unwrap();
+        assert!(has(&r, "power.current") && has(&r, "power.thermal"));
+        assert!(r["power"]["rails"][2]["thermal"].is_null());
     }
 }
