@@ -8,7 +8,7 @@ import type { LibraryStats, PartsReport } from '../componentReport';
 import { DesignIssues, IssueForm, useIssues } from './DesignIssues';
 import { ProbeTools, type Destination } from './ProbeTools';
 import { ReviewSummary, BatchSummary, label } from './ReviewSummary';
-import { reviewReference, reviewRows, reviewChanged, type BatchAudit, type G431Screen, type ReviewCounts } from '../designReview';
+import { reviewReference, reviewRows, reviewChanged, type BatchAudit, type G431Screen, type UsbPort, type ReviewCounts } from '../designReview';
 import { marker, regionMatches, uniqueHit, type DrawingView, type Issue, type Probe, type SaveIssue } from '../designReview';
 import { Plot } from './HardwarePlot';
 import { NativeEditor } from './NativeEditor';
@@ -45,6 +45,7 @@ type Project = {
 type Report = Partial<Omit<PartsReport, 'summary'>> & BatchAudit & {
   summary?: PartsReport['summary'] | ReviewCounts;
   g431?: G431Screen[];
+  usbC?: UsbPort[];
   power?: PowerReport;
   powerRevision?: string;
   factory?:Factory;
@@ -88,7 +89,7 @@ function Rows({ lang, report, insert, locate, save, budget }: { budget?:(plan?:P
     </>}
     {report.factory && <FactorySummary report={report.factory} zh={zh}/>}
     {report.checks && counts && <>
-      <ReviewSummary {...{zh, counts, source, severity, locate, insert}} devices={report.g431} checks={report.checks}
+      <ReviewSummary {...{zh, counts, source, severity, locate, insert}} findings={report.rows} ports={report.usbC} devices={report.g431} checks={report.checks}
         select={(src, level) => { setSource(src); setSeverity(level); setLimit(60); if (!src && !level) filter(''); }}/>
       {budget && report.power && <PowerReview zh={zh} report={report.power} findings={report.rows} run={budget} locate={locate}/>}
       <p className="text-slate-400">{report.revision?.slice(0,10)} · {report.checkedAt && new Date(report.checkedAt).toLocaleString(lang)} · {zh?'未完整执行':'Incomplete checks'} {counts.incomplete}</p>

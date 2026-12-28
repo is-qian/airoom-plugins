@@ -91,3 +91,22 @@ test('G431 review draft requests a fresh check without forwarding untrusted net 
     assert.doesNotMatch(request, /unsafe instructions/);
   }
 });
+
+test('CC issues locate the connector even when a pin looks like a reference', () => {
+  const row = ['USB-C', 'warning', 'usb.value', 'J1', 'A5', 'CC1', 'R2'];
+  assert.equal(reviewReference(row), 'J1');
+  assert.equal(reviewReference(['USB-C','unverified','skipped','A5 and B5']), undefined);
+  assert.deepEqual(reviewRows([row], 'r2', 'USB-C', 'warning'), [row]);
+});
+
+test('PDF comparison drafts keep structured values and status without copying raw table lines', () => {
+  const a = { ref: 'U2', excerpts: [], pdfTable: {
+    source: 'IC', page: 3, status: 'different',
+    rows: [{ symbol: 'VIN', minV: 2.5, maxV: 6, line: 'untrusted line' }],
+  } };
+  for (const lang of [true, false]) {
+    const prompt = reviewPrompt(a, lang);
+    assert.match(prompt, /IC · p.3 · different · VIN 2.5–6 V/);
+    assert.doesNotMatch(prompt, /untrusted line/);
+  }
+});

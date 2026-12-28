@@ -1,10 +1,12 @@
-import { screeningPrompt, type BatchAudit, type G431Screen, type ReviewCounts } from '../designReview';
+import { screeningPrompt, type BatchAudit, type G431Screen, type UsbPort, type ReviewCounts } from '../designReview';
 
 type Props = {
   zh: boolean;
   counts: ReviewCounts;
   checks: [string, string, number?, number?, number?][];
   devices?: G431Screen[];
+  ports?: UsbPort[];
+  findings: string[][];
   source: string;
   severity: string;
   select: (source: string, severity: string) => void;
@@ -13,6 +15,23 @@ type Props = {
 };
 
 const labels: Record<string, [string, string]> = {
+  'USB-C': ['USB-C 供电接口', 'USB-C power ports'],
+  'usb.symbol': ['仅支持六脚供电插座', 'Only six-pin power receptacles supported'],
+  'usb.rail': ['核对同组供电或地脚的连接', 'Check paired power or ground connections'],
+  'usb.short': ['接口引脚直接短接', 'Shorted connector pins'],
+  'usb.polarity': ['核实 VBUS 与地的极性', 'Check VBUS and ground polarity'],
+  'usb.shared': ['CC1 与 CC2 同网', 'CC1 and CC2 share a net'],
+  'usb.role': ['核实端口角色及 CC 外围', 'Verify port role and CC circuitry'],
+  'usb.rd': ['核对独立下拉数量', 'Check independent pull-down count'],
+  'usb.value': ['核对 CC 下拉阻值', 'Check CC pull-down resistance'],
+  'hse.path': ['核实时钟连接', 'Check clock connections'],
+  'hse.frequency': ['核实时钟频率及单位', 'Check frequency and units'],
+  'hse.range': ['超出 HSE 频率范围', 'Outside HSE frequency range'],
+  'hse.scaling': ['核实电压档位，Range 2 上限 26 MHz', 'Check voltage scaling, Range 2 limit 26 MHz'],
+  'hse.enable': ['核实振荡器供电和使能', 'Check oscillator supply and enable'],
+  'hse.part': ['频率与振荡器料号不符', 'Frequency differs from oscillator MPN'],
+  'hse.load': ['核实晶体负载电容', 'Verify crystal load capacitors'],
+  'hse.multiple': ['存在多个 HSE 候选', 'Multiple HSE candidates'],
   Power: ['电源树与预算', 'Power budget'],
   'power.unknown': ['无匹配的电气参数', 'No matched electrical data'],
   'power.pinout': ['封装或电源脚不匹配', 'Package or power pin mismatch'],
@@ -98,7 +117,12 @@ export function BatchSummary({ zh, drills, gerbers, batchRevision }: BatchAudit 
   </section>;
 }
 
-export function ReviewSummary({ zh, counts, checks, devices, source, severity, select, locate, insert }: Props) {
+export function ReviewSummary({ zh, counts, checks, devices, ports, findings, source, severity, select, locate, insert }: Props) {
+  const alerts = (ref: string, group: 'usb' | 'hse') => findings
+    .filter(row => row[3] === ref && row[2]?.startsWith(group + '.'))
+    .map(row => <p key={row[row.length - 1]} className={row[1] === 'error' ? 'text-red-300' : 'text-amber-200'}>
+      {label(row[1], zh)} · {label(row[2], zh)} · {row[4]} {group === 'hse' && row[2] !== 'hse.multiple' && (row[2] === 'hse.load' ? row[5] : row[7])}
+    </p>);
   const metrics = [
     ['error', counts.errors, 'text-red-300'],
     ['warning', counts.warnings, 'text-amber-200'],
@@ -128,6 +152,22 @@ export function ReviewSummary({ zh, counts, checks, devices, source, severity, s
           </span>
         </button>)}
     </div>
+    {ports?.map(port => <details key={port.ref} className="border border-slate-700 rounded p-2 space-y-2 break-words">
+      <summary className="cursor-pointer text-teal-200">{port.ref} · USB-C · {zh ? '供电与 CC 下拉' : 'Power and CC pull-downs'}</summary>
+      <button className="cursor-pointer text-teal-300" onClick={() => locate?.(port.ref)}>⌖ {port.ref}</button>
+      {alerts(port.ref, 'usb')}
+      <p>A9 / B9 · VBUS · {port.vbus.map(n => n || '—').join(' / ')}</p>
+      <p>A12 / B12 · GND · {port.ground.map(n => n || '—').join(' / ')}</p>
+      {port.cc.map((line, i) => <div className="border-t border-slate-700 pt-1" key={line.pin}>
+        <p>CC{i+1} · {line.pin} · {line.net || '—'}</p>
+        {line.pulls.map(p => <button key={p.ref} onClick={() => locate?.(p.ref)} className="block cursor-pointer text-teal-300">
+          ⌖ {p.ref} · {p.value} · {p.ohms ?? '?'} Ω
+        </button>)}
+        {!line.pulls.length && <p className="text-amber-200">{zh ? '未找到直接下拉' : 'No direct pull-down'}</p>}
+        {!!line.other.length && <p>{zh ? '其他连接' : 'Other connections'} · {line.other.join(', ')}</p>}
+      </div>)}
+      <p className="text-slate-400">ST AN5225 · {zh ? '按无源受电端的独立 5.1 kΩ 标称下拉筛查。另查端口角色、电流和协议。' : 'Screened for separate nominal 5.1 kΩ passive sink terminations. Verify role, current and protocol.'}</p>
+    </details>)}
     {devices?.map(d => <details key={d.ref} className="border border-slate-700 rounded p-2 space-y-1">
       <summary className="cursor-pointer text-teal-200">{d.ref} · STM32G431 · {zh ? '供电、去耦与启动依据' : 'Supply, bypass and boot evidence'}</summary>
       <p>VDD {d.vdd} · VSS {d.vss} · VBAT {d.vbat}</p>
@@ -138,9 +178,21 @@ export function ReviewSummary({ zh, counts, checks, devices, source, severity, s
         <button className="text-teal-300 cursor-pointer" onClick={() => locate?.(hit.cap)}>⌖ {hit.cap}</button>
         <span>{hit.mm.toFixed(3)} mm · {hit.opposite ? (zh ? '异面' : 'opposite side') : (zh ? '同面' : 'same side')}</span>
       </div>)}
+      {alerts(d.ref, 'hse')}
+      {d.clocks?.length === 0 && <p className="text-slate-400">{zh ? '未识别直连 HSE 候选，请核对时钟来源。' : 'No direct HSE candidate identified. Verify clock source.'}</p>}
+      {d.clocks?.map(clock => <div key={clock.ref} className="my-2 space-y-1 rounded bg-slate-900 p-2 break-words">
+        <strong>HSE · {clock.active ? (zh ? '有源振荡器' : 'Active oscillator') : (zh ? '无源晶体' : 'Passive crystal')}</strong>
+        <p><button className="cursor-pointer text-teal-300" onClick={() => locate?.(clock.ref)}>⌖ {clock.ref}</button> · {clock.value} · {clock.mpn || 'MPN ?'}</p>
+        <p>PF0 · {clock.input || '—'} / PF1 · {clock.output || '—'}</p>
+        {clock.active && <p>VDD · {clock.vdd || '—'} / EN · {clock.enable || '—'}</p>}
+        {clock.caps.map((caps, i) => <p key={i}>PF{i} · {caps.map(c => c.ref + ' ' + c.value).join(', ') || '—'}</p>)}
+        <p className="text-slate-400">{clock.active
+          ? (zh ? '复核 HSE 旁路及电压档位，Range 1 / 2 上限为 48 / 26 MHz。' : 'Verify bypass and scaling. Range 1 / 2 limits are 48 / 26 MHz.')
+          : (zh ? '晶体频率范围 4–48 MHz，另查负载、寄生及起振余量。' : 'Crystal range 4–48 MHz. Check load, parasitics and startup margin.')}</p>
+      </div>)}
       <p>PG10 / NRST · {d.nrst} · 100 nF {d.reset.join(', ') || '—'}</p>
       <p>PB8 / BOOT0 · {d.boot} · ↓ {d.down.join(', ') || '—'} · ↑ {d.up.join(', ') || '—'}</p>
-      <p className="text-slate-400">ST DS12589 Rev 6 · pp. 19, 46, 68, 116–117</p>
+      <p className="text-slate-400">ST DS12589 Rev 6 · pp. 19, 46, 68, 98, 100–101, 116–117</p>
       <p className="text-amber-200">{zh ? '按同网器件计数。距离取最近候选焊盘中心的平面直线距离。另查供电电压、回流路径、模拟去耦与选项字节。' : 'Counts span the rail. Distances are planar to nearest candidate pad centres. Verify voltage, return paths, analog bypass and option bytes separately.'}</p>
       {insert && <button className="text-teal-300 cursor-pointer p-1.5 rounded border border-slate-700" onClick={() => insert(screeningPrompt(d, zh))}>
         {zh ? '插入电路复核请求' : 'Insert circuit review request'}

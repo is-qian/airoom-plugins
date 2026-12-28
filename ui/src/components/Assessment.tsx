@@ -68,6 +68,25 @@ export function PartAssessment({
             <p>{a.pdf.sha256}</p>
           </details>
         )}
+        {a.pdfTable && <section className="mt-2 rounded border border-slate-700 p-2 space-y-1 break-words">
+          <strong>{zh ? 'PDF 工作电压核对' : 'PDF operating voltage check'}</strong>
+          <p>{a.pdfTable.source} · p.{a.pdfTable.page} · {a.pdfTable.heading}</p>
+          <p className={a.pdfTable.status === 'matched' ? 'text-teal-200' : 'text-amber-200'}>
+            {a.pdfTable.status === 'matched' ? (zh ? '所选行与参数库一致' : 'Selected rows match library')
+              : a.pdfTable.status === 'different' ? (zh ? '与参数库不符' : 'Library mismatch')
+              : (zh ? '表格提取不完整' : 'Incomplete table extraction')}
+            {' · '}{a.pdfTable.rows.length}/{a.pdfTable.expected}
+          </p>
+          {a.pdfTable.rows.map(x => <details key={x.symbol}>
+            <summary className={'cursor-pointer ' + (x.matches ? 'text-sky-200' : 'text-amber-200')}>
+              {x.symbol} · {x.minV}–{x.maxV} V
+              {x.typV !== null && ' · ' + (zh ? '典型值 ' : 'typ. ') + x.typV + ' V'}
+              {!x.matches && (zh ? ' · 不一致' : ' · mismatch')}
+            </summary>
+            <p className="text-slate-300">{x.line}</p>
+          </details>)}
+          <p className="text-slate-400">{zh ? '仅核对所列行，未覆盖其他条件和脚注。' : 'Only the listed rows are checked. Review other conditions and footnotes.'}</p>
+        </section>}
         {a.excerpts.map((x) => (
           <div key={x.topic} className="border-t border-slate-800 py-1 break-words">
             <span className="text-teal-200">
