@@ -90,6 +90,8 @@ enum Action {
 #[derive(Deserialize)]
 pub struct Request {
     action: Action,
+    #[serde(default, rename = "regeneratePlacement")]
+    regenerate_placement: bool,
     plan: Option<Value>,
     cad: Option<bool>,
     edit: Option<revision::Edit>,
@@ -129,6 +131,11 @@ pub async fn scoped_query(
         .await
         .map_err(|_| invalid("Hardware service unavailable"))?;
     let root = root.canonicalize()?;
+    if req.regenerate_placement && (agent || !matches!(req.action, Action::Native)) {
+        return Err(invalid(
+            "Placement regeneration requires a user edit preview",
+        ));
+    }
     match req.action {
         Action::BomEdit if !agent => return native::run(root, room, req, false).await,
         Action::BomEdit => return Err(invalid("Only the user can prepare BOM edits")),

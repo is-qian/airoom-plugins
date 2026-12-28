@@ -867,6 +867,52 @@ async fn native_edit_requires_revision_and_rejects_unsafe_names() {
 }
 
 #[tokio::test]
+#[ignore = "Backplane KiCad and sibling airoom-kedit"]
+async fn placement_preview_rebuilds_the_table_only_in_the_approved_copy() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let user = |req| scoped_query(root, req, false, Some("design"));
+    let publish =
+        |preview: &Value| request(json!({"action":"publish","proposal":preview["proposal"]}));
+    let seed = user(request(
+        json!({"action":"native","plan":native::example(7).unwrap()}),
+    ))
+    .await
+    .unwrap();
+    user(publish(&seed)).await.unwrap();
+    let path = seed["project"].as_str().unwrap();
+    let table = root.join(path).with_file_name("placement.csv");
+    fs::write(&table, "stale table").unwrap();
+    let old = Design::open(root, path).unwrap();
+    let edit = |regenerate: bool| {
+        request(json!({"action":"native","path":path,
+        "revision":old.revision,"regeneratePlacement":regenerate,
+        "plan":{"schematic":[{"set":"R1","value":"470"}],"board":[{"import_netlist":{"match_mode":"uuid"}}]}}))
+    };
+    assert!(query(root, edit(true), true).await.is_err());
+    let plain = user(edit(false)).await.unwrap();
+    assert!(plain["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p.as_str().unwrap().ends_with("placement.csv")));
+    let preview = user(edit(true)).await.unwrap();
+    assert_eq!(preview["placement"]["regenerated"], true);
+    let copy = preview["project"].as_str().unwrap();
+    assert!(!root.join(copy).exists());
+    user(publish(&preview)).await.unwrap();
+    assert_eq!(fs::read_to_string(table).unwrap(), "stale table");
+    let new = Design::open(root, copy).unwrap();
+    assert_eq!(preview["copyRevision"], new.revision);
+    let csv = &new.files[&Path::new(copy).with_file_name("placement.csv")];
+    assert!(csv.contains("470"));
+    assert_eq!(
+        production::run(&new).unwrap()["checks"][0],
+        json!(["Placement", "clear", 0])
+    );
+}
+
+#[tokio::test]
 #[ignore = "Backplane KiCad bp.17.3 and sibling airoom-kedit"]
 async fn native_hierarchy_route_and_approval() {
     let ws = tempfile::tempdir().unwrap();

@@ -546,9 +546,23 @@ async fn one(
             }
         }
     }
-    let d = Design::open(&input, &file)?;
+    let mut d = Design::open(&input, &file)?;
     if !d.issues.is_empty() {
         return Err(invalid("Saved sheet hierarchy is incomplete"));
+    }
+    if req.regenerate_placement && !inspection {
+        use sha2::{Digest, Sha256};
+        let csv = export::placement(&d, dir).await?;
+        let digest = format!("{:x}", Sha256::digest(csv.as_bytes()));
+        fs::write(input.join(base).join("placement.csv"), csv)?;
+        d = Design::open(&input, &file)?;
+        let report = production::run(&d)?;
+        if report["checks"][0][1] != "clear" || report["placementRotation"] != true {
+            return Err(invalid(
+                "Generated placement missing or inconsistent with edited PCB",
+            ));
+        }
+        result["placement"] = json!({"regenerated":true,"sha256":digest});
     }
     if let Some(input) = batch {
         bom_edit::plan(&d, &input, true)?;
@@ -791,7 +805,9 @@ async fn one(
         files.insert(rel.to_owned(), bytes.clone());
     }
     let parent = original.map(|o| (file.clone(), o.revision));
-    let record = json!({"project":project,"parent":if parent.is_some(){&file}else{&project},"baseRevision":req.revision.as_deref().unwrap_or(""),"revision":d.fingerprint(Path::new(&folder)),"created":chrono::Utc::now().to_rfc3339(),"note":if note.is_empty(){"Backplane · KiCad 10.99"}else{&note},"edit":null,"edits":edits});
+    let revision = d.relocated_fingerprint(base, Path::new(&folder));
+    result["copyRevision"] = json!(revision);
+    let record = json!({"project":project,"parent":if parent.is_some(){&file}else{&project},"baseRevision":req.revision.as_deref().unwrap_or(""),"revision":revision,"created":chrono::Utc::now().to_rfc3339(),"note":if note.is_empty(){"Backplane · KiCad 10.99"}else{&note},"edit":null,"edits":edits});
     files.insert(
         "airoom-version.json".into(),
         serde_json::to_vec_pretty(&record)?,

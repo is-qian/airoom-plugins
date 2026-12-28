@@ -299,14 +299,27 @@ impl Design {
         Ok(d)
     }
     pub(super) fn fingerprint(&self, prefix: &Path) -> String {
+        self.relocated_fingerprint(Path::new(""), prefix)
+    }
+    pub(super) fn relocated_fingerprint(&self, base: &Path, prefix: &Path) -> String {
         let mut hash = Sha256::new();
         for (key, value) in &self.files {
-            hash.update(prefix.join(key).as_os_str().as_encoded_bytes());
+            hash.update(
+                prefix
+                    .join(key.strip_prefix(base).unwrap_or(key))
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            );
             hash.update([0]);
             hash.update(Sha256::digest(value.as_bytes()));
         }
         for (key, bytes) in &self.steps {
-            hash.update(prefix.join(key).as_os_str().as_encoded_bytes());
+            hash.update(
+                prefix
+                    .join(key.strip_prefix(base).unwrap_or(key))
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            );
             hash.update([0]);
             hash.update(Sha256::digest(bytes));
         }

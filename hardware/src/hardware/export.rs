@@ -2,6 +2,25 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) async fn placement(d: &Design, dir: &Path) -> Result<String> {
+    let pcb = d
+        .board
+        .as_ref()
+        .ok_or_else(|| invalid("PCB required for placement"))?;
+    let args = [
+        "pcb",
+        "export",
+        "pos",
+        "--units",
+        "mm",
+        "--format",
+        "csv",
+        "--exclude-dnp",
+    ];
+    fabrication::output(d, dir, pcb, &args, "placement.csv").await?;
+    project::read(&dir.join("placement.csv"))
+}
+
 pub(super) async fn prepare(
     root: PathBuf,
     room: Option<&str>,
@@ -47,20 +66,6 @@ pub(super) async fn prepare(
         ),
         (
             pcb,
-            vec![
-                "pcb",
-                "export",
-                "pos",
-                "--units",
-                "mm",
-                "--format",
-                "csv",
-                "--exclude-dnp",
-            ],
-            "placement.csv",
-        ),
-        (
-            pcb,
             vec!["pcb", "export", "step", "--board-only"],
             "board.step",
         ),
@@ -82,7 +87,7 @@ pub(super) async fn prepare(
     components::project_lib::check_models(&d, &board)?;
     let assembly = Assembly::read(&board, &refs, &flags)?;
     let mut files = BTreeMap::<PathBuf, Vec<u8>>::new();
-    let placement = project::read(&dir.join("placement.csv"))?;
+    let placement = placement(&d, dir).await?;
     let bom = project::read(&dir.join("bom.csv"))?;
     verify_csv("bom.csv", &bom, &assembly.bom)?;
     verify_csv("placement.csv", &placement, &assembly.placement)?;
