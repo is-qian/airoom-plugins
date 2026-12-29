@@ -1,14 +1,20 @@
 use super::{AiRoomError, Result, SerialPort, SerialStream, Session};
+#[cfg(target_os = "linux")]
 use inotify::{EventMask, Inotify, WatchMask};
 use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::AsRawFd;
+#[cfg(target_os = "linux")]
+use std::os::fd::RawFd;
+#[cfg(target_os = "linux")]
 use tokio::io::unix::AsyncFd;
 use tokio::io::{split, AsyncReadExt, AsyncWriteExt};
 use tokio::time::{timeout, Duration};
 
 pub(super) struct VirtualPort {
     master: SerialStream,
+    #[cfg(target_os = "linux")]
     slave: SerialStream,
+    #[cfg(target_os = "linux")]
     watch: AsyncFd<Inotify>,
 }
 
@@ -23,23 +29,33 @@ pub(super) fn create() -> Result<(String, VirtualPort)> {
             return Err(io::Error::last_os_error().into());
         }
     }
-    // POLLHUP misses close/reopen pairs between polls. Watch the external client only.
-    let watch = Inotify::init()?;
-    watch
-        .watches()
-        .add(&name, WatchMask::OPEN | WatchMask::CLOSE)?;
-    // The watch owns the same nonblocking descriptor until deregistration.
-    let watch = unsafe { AsyncFd::register(watch) }.map_err(io::Error::from)?;
-    Ok((
-        name,
-        VirtualPort {
-            master,
-            slave,
-            watch,
-        },
-    ))
+    #[cfg(target_os = "macos")]
+    {
+        // Darwin flushes unread input on last close and returns EIO on writes while detached.
+        drop(slave);
+        Ok((name, VirtualPort { master }))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // POLLHUP misses close/reopen pairs between polls. Watch the external client only.
+        let watch = Inotify::init()?;
+        watch
+            .watches()
+            .add(&name, WatchMask::OPEN | WatchMask::CLOSE)?;
+        // The watch owns the same nonblocking descriptor until deregistration.
+        let watch = unsafe { AsyncFd::register(watch) }.map_err(io::Error::from)?;
+        Ok((
+            name,
+            VirtualPort {
+                master,
+                slave,
+                watch,
+            },
+        ))
+    }
 }
 
+#[cfg(target_os = "linux")]
 async fn client_changed(
     master: RawFd,
     watch: &mut AsyncFd<Inotify>,
@@ -93,18 +109,29 @@ pub(super) async fn forward(
     port: VirtualPort,
     session: &Session,
 ) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let master = port.master;
+    #[cfg(target_os = "linux")]
     let VirtualPort {
         master,
         slave,
         mut watch,
     } = port;
+    #[cfg(target_os = "linux")]
     let master_fd = master.as_raw_fd();
     let (mut from_client, mut to_client) = split(master);
     let (mut from_device, mut to_device) = split(device);
     let tx = async {
         let mut buf = [0; 4096];
         loop {
-            let n = from_client.read(&mut buf).await?;
+            let n = match from_client.read(&mut buf).await {
+                #[cfg(target_os = "macos")]
+                Ok(0) => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    continue;
+                }
+                read => read?,
+            };
             if n == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
@@ -122,8 +149,12 @@ pub(super) async fn forward(
     };
     let rx = async {
         let mut buf = [0; 4096];
+        #[cfg(target_os = "linux")]
         let mut attached = false;
         loop {
+            #[cfg(target_os = "macos")]
+            let n = from_device.read(&mut buf).await?;
+            #[cfg(target_os = "linux")]
             let n = tokio::select! {
                 biased;
                 state = client_changed(master_fd, &mut watch, &slave) => {
@@ -136,6 +167,12 @@ pub(super) async fn forward(
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
             record(session, "rx", &buf[..n]);
+            #[cfg(target_os = "macos")]
+            match timeout(Duration::from_secs(10), to_client.write_all(&buf[..n])).await? {
+                Err(e) if e.raw_os_error() == Some(libc::EIO) => continue,
+                result => result?,
+            }
+            #[cfg(target_os = "linux")]
             if attached {
                 // Cancel even a partially blocked write when its recipient closes.
                 tokio::select! {

@@ -13,11 +13,11 @@ use tokio_serial::{SerialPort, SerialPortBuilderExt, SerialPortType, SerialStrea
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod monitor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use monitor::VirtualPort;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 type VirtualPort = ();
 
 const MAX_LOG_ENTRIES: usize = 300;
@@ -102,10 +102,38 @@ struct ActivePort {
     finished: CancellationToken,
 }
 
+// Darwin PTYs reject IOSSIOSPEED. Hardware ports must still use the requested speed.
+#[cfg(target_os = "macos")]
+fn is_pseudo_terminal(name: &str) -> bool {
+    let Ok(path) = std::fs::canonicalize(name) else {
+        return false;
+    };
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("ttys"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && path.parent() == Some(std::path::Path::new("/dev"))
+}
+
 // A device can have several paths, including persistent serial aliases.
 #[cfg(unix)]
 fn device_id(name: &str) -> Option<u64> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    #[cfg(target_os = "macos")]
+    let name = {
+        let path = std::fs::canonicalize(name).ok()?;
+        let tty = path.file_name()?.to_str()?.strip_prefix("tty.");
+        if let Some(suffix) = tty {
+            let callout = path.with_file_name(format!("cu.{suffix}"));
+            if callout.exists() {
+                callout
+            } else {
+                path
+            }
+        } else {
+            path
+        }
+    };
     let metadata = std::fs::metadata(name).ok()?;
     metadata
         .file_type()
@@ -261,13 +289,13 @@ impl SerialManager {
         }
 
         let proxy: Option<(String, VirtualPort)> = if monitor {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
                 Some(monitor::create()?)
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             return Err(AiRoomError::Serial(
-                "Serial monitoring requires a Linux host".into(),
+                "Serial monitoring requires Linux or Apple Silicon".into(),
             ));
         } else {
             None
@@ -277,7 +305,15 @@ impl SerialManager {
         }) {
             return Err(AiRoomError::Serial("Selected port no longer exists".into()));
         }
-        let stream = tokio_serial::new(port_name, baud_rate)
+        #[cfg(target_os = "macos")]
+        let baud = if is_pseudo_terminal(port_name) {
+            0
+        } else {
+            baud_rate
+        };
+        #[cfg(not(target_os = "macos"))]
+        let baud = baud_rate;
+        let stream = tokio_serial::new(port_name, baud)
             .open_native_async()
             .map_err(|e| {
                 AiRoomError::Serial(format!("Failed to open {port_name} @ {baud_rate}: {e}"))
@@ -364,7 +400,7 @@ impl SerialManager {
             let result = tokio::select! {
                 _ = stop.cancelled() => Ok(()),
                 result = async {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     if let Some((_, port)) = proxy {
                         return monitor::forward(stream, port, &session).await;
                     }
@@ -578,7 +614,7 @@ fn parse_hex_bytes(input: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
 

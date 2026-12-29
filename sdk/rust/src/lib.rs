@@ -1,3 +1,6 @@
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+compile_error!("airoom extensions require Apple Silicon on macOS.");
+
 pub mod error;
 pub mod models;
 use crate::{error::Result, models::RuntimeEvent};

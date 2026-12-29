@@ -204,6 +204,10 @@ fn resolve_shell_name() -> String {
                 return trimmed.to_string();
             }
         }
+        #[cfg(target_os = "macos")]
+        if Path::new("/bin/zsh").is_file() {
+            return "/bin/zsh".into();
+        }
         if Path::new("/bin/bash").exists() {
             return "/bin/bash".to_string();
         }
@@ -306,10 +310,15 @@ fn spawn_unix_pty_session(
             }
             libc::close(slave_fd);
         }
-        return Err(AiRoomError::Other("Failed to duplicate PTY slave FD".into()));
+        return Err(AiRoomError::Other(
+            "Failed to duplicate PTY slave FD".into(),
+        ));
     }
 
     let mut cmd = Command::new(shell);
+    // A Finder launch has no login shell to set up developer tools.
+    #[cfg(target_os = "macos")]
+    cmd.arg("-l");
     cmd.arg("-i")
         .current_dir(cwd)
         .env("TERM", "xterm-256color")
@@ -437,4 +446,33 @@ impl Drop for TerminalManager {
             entry.value().terminate();
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn project_pty_resizes_and_transports_utf8() {
+    let (tx, mut rx) = broadcast::channel(128);
+    let manager = TerminalManager::new(tx);
+    let cwd = std::env::current_dir().unwrap();
+    assert!(manager.start_session("test", &cwd, 80, 24).unwrap().running);
+    manager.resize_session("test", 92, 36).unwrap();
+    manager
+        .write_input("test", "printf 'Apple%s测试\\n' Silicon; stty size\n")
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        let mut output = String::new();
+        while let Ok(event) = rx.recv().await {
+            if let RuntimeEvent::TerminalOutput { data, .. } = event {
+                output.push_str(&data);
+                if output.contains("AppleSilicon测试") && output.contains("36 92") {
+                    return;
+                }
+            }
+        }
+        panic!("PTY output stream ended early");
+    })
+    .await
+    .unwrap();
+    assert!(!manager.close_session("test", &cwd).running);
+    assert!(manager.write_input("test", "closed").is_err());
 }

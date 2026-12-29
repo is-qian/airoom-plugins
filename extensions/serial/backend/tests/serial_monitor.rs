@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use airoom_plugin_sdk::models::RuntimeEvent;
 use airoom_plugin_serial::SerialManager;
@@ -14,8 +14,18 @@ fn setup() -> (SerialManager, SerialStream, String) {
     (SerialManager::new(events), device, endpoint.name().unwrap())
 }
 
+fn client_baud() -> u32 {
+    if cfg!(target_os = "macos") {
+        0
+    } else {
+        115200
+    }
+}
+
 fn open_client(path: &str) -> SerialStream {
-    tokio_serial::new(path, 115200).open_native_async().unwrap()
+    tokio_serial::new(path, client_baud())
+        .open_native_async()
+        .unwrap()
 }
 
 async fn exchange(sender: &mut SerialStream, receiver: &mut SerialStream, bytes: &[u8]) {
@@ -112,6 +122,7 @@ async fn simultaneous_transfers_preserve_order_and_bytes() {
     drop(endpoint);
     let status = manager.start_monitor("a", &path, 1_500_000).await.unwrap();
     assert_eq!(status.baud_rate, 1_500_000);
+    #[cfg(target_os = "linux")]
     assert_eq!(device.baud_rate().unwrap(), 1_500_000);
     let client = open_client(status.virtual_port.as_ref().unwrap());
     let (mut client_in, mut client_out) = tokio::io::split(client);
@@ -189,7 +200,7 @@ async fn reconnect_discards_unread_input_from_previous_client() {
         // An immediate open may race the close notification, but must never expose OLD.
         client = timeout(Duration::from_secs(1), async {
             loop {
-                if let Ok(next) = tokio_serial::new(name, 115200).open_native_async() {
+                if let Ok(next) = tokio_serial::new(name, client_baud()).open_native_async() {
                     break next;
                 }
                 tokio::task::yield_now().await;
@@ -295,6 +306,7 @@ async fn failed_start_and_stop_allow_regular_serial_io() {
         .await
         .unwrap();
     assert_eq!(direct.baud_rate, 1_500_000);
+    #[cfg(target_os = "linux")]
     assert_eq!(device.baud_rate().unwrap(), 1_500_000);
     assert!(direct.virtual_port.is_none());
     timeout(Duration::from_secs(2), async {
