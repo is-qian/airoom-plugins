@@ -11,7 +11,15 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux-x86_64
+          - runner: macos-26
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +36,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Check native runner
-        run: test "$(cd tooling && python3 -c 'from catalog import native_platform; print(native_platform())')" = "linux-x86_64"
+        run: test "$(cd tooling && python3 -c 'from catalog import native_platform; print(native_platform())')" = "${{ matrix.platform }}"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-3-dev pkg-config
       - run: python3 tooling/test-catalog.py
@@ -54,14 +62,39 @@ jobs:
       - name: Verify standalone template and dependency boundaries
         if: runner.os == 'Linux' && steps.select.outputs.scope == '--all'
         run: bash tooling/test-workspace.sh
+      - uses: astral-sh/setup-uv@v6
+        if: runner.os == 'macOS' && steps.select.outputs.hardware == 'true'
+      - name: Exercise native design, approval, placement, simulation and assembly
+        if: runner.os == 'macOS' && steps.select.outputs.hardware == 'true'
+        run: |
+          bash extensions/hardware/scripts/install-hardware-macos.sh
+          cargo test --locked --release -p airoom-plugin-hardware --lib -- --ignored --test-threads=1 \
+            library_before_project_creation native_hierarchy_route_and_approval standard_step_model \
+            placement_preview_rebuilds_the_table_only_in_the_approved_copy linear_simulation \
+            native_delivery solid_pcba_gap_overlap_coverage_and_revision ranked_local_proposals_preserve_approval_and_rules
       - uses: actions/upload-artifact@v4
         if: steps.select.outputs.scope != ''
         with:
-          name: linux-x86_64
+          name: ${{ matrix.platform }}
           path: ${{ steps.select.outputs.scope == '--all' && 'target/plugin-catalog/' || 'target/extensions/*/plugin-catalog/' }}
           if-no-files-found: error
-  release:
+  verify-distribution:
+    if: github.event_name != 'pull_request'
     needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          path: target/builds
+      - run: python3 tooling/package-plugins.py --from-builds target/builds
+  release:
+    needs: verify-distribution
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
@@ -76,8 +109,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: linux-x86_64
-          path: target/plugin-catalog
+          path: target/builds
       - name: Sign tested assets
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -87,7 +119,7 @@ jobs:
           export PLUGIN_SIGNING_KEY="$(mktemp)"
           trap 'rm -f "$PLUGIN_SIGNING_KEY"' EXIT
           printf '%s\n' "$SIGNING_PEM" > "$PLUGIN_SIGNING_KEY"
-          python3 tooling/package-plugins.py --from-catalog
+          python3 tooling/package-plugins.py --from-builds target/builds
       - name: Publish stable release
         env:
           GH_TOKEN: ${{ github.token }}

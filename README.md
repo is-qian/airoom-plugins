@@ -15,11 +15,13 @@ Install serial tools, a project terminal, or a hardware design workspace in [air
 
 ## Install a plugin
 
-On Linux x86_64, open **Extensions** in the right sidebar and select **Install**. For offline installation or upgrades, download the signed archive from [Releases](https://github.com/is-qian/airoom-plugins/releases/latest), keep its filename, and select **Install or upgrade from archive…** in **Extensions**.
+On Linux x86_64 or a Mac with Apple Silicon, open **Extensions** in the right sidebar and select **Install**. For offline installation or upgrades, download the signed archive from [Releases](https://github.com/is-qian/airoom-plugins/releases/latest), keep its filename, and select **Install or upgrade from archive…** in **Extensions**.
 
 Plugins run with your account permissions and share React with the host. Install only plugins you trust. On supported hosts, enter a GitHub repository URL to install a signed community plugin and check for updates. You can also confirm an unsigned local archive for your own generic plugin. Serial, Terminal and Hardware require official signatures. Projects under the same host account share the installation.
 
-Save terminal work and hardware drafts before upgrading or disabling a plugin. Upgrades preserve the enabled state. Uninstalling leaves projects, agents, and external runtimes in place. For hardware design, see [runtime setup](extensions/hardware/docs/hardware-audit.md#installation-and-verification) and run `bash extensions/hardware/scripts/install-hardware-linux.sh` on Linux.
+Save terminal work and hardware drafts before upgrading or disabling a plugin. Upgrades preserve the enabled state. Uninstalling leaves projects, agents, and external runtimes in place. For hardware design, see [runtime setup](extensions/hardware/docs/hardware-audit.md#installation-and-verification) and run `bash extensions/hardware/scripts/install-hardware-linux.sh` on Linux or `bash extensions/hardware/scripts/install-hardware-macos.sh` on Apple Silicon. Backplane KiCad requires macOS 26 or later.
+
+Choose the package for the machine running the workspace. A local Mac uses `macos-aarch64`. A Linux x86_64 host accessed from a Mac uses `linux-x86_64`. Release v1.2.2 only contains Linux packages. On macOS select a `cu.*` serial device and set the hardware baud rate in airoom. External clients use the virtual port shown in the panel.
 
 ## Documentation
 
@@ -35,7 +37,7 @@ Save terminal work and hardware drafts before upgrading or disabling a plugin. U
 
 ## Build from source
 
-Use Linux x86_64, stable Rust, Node.js 22, npm, Python 3.11 or later, and OpenSSL 3. On Debian or Ubuntu, install `build-essential pkg-config libudev-dev libgtk-3-dev`. The standard build uses this repository's Cargo and npm lockfiles and requires neither the airoom desktop stack nor KiCad.
+Use Linux x86_64 or native Apple Silicon, stable Rust, Node.js 22, npm, Python 3.11 or later, and OpenSSL 3. On macOS, install Xcode Command Line Tools and use an arm64 shell. For development signing, put OpenSSL 3 first on PATH. On Debian or Ubuntu, install `build-essential pkg-config libudev-dev libgtk-3-dev`. The standard build uses this repository's Cargo and npm lockfiles and requires neither the airoom desktop stack nor KiCad.
 
 Each plugin lives in `extensions/<id>/`. Run these commands from the plugin repository root. Reinstall dependencies when switching scopes.
 
