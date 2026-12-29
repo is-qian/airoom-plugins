@@ -9,11 +9,13 @@
 | 串口工具 | [serial](serial/src/main.rs) | [SerialPanel](ui/src/components/SerialPanel.tsx) | 主机有设备访问权限 |
 | 终端 | [terminal](terminal/src/main.rs) | [ProjectTerminal](ui/src/components/ProjectTerminal.tsx) | 项目所在主机有可用 Shell |
 | 硬件设计 | [hardware](hardware/src/main.rs) | [HardwarePanel](ui/src/components/HardwarePanel.tsx) | KiCad 和 CAD 运行时另装 |
+| 像素办公室 | [pixel-office](pixel-office/src/main.rs) | [Pixel Office](ui/src/pixel-office.tsx) | 需要支持房间状态的宿主 |
+| 独立桌宠 | [desktop-pet](desktop-pet/src/main.rs) | [Desktop Pet](ui/src/desktop-pet.tsx) | GTK 3 运行库，悬浮窗需本机 Linux 图形桌面 |
 | Hello 示例 | [examples/hello](examples/hello/src/main.rs) | [Hello](ui/src/Hello.tsx) | 开发示例，默认不发布 |
 
 ## 用户安装
 
-支持新版 airoom 扩展中心和 Linux x86_64 服务端。打开右侧 **扩展**，选择安装。也可以从 [Releases](https://github.com/is-qian/airoom-plugins/releases/latest) 下载已签名的安装包，保留下载包原名，点击 **从插件包安装或升级**。只有经过受信任发布密钥签名的包才能安装。插件以当前账户权限运行，界面与宿主共享 React 环境。只安装信任的插件。
+支持新版 airoom 扩展中心和 Linux x86_64 服务端。打开右侧 **扩展**，选择安装。也可以从官方仓库的 Releases 下载已签名的安装包，保留下载包原名，点击 **从本地插件包安装或升级**。新版宿主也支持输入 GitHub 仓库链接安装和更新签名社区插件，或确认安装自己开发的未签名通用插件包。串口、终端和硬件设计仍需官方签名。插件以当前账户权限运行，界面与宿主共享 React 环境。只安装信任的插件。
 
 主机按账户共享安装。升级或禁用前先保存终端和硬件草稿。升级保留原启用状态。卸载保留工程、员工和外部运行时。硬件运行时可单独执行 `bash scripts/install-hardware-linux.sh` 安装，详见[硬件配置](docs/hardware-audit_zh.md#安装与验证)、[原生编辑](docs/kicad-native_zh.md)和[器件库、工程导入与 BOM 编辑](docs/component-library_zh.md)。
 
@@ -31,7 +33,7 @@
 
 ## 独立构建
 
-使用 Linux x86_64、当前 stable Rust、Node.js 22、npm、Python 3.11 以上、OpenSSL 3。Debian 和 Ubuntu 构建依赖包括 `build-essential pkg-config libudev-dev`。无需 airoom 源码、桌面组件或 KiCad。
+使用 Linux x86_64、当前 stable Rust、Node.js 22、npm、Python 3.11 以上、OpenSSL 3。Debian 和 Ubuntu 构建依赖包括 `build-essential pkg-config libudev-dev libgtk-3-dev`。无需 airoom 源码、桌面组件或 KiCad。
 
 ```sh
 npm --prefix ui ci

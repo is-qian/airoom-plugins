@@ -9,13 +9,15 @@ Install serial tools, a project terminal, or a hardware design workspace in [air
 | Serial tools | [serial](serial/src/main.rs) | [SerialPanel](ui/src/components/SerialPanel.tsx) | Access to the serial device |
 | Terminal | [terminal](terminal/src/main.rs) | [ProjectTerminal](ui/src/components/ProjectTerminal.tsx) | A shell on the project host |
 | Hardware design | [hardware](hardware/src/main.rs) | [HardwarePanel](ui/src/components/HardwarePanel.tsx) | Separate KiCad and CAD runtimes for advanced features |
+| Pixel Office | [pixel-office](pixel-office/src/main.rs) | [Pixel Office](ui/src/pixel-office.tsx) | Host with room activity support |
+| Desktop Pet | [desktop-pet](desktop-pet/src/main.rs) | [Desktop Pet](ui/src/desktop-pet.tsx) | GTK 3 runtime, local Linux desktop for the floating window |
 | Hello example | [examples/hello](examples/hello/src/main.rs) | [Hello](ui/src/Hello.tsx) | Development only, excluded from releases by default |
 
 ## Install a plugin
 
 On a Linux x86_64 server with a recent airoom host, open **Extensions** in the right sidebar and select **Install**. For offline installation or upgrades, download the signed archive from [Releases](https://github.com/is-qian/airoom-plugins/releases/latest), keep its filename, and select **Install or upgrade from archive…** in **Extensions**.
 
-Plugins run with your account permissions and share React with the host. Install only plugins you trust. The host accepts packages signed by a trusted publisher. Projects under the same host account share the installation.
+Plugins run with your account permissions and share React with the host. Install only plugins you trust. On supported hosts, enter a GitHub repository URL to install a signed community plugin and check for updates. You can also confirm an unsigned local archive for your own generic plugin. Serial, Terminal and Hardware require official signatures. Projects under the same host account share the installation.
 
 Save terminal work and hardware drafts before upgrading or disabling a plugin. Upgrades preserve the enabled state. Uninstalling leaves projects, agents, and external runtimes in place. For hardware design, see [runtime setup](docs/hardware-audit.md#installation-and-verification) before running `bash scripts/install-hardware-linux.sh`.
 
@@ -33,7 +35,7 @@ Save terminal work and hardware drafts before upgrading or disabling a plugin. U
 
 ## Build from source
 
-Use Linux x86_64, stable Rust, Node.js 22, npm, Python 3.11 or later, and OpenSSL 3. On Debian or Ubuntu, install `build-essential pkg-config libudev-dev`. The standard build uses this repository's Cargo and npm lockfiles and requires neither the airoom desktop stack nor KiCad.
+Use Linux x86_64, stable Rust, Node.js 22, npm, Python 3.11 or later, and OpenSSL 3. On Debian or Ubuntu, install `build-essential pkg-config libudev-dev libgtk-3-dev`. The standard build uses this repository's Cargo and npm lockfiles and requires neither the airoom desktop stack nor KiCad.
 
 ```sh
 npm --prefix ui ci

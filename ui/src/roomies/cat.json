@@ -1,0 +1,40 @@
+{
+  "colors": {
+    "#":"302239","p":"ff958b","w":"fff5dc","s":"efc392","g":"66decd","r":"ef536c","y":"ffde72",
+    "b":"68e7f3","v":"aaa4ff"
+  },
+  "coats": [
+    {"a":"ffb54b","d":"d97737","l":"ffda83"},
+    {"a":"a3b5df","d":"677cac","l":"d0deff"},
+    {"a":"f5dcd7","d":"ce979c","l":"fff8e7"}
+  ],
+  "cat": [
+    "....##..........##....",
+    "...#ll#........#ll#...",
+    "...#aal#......#laa#...",
+    "...#apal######lapa#...",
+    "...#appalaadaalppa#...",
+    "..#laaaaadaadaaaaal#..",
+    "..#laaaaaaaawwwaaaa#..",
+    ".#daaaaaaaawwwwwwaad#.",
+    ".#daaa##aawwww##wwad#.",
+    ".#aaaaw#aawwwww#wwwa#.",
+    ".#aapp##wwwwww##wppw#.",
+    "..#awwwww#ww#wwwwww#..",
+    "..#wwwwwww##wwwwwww#..",
+    "...##swwwwwwwwwws##...",
+    ".....##gggggggg##..##.",
+    ".....#daaggygaaa#.#la#",
+    "....#daawwwwwwaad##aa#",
+    "....#dawwwwwwwwaad#d#.",
+    "....#adawwwwwwaadada#.",
+    "....#aadwwwwwwdaad##..",
+    ".....#ww#ssss#ww##....",
+    "......##########......"
+  ],
+  "heart": [".rr.rr.","rpprrpr","rprrrrr",".rrrrr.","..rrr..","...r..."],
+  "fish": ["..bbbb..b",".bwbbb.bb","bb#bbbbbb",".bbggg.gg","..gggg..g"],
+  "waiting": ["..yyyyy..",".yyyyyyy.","yyy###yyy","yyy###yyy","yyyy#yyyy","yyyyyyyyy",".yyy#yyy.","..yyyyy..","...yy...."],
+  "busy": ["...b...",".b.b.b.","b..b..b",".b.b.b.","...b..."],
+  "sleep": ["vvvv","..v.",".v..","vvvv"]
+}

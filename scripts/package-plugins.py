@@ -28,6 +28,16 @@ if not key and os.getenv("RELEASE_TAG"):
     raise SystemExit("Signing key required for release")
 
 
+def publisher_key():
+    der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", root / "release.pub", "-outform", "DER"])
+    if len(der) != 44 or not der.startswith(bytes.fromhex("302a300506032b6570032100")):
+        raise ValueError("Expected an Ed25519 release public key")
+    return der[-32:].hex()
+
+
+public_key = publisher_key() if key else None
+
+
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -46,7 +56,7 @@ def signed(data, path):
                         "-in", msg, "-out", sig], check=True)
         subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey",
                         root / "release.pub", "-in", msg, "-sigfile", sig], check=True)
-        path.write_text(json.dumps(dict(payload=raw, signature=sig.read_bytes().hex())))
+        path.write_text(json.dumps(dict(payload=raw, signature=sig.read_bytes().hex(), publicKey=public_key)))
 
 
 for old in dest.glob("airoom-*-linux-x86_64.tar.gz"):

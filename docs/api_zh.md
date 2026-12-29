@@ -59,7 +59,7 @@ type PanelProps = {
 
 每个归档按 `airoom-<id>-<version>-linux-x86_64.tar.gz` 命名，内部只有 `<id>/plugin.json`、`<id>/panel.js`、`<id>/airoom-plugin-<id>`。hardware 额外允许三个辅助程序、Backplane-LICENSE、skills.json、tool.json。禁止链接、重复文件、其他路径或额外文件。压缩包最多 24 MiB，解压流最多 128 MiB，单文件小于 64 MiB，清单最多 64 KiB。
 
-清单签名覆盖 payload 字符串的原始 UTF-8 字节。Ed25519 签名编码为十六进制，外层 JSON 字段为 payload 和 signature。payload 解码后有 id、api、version、platform、title、description 和 sha256，其中 sha256 将各文件名映射到小写十六进制摘要。浏览器和桌面 UI 在加载面板前会再次核对签名与脚本摘要。
+清单签名覆盖 payload 字符串的原始 UTF-8 字节。Ed25519 签名编码为十六进制，外层 JSON 字段为 `payload`、`signature`，社区签名目录与清单还应包含 `publicKey`（32 字节 Ed25519 公钥的小写十六进制）。payload 解码后有 id、api、version、platform、title、description 和 sha256，其中 sha256 将各文件名映射到小写十六进制摘要。浏览器和桌面 UI 在加载面板前会再次核对签名与脚本摘要。
 
 ## 可选技能和 BMAD 检查
 
@@ -82,3 +82,12 @@ type PanelProps = {
 2. 独立测试握手、关闭和重新启动。不应在握手阶段产生持久副作用。
 3. 使用受信任的开发构建检查面板安装、禁用、重启、升级和卸载。确认工作区文件不受影响。
 4. 对调两个包、改动一个文件或破坏签名，宿主应该拒绝安装。升级失败时原版本仍可打开。
+
+## Roomies 面板
+
+两个可选面板独立打包。办公室使用像素图集，桌宠的面板与悬浮窗共用矢量素材，运行时两个插件互不调用。专用属性由新版宿主提供，普通插件仍使用原有 API 1。
+
+- `pixel-office` 接收 `team` 和 `openChat(id)`。每个成员包含 `id`、`name`、`role` 和 `mood`。缺少 `team` 表示宿主未支持，空数组表示没有当前成员。面板不向进程转发房间数据。
+- `desktop-pet` 接收 `active`、`localDesktop` 和房间汇总 `mood`。宿主保留该组件以便收起侧栏后仍可更新悬浮窗。仅本机桌面端发送 query。动作包括 `status`、`show`、`hide`、`heart`、`fish`、`toy`、`sleep` 和 `update`。`update` 需要 `mood` 为 idle、busy 或 waiting，可同时传入画风 `style` 和毛色 `coat`（整数 0 至 2）、边长 `size`（整数 90 至 280，默认 180）和布尔值 `follow`、`quiet`、`alerts`、`english`。减少动态时暂停目光跟随。玩耍期间仍显示已开启的审批标记。`show` 可携带同一组参数，省略 `mood` 时沿用上次设置。成功返回 `{visible: boolean}`。只有 show 初始化图形显示。浏览器和 SSH 的控制请求由新版宿主拒绝。
+
+在本地 Linux 图形桌面运行 `cargo run --locked -p airoom-plugin-desktop-pet -- --preview` 可单独预览桌宠，右键选择「退出」。虚拟 X11 测试使用 `GDK_BACKEND=x11 xvfb-run -a cargo test --locked -p airoom-plugin-desktop-pet --test lifecycle -- --include-ignored`。无显示环境运行普通测试即可。

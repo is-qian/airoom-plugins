@@ -6,7 +6,7 @@
 
 Enable GitHub Actions and protect the `plugin-release` environment with tag restrictions and reviewers. Configure its `PLUGIN_SIGNING_PEM` Actions secret with the Ed25519 PEM private key corresponding to [release.pub](../release.pub). Keep private keys outside the repository, logs, artifacts, and pull requests. The release workflow verifies signatures against the repository public key and stops if the key is absent or mismatched. Branch and pull request builds run without the signing key.
 
-The airoom host stores the same raw 32-byte public key in hex as `publicKey` in `ui/src/pluginTrust.json`. For an independent distribution or local development, use isolated checkouts and a private directory accessible only to your account. Run the following in the development plugin checkout. It writes `release.pub`, so keep it separate from the official checkout and preserve existing keys.
+On hosts with GitHub installation support, you can import your own unsigned generic development archive and explicitly confirm it. To publish independently, configure your own Ed25519 signing key in your plugin repository. Use the commands below in a separate checkout. They write `release.pub`, so preserve existing keys and keep the official checkout unchanged.
 
 ```sh
 umask 077
@@ -17,7 +17,7 @@ openssl pkey -in "$PLUGIN_SIGNING_KEY" -pubout -out release.pub
 openssl pkey -pubin -in release.pub -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n'
 ```
 
-Copy only the final **public key** into `publicKey` in the development host. Rebuild its UI and Rust host when setting up trust or rotating the public key. Run `WITH_EXAMPLE=1 bash scripts/build-plugins-linux.sh`, use the development host's package installer to select the Hello archive, then open Hello and click its button to verify the response. Development packages work only on hosts that trust that key.
+Signed builds include the public key as `publicKey` in both the catalog and manifest envelopes. Share the final public key output separately for verification. Publish the catalog and its archives together in a GitHub Release. Users enter the repository URL in Extensions. Keep the repository, plugin ID and signing key stable, increment the plugin version and publish a new tag for each update. The official catalog still uses the host's built-in key. Older hosts require an upgrade.
 
 ## GitHub Actions
 

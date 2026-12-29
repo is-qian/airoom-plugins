@@ -19,5 +19,20 @@
     "description": "KiCad editing, simulation, enclosures and fabrication checks.",
     "entry": "./components/HardwarePanel",
     "exports": "HardwarePanel"
+  },
+  {
+    "id": "pixel-office",
+    "title": "Pixel Office",
+    "description": "Watch the current team work in a live pixel office.",
+    "entry": "./pixel-office",
+    "exports": "Panel"
+  },
+  {
+    "id": "desktop-pet",
+    "platforms": ["linux-x86_64"],
+    "title": "Desktop Pet",
+    "description": "An interactive desktop cat with three illustration styles and room activity alerts.",
+    "entry": "./desktop-pet",
+    "exports": "Panel"
   }
 ]

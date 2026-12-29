@@ -68,7 +68,7 @@ Name each archive `airoom-<id>-<version>-linux-x86_64.tar.gz`. Include only `<id
 | Individual file | Less than 64 MiB |
 | Manifest | 64 KiB |
 
-The outer JSON contains `payload` and `signature`. Sign the exact UTF-8 bytes of the payload string and encode the Ed25519 signature as hex. The decoded payload contains `id`, `api`, `version`, `platform`, `title`, `description`, and `sha256`. The last field maps each filename to its lowercase hex digest. Browser and desktop clients verify the signature and script digest again before loading the panel.
+The outer JSON contains `payload` and `signature`. Community catalogs and manifests also include `publicKey`, the 32-byte Ed25519 public key in lowercase hex. Sign the exact UTF-8 bytes of the payload string and encode the Ed25519 signature as hex. The decoded payload contains `id`, `api`, `version`, `platform`, `title`, `description`, and `sha256`. The last field maps each filename to its lowercase hex digest. Browser and desktop clients verify the signature and script digest again before loading the panel.
 
 ## Optional skills and BMAD checks
 

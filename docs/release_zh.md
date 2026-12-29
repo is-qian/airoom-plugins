@@ -6,7 +6,7 @@
 
 为仓库启用 GitHub Actions，配置受保护的 plugin-release 环境，限制发布标签和审批人。在该环境的 Actions secret `PLUGIN_SIGNING_PEM` 中配置与 [release.pub](../release.pub) 对应的 Ed25519 PEM 私钥。私钥保存在仓库之外，禁止写入代码、日志、构建产物和 PR。签名步骤会用仓库公钥回验，密钥缺失或不匹配时停止发布。普通分支构建和 PR 不使用签名私钥。
 
-airoom 的 `ui/src/pluginTrust.json` 中 publicKey 是同一公钥的原始 32 字节十六进制。独立分发或本地开发可在隔离副本中建立自己的信任链。先创建仅本人可读的专用目录，然后执行以下命令。不要覆盖已有私钥或官方仓库的信任配置。
+使用支持 GitHub 安装的 airoom 时，自己开发的通用插件可直接从本地导入未签名开发包并确认。独立发布时，在自己的插件仓库配置自己的 Ed25519 公钥和签名私钥。以下命令仅在独立副本中执行，会写入 `release.pub`。不要覆盖官方仓库或其他作者的密钥。
 
 ```sh
 umask 077
@@ -17,7 +17,7 @@ openssl pkey -in "$PLUGIN_SIGNING_KEY" -pubout -out release.pub
 openssl pkey -pubin -in release.pub -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n'
 ```
 
-将最后一行的**公钥**写到独立宿主开发副本的 publicKey，重新构建该副本的 UI 和 Rust 宿主。仅初次建立信任或轮换公钥时需重建。生成示例包可运行 `WITH_EXAMPLE=1 bash scripts/build-plugins-linux.sh`。在开发宿主用「从插件包安装或升级」选择 Hello 压缩包，打开 Hello 并点击按钮验证返回值。开发密钥生成的包只在信任它的宿主上生效。
+签名打包时脚本会在 `catalog.json` 和 `plugin.json` 外层写入 `publicKey`。请向用户提供最后一行输出的公钥以便核对。将签名目录及其列出的归档发布至同一 GitHub Release，用户在扩展中心输入仓库链接即可安装。更新时保持仓库、插件 ID 和签名密钥一致，递增插件版本并发布新标签。官方目录继续使用宿主内置信任配置。旧版宿主需要先升级。
 
 ## GitHub Actions
 
