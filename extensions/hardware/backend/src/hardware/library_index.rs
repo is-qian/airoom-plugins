@@ -29,7 +29,7 @@ pub(super) fn cache() -> Result<PathBuf> {
 
 impl Index {
     pub fn open() -> Result<Self> {
-        let base = cli::runtime("bp-17.3/share/kicad").unwrap_or_default();
+        let base = cli::library().unwrap_or_default();
         let disk = cache()
             .and_then(|dir| Connection::open(dir.join("libraries-v1.sqlite")).map_err(db_error));
         disk.and_then(|db| Self::load(db, &base, true))

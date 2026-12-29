@@ -23,7 +23,7 @@
 
 员工查询 components 和 component_pins 每次最多返回 40 行，可按 query 过滤并按 offset 翻页。汇总数据对应整个工程。工程读取前后复核设计版本，资料缓存和工具版本应另行记录。资料内容按外部数据处理。
 
-SQLite 只缓存随附库文件标识和相对路径。目录变动触发事务重建，持久缓存不可用时尝试内存索引。文档以 SHA-256 命名。Linux 默认缓存位于 `~/.cache/dev.airoom.desktop/components`，可用 XDG_CACHE_HOME 隔离测试。关闭插件后可删除缓存，下次查询重建索引，文档需重新下载。
+SQLite 只缓存随附库文件标识和相对路径。目录变动触发事务重建，持久缓存不可用时尝试内存索引。文档以 SHA-256 命名。macOS 默认缓存位于 `~/Library/Caches/dev.airoom.desktop/components`。Linux 默认缓存位于 `~/.cache/dev.airoom.desktop/components`，可用 XDG_CACHE_HOME 隔离测试。关闭插件后可删除缓存，下次查询重建索引，文档需重新下载。
 
 ## 扩展与验证
 
@@ -91,7 +91,7 @@ cargo test --locked -p airoom-plugin-hardware --lib archived_drawings_require_bo
 
 在原理图、PCB 正面或背面选择「圈选批注」，拖选区域，填写说明和风险等级，再点击「记录问题」。器件审查和含可识别位号的 ERC、DRC、综合检查行也可记录问题。展开「图纸批注与问题」可定位、插入聊天、标为已解决、重新打开或确认删除。切换图纸前请保存草稿。
 
-- 本地 SQLite 按工作目录、房间和工程相对路径隔离。Linux 默认文件为 `~/.local/share/dev.airoom.desktop/hardware/reviews.sqlite`，可通过 XDG_DATA_HOME 指定测试目录。内容保存在本机，未加密，未写入 KiCad 工程或生产包。每个范围最多 300 条，每条说明上限 1000 字符。
+- 本地 SQLite 按工作目录、房间和工程相对路径隔离。macOS 使用 `~/Library/Application Support/dev.airoom.desktop/hardware/reviews.sqlite`。Linux 默认文件为 `~/.local/share/dev.airoom.desktop/hardware/reviews.sqlite`，可通过 XDG_DATA_HOME 指定测试目录。内容保存在本机，未加密，未写入 KiCad 工程或生产包。每个范围最多 300 条，每条说明上限 1000 字符。
 - 仅相同工程版本可定位。圈选框使用整张导出图左上角为原点的 X、Y、宽、高百分比，还须匹配视图、页序、图名及图纸摘要。摘要忽略 KiCad 自动写入的导出时间标题。版本变化时保留旧问题并停止叠加。另存工程使用新的独立列表。
 - 解决、重开、删除均检查问题版本，并发冲突时刷新列表再复核。解决状态由记录者维护，不影响 ERC、DRC 或生产审批。
 

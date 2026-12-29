@@ -107,8 +107,11 @@ fn check() -> Result<Value, &'static str> {
 }
 
 fn main() {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     for (resource, limit) in [
+        #[cfg(target_os = "macos")]
+        (libc::RLIMIT_CPU, 90),
+        #[cfg(target_os = "linux")]
         (libc::RLIMIT_AS, 1024 * 1024 * 1024),
         (libc::RLIMIT_CORE, 0),
     ] {

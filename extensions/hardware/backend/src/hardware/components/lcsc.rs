@@ -32,7 +32,7 @@ async fn execute(dir: &Path, cmd: &mut Command, error: &str) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     unsafe {
         cmd.pre_exec(|| {
             for (key, max) in [(libc::RLIMIT_FSIZE, 8u64 << 20), (libc::RLIMIT_CPU, 20)] {
@@ -367,7 +367,7 @@ pub(in crate::hardware) async fn run(
             converter(dir, offline).await?;
             execute(
                 dir,
-                Command::new("python3").args(["-I", "-S", "-c", include_str!("easyeda.py"), &code]),
+                cli::utility("python3").args(["-I", "-S", "-c", include_str!("easyeda.py"), &code]),
                 "Conversion failed. Check Python 3, package data and symbol identity",
             )
             .await?;

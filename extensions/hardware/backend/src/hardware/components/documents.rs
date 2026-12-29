@@ -180,7 +180,7 @@ pub(super) async fn extract(data: Vec<u8>) -> Result<String> {
     let output = tmp.path().join("pages.txt");
     fs::write(&input, data)?;
     execute(
-        Command::new("pdftotext")
+        cli::utility("pdftotext")
             .args(["-layout", "-enc", "UTF-8"])
             .arg(input)
             .arg(&output),

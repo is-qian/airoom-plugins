@@ -115,10 +115,11 @@ async fn execute(dir: &Path, path: &str, plan: &Value) -> Result<Value> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     unsafe {
         cmd.pre_exec(|| {
             for (key, max) in [
+                #[cfg(target_os = "linux")]
                 (libc::RLIMIT_AS, 6u64 << 30),
                 (libc::RLIMIT_FSIZE, 64 << 20),
                 (libc::RLIMIT_CPU, 90),

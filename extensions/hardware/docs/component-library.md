@@ -23,7 +23,7 @@
 
 Agent calls to `components` and `component_pins` return up to 40 rows per page. Filter with `query` and paginate with `offset`. Summaries cover the entire project. Reads check the design revision before and after. Record cache and tool versions separately and treat document content as external data.
 
-SQLite indexes only bundled identifiers and relative paths. Directory changes trigger transactional rebuilds. An in-memory index provides a fallback. Documents use SHA-256 filenames. Linux defaults to `~/.cache/dev.airoom.desktop/components`. Set `XDG_CACHE_HOME` for isolated tests. Removing the cache after closing the plugin triggers a rebuild on the next query and requires downloading documents again.
+SQLite indexes only bundled identifiers and relative paths. Directory changes trigger transactional rebuilds. An in-memory index provides a fallback. Documents use SHA-256 filenames. macOS uses `~/Library/Caches/dev.airoom.desktop/components`. Linux defaults to `~/.cache/dev.airoom.desktop/components`. Set `XDG_CACHE_HOME` for isolated tests. Removing the cache after closing the plugin triggers a rebuild on the next query and requires downloading documents again.
 
 ## Extend and test the library
 
@@ -91,7 +91,7 @@ Enter an exact reference such as `U2` to locate it in a schematic or PCB overvie
 
 Select a region on a schematic or either PCB face, enter a description and severity, and record the issue. Component cards and ERC, DRC, or combined review rows with a recognizable reference can also create issues. The issue list supports locating, inserting into chat, resolving, reopening, and confirmed deletion. Save drafts before switching drawings.
 
-Linux stores unencrypted local SQLite records in `~/.local/share/dev.airoom.desktop/hardware/reviews.sqlite`. Override `XDG_DATA_HOME` for tests. Each working directory, room, and project-relative path has its own list of up to 300 records with 1,000 characters each. Project and production files exclude annotations.
+macOS stores local review records in `~/Library/Application Support/dev.airoom.desktop/hardware/reviews.sqlite`. Linux stores unencrypted local SQLite records in `~/.local/share/dev.airoom.desktop/hardware/reviews.sqlite`. Override `XDG_DATA_HOME` for tests. Each working directory, room, and project-relative path has its own list of up to 300 records with 1,000 characters each. Project and production files exclude annotations.
 
 Location requires the same revision. Region boxes store x, y, width, and height as percentages from the top left of the full export. View, page index, drawing name, and digest must match. Digests ignore the export timestamp title. Old issues remain visible without overlays after changes. A saved copy has its own list. Updates and deletions check the record version. Refresh after a conflict. Issue status has no effect on ERC, DRC, or approval.
 

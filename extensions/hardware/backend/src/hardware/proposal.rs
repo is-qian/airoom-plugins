@@ -43,7 +43,7 @@ fn schedule(p: Proposal) -> Result<()> {
 }
 
 pub(super) fn finish_dir(tmp: tempfile::TempDir, target: &Path) -> Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
         let cpath =
@@ -51,7 +51,8 @@ pub(super) fn finish_dir(tmp: tempfile::TempDir, target: &Path) -> Result<()> {
         let from = cpath(tmp.path())?;
         let to = cpath(target)?;
         // Never replace even an empty directory created during review.
-        if unsafe {
+        #[cfg(target_os = "linux")]
+        let result = unsafe {
             libc::renameat2(
                 libc::AT_FDCWD,
                 from.as_ptr(),
@@ -59,12 +60,14 @@ pub(super) fn finish_dir(tmp: tempfile::TempDir, target: &Path) -> Result<()> {
                 to.as_ptr(),
                 libc::RENAME_NOREPLACE,
             )
-        } != 0
-        {
+        };
+        #[cfg(target_os = "macos")]
+        let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+        if result != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         if target.symlink_metadata().is_ok() {
             return Err(invalid("Project already exists"));
@@ -140,4 +143,20 @@ pub(super) fn stage(
         created: Instant::now(),
     })?;
     Ok(id)
+}
+
+#[test]
+fn approved_copy_never_replaces_an_existing_empty_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("Board");
+    fs::create_dir(&target).unwrap();
+    let tmp = tempfile::tempdir_in(root.path()).unwrap();
+    fs::write(tmp.path().join("new"), "copy").unwrap();
+    assert!(finish_dir(tmp, &target).is_err());
+    assert!(target.is_dir() && !target.join("new").exists());
+    let tmp = tempfile::tempdir_in(root.path()).unwrap();
+    fs::write(tmp.path().join("new"), "copy").unwrap();
+    let free = root.path().join("Copy");
+    finish_dir(tmp, &free).unwrap();
+    assert!(free.join("new").is_file());
 }

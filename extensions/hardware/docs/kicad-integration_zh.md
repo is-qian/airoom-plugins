@@ -28,7 +28,7 @@
 - 点击 BOM、网表、ERC 或 DRC 生成对应报告。筛选后点击一行可将内容插入聊天草稿。简图沿用文件中的原始位号，重复子图的实际位号以整套图纸和网表为准。
 - 普通聊天中，具备文件权限且使用内置工具的模型可以调用 `hardware_query`。先用 `discover` 发现工程，再用 `inspect` 获取版本与图页。用相同的 `path` 和 `revision` 调用 `netlist`、`bom`、`erc` 或 `drc`。可用 `query` 筛选，`offset` 翻页，每次最多 40 行。BMAD 保持原有工具范围。
 
-运行时优先从 PATH 的绝对目录查找 `kicad-cli`。Linux x86_64 还会查找用户数据目录中的 `dev.airoom.desktop/kicad/usr/bin/kicad-cli`。本次验证版本为 9.0.8。没有 CLI 时可浏览简图。只对可信工程执行 CLI，临时副本不提供操作系统级隔离。
+运行时优先从 PATH 的绝对目录查找 `kicad-cli`。Linux x86_64 还会查找用户数据目录中的 `dev.airoom.desktop/kicad/usr/bin/kicad-cli`。Apple Silicon 还会依次检查个人和系统「应用程序」目录里的 `KiCad/KiCad.app`、`KiCad.app`，最后尝试[已安装的 Backplane CLI](hardware-audit_zh.md#安装与验证)。Linux 原有验证版本为 9.0.8。没有 CLI 时可浏览简图。只对可信工程执行 CLI，临时副本不提供操作系统级隔离。
 
 扫描跳过隐藏项、常见构建目录和符号链接，最多检查 30000 项并列出 500 个设计。单文件及单项输出上限 8 MiB，工程输入上限 32 MiB，最多 128 页、24 层。仅支持普通相对图页路径，拒绝父目录引用、变量及符号链接。缺页或循环时禁用 CLI。CLI 最多并发两项，每项限时 30 秒。输入摘要覆盖同名工程、设计规则、PCB、根图和子图。另纳入同目录本地库、工艺档案及贴装表。仅允许受支持的本地库表条目进入临时工程。具有配对原理图时 DRC 同时检查一致性，结果中查看 schematic_parity_checked。错误数为零不能作为投板结论。
 

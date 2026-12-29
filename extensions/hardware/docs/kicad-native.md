@@ -330,7 +330,7 @@ Approval creates `hw-fab-*` with copper, both sides of mask, paste and silkscree
 
 The Rust port from [Backplane 69730fe](https://github.com/BackplaneWorks/Backplane/tree/69730fe2aa95316229e8f16f71877e3b2f295194) retains the [MIT license](../tools/airoom-kedit/src/Backplane-LICENSE). It includes knew, kedit, kroute, sch_sym, sch_plan, sch_audit and related modules, bp-placement for board layout, and nng, proto, fl, and sexpr from bp-kicad-core. The standalone `airoom-kedit` process implements Call, encodes requests using runtime descriptors, and serializes headless KiCad calls on staged projects. Adaptations cover initialization, sockets, sheet selection, power symbols, synchronization paths, library restrictions, and cleanup. airoom supplies previews and checks.
 
-On Linux x86_64 use `extensions/hardware/scripts/install-hardware-linux.sh`. The hardware extension supplies the helpers separately from the host. Editing needs Backplane KiCad 10.99.0-bp.17.3, API 2. Standard KiCad 9 CLI still reads legacy projects. Native saving can upgrade formats. Retain originals and open new copies with the matching KiCad version.
+On Linux x86_64 use `extensions/hardware/scripts/install-hardware-linux.sh`. On Apple Silicon use `extensions/hardware/scripts/install-hardware-macos.sh`. The Mac editor requires macOS 26 or later. See [installation and verification](hardware-audit.md#installation-and-verification). The hardware extension supplies the helpers separately from the host. Editing needs Backplane KiCad 10.99.0-bp.17.3, API 2. Standard KiCad 9 CLI still reads legacy projects. Native saving can upgrade formats. Retain originals and open new copies with the matching KiCad version.
 
 ## Tool protocol
 

@@ -5,7 +5,9 @@ fn prepare(text: &str, d: &Design, dir: &Path) -> Result<String> {
     let pcb = sexpr::Node::parse(text)?;
     components::project_lib::check_models(d, &pcb)?;
     let mut result = text.to_owned();
-    let base = cli::runtime("bp-17.3/share/kicad/3dmodels")
+    let base = cli::library()
+        .map(|base| base.join("3dmodels"))
+        .filter(|p| p.is_dir())
         .ok_or_else(|| invalid("Missing model library"))?;
     for f in pcb.all("footprint") {
         for m in f.all("model") {
@@ -68,7 +70,9 @@ pub(super) async fn run(d: &Design, agent: bool) -> Result<Value> {
         .env("KICAD_CONFIG_HOME", root.join("config"))
         .env(
             "KICAD10_3DMODEL_DIR",
-            cli::runtime("bp-17.3/share/kicad/3dmodels")
+            cli::library()
+                .map(|base| base.join("3dmodels"))
+                .filter(|p| p.is_dir())
                 .ok_or_else(|| invalid("Missing model library"))?,
         )
         .args([
@@ -146,7 +150,9 @@ pub(super) async fn pcba(dir: &Path, d: &Design, [x, y]: [f64; 2], refs: &[&str]
         .env("KICAD_CONFIG_HOME", root.join("config"))
         .env(
             "KICAD10_3DMODEL_DIR",
-            cli::runtime("bp-17.3/share/kicad/3dmodels")
+            cli::library()
+                .map(|base| base.join("3dmodels"))
+                .filter(|p| p.is_dir())
                 .ok_or_else(|| invalid("Missing model library"))?,
         )
         .args([

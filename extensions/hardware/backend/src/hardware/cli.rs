@@ -17,6 +17,21 @@ pub(super) fn command() -> Result<Command> {
             return Ok(Command::new(bin));
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let applications = Path::new("/").join("Applications");
+        let user_apps = dirs::home_dir().map(|dir| dir.join("Applications"));
+        if let Some(path) = user_apps
+            .into_iter()
+            .chain([applications])
+            .find_map(|apps| app_cli(&apps))
+        {
+            return Ok(Command::new(path));
+        }
+        if let Some(path) = runtime("bp-17.3/bin/kicad-cli") {
+            return Ok(Command::new(path));
+        }
+    }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if let Some(dir) = dirs::data_local_dir() {
         let prefix = dir.join("dev.airoom.desktop/kicad/usr");
@@ -28,6 +43,44 @@ pub(super) fn command() -> Result<Command> {
         }
     }
     Err(invalid("KiCad CLI unavailable"))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn app_cli(applications: &Path) -> Option<PathBuf> {
+    ["KiCad/KiCad.app", "KiCad.app"]
+        .into_iter()
+        .map(|app| applications.join(app).join("Contents/MacOS/kicad-cli"))
+        .find(|bin| bin.is_file())
+}
+
+#[cfg(test)]
+#[test]
+fn mac_cli_accepts_nested_and_standalone_bundles() {
+    let dir = tempfile::tempdir().unwrap();
+    let apps = dir.path().join("Test Applications");
+    assert!(app_cli(&apps).is_none());
+    for app in ["KiCad.app", "KiCad/KiCad.app"] {
+        let bin = apps.join(app).join("Contents/MacOS/kicad-cli");
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(&bin, "").unwrap();
+        assert_eq!(app_cli(&apps), Some(bin));
+    }
+}
+
+pub(super) fn utility(name: &str) -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        if name == "python3" {
+            if let Some(python) = runtime("ipc-v1/bin/python") {
+                return Command::new(python);
+            }
+        }
+        let brew = Path::new("/").join("opt/homebrew/bin").join(name);
+        if brew.is_file() {
+            return Command::new(brew);
+        }
+    }
+    Command::new(name)
 }
 
 pub async fn version() -> Option<String> {
@@ -247,6 +300,16 @@ async fn execute_report(
         }
         _ => Err(invalid("Invalid SVG output")),
     }
+}
+
+pub(super) fn library() -> Option<PathBuf> {
+    let base = runtime("bp-17.3")?;
+    let path = base.join(if cfg!(target_os = "macos") {
+        "KiCad.app/Contents/SharedSupport"
+    } else {
+        "share/kicad"
+    });
+    path.is_dir().then_some(path)
 }
 
 pub(super) fn runtime(relative: &str) -> Option<PathBuf> {

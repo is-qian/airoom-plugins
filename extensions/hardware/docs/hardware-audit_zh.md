@@ -316,7 +316,17 @@
 
 ### 安装与验证
 
-Linux x86_64 可运行 [可选安装脚本](../scripts/install-hardware-linux.sh)。需提前准备标准 KiCad CLI、Rust、curl、tar 和 uv。脚本将固定摘要的 Backplane KiCad 10.99.0-bp.17.3、SolidCraft 0.67.0 及独立 Python 环境安装到用户应用数据目录。编辑、铜层反查和硬件 MCP 三个辅助程序随硬件插件安装到同一目录。当前验证的常规导出版本是 KiCad 9.0.8。其他平台需另行适配可选引擎。普通项目不依赖这些引擎。
+Linux x86_64 可运行 [可选安装脚本](../scripts/install-hardware-linux.sh)。需提前准备标准 KiCad CLI、Rust、curl、tar 和 uv。脚本将固定摘要的 Backplane KiCad 10.99.0-bp.17.3、SolidCraft 0.67.0 及独立 Python 环境安装到用户应用数据目录。编辑、铜层反查和硬件 MCP 三个辅助程序随硬件插件安装到同一目录。当前验证的常规导出版本是 KiCad 9.0.8。普通项目不依赖这些引擎。
+
+Apple Silicon 请先安装 Xcode 命令行工具和 uv。按需通过 Homebrew 安装 Poppler 以提取 PDF 文本。从插件仓库运行 [Mac 安装脚本](../scripts/install-hardware-macos.sh)。[Backplane KiCad bp.17.3](https://github.com/BackplaneWorks/Backplane_KiCad/releases/tag/backplane-kicad-v10.99.0-bp.17.3) 的 ARM64 可执行文件要求 **macOS 26 或更高版本**。在更早的系统上可给最后一条命令加 `--without-backplane`，并另装[标准 KiCad](https://www.kicad.org/download/macos/) 读取兼容工程。原生编辑、配套模型库和 SPICE 需完整安装。
+
+```sh
+uname -m
+brew install uv poppler
+bash extensions/hardware/scripts/install-hardware-macos.sh
+```
+
+确认第一条命令输出 `arm64`。脚本核对下载摘要、架构和工具启动结果，在 `~/Library/Application Support/dev.airoom.desktop/` 下安装 Backplane、[SolidCraft CLI](https://github.com/tangency-labs/solidcraft/releases/tag/v0.67.0) 和两个独立 Python 3.12 环境。脚本会复查已有引擎。遇到损坏的引擎目录时先保留原目录，再移走该目录并重新运行。重新启用插件后检查引擎状态，在一次性工程副本上试运行 ERC、DRC、原生预览、仿真和 STEP 装配。
 
 在插件仓库执行构建和验证。在隔离目录 sample 中放入 ecc83-pp 示例和 complex_hierarchy 多页示例的完整子图，在 review/RGB4 中放入待验证 Rev B 的副本，在 review/hw-Planes 中放入含本地库及旧稿的 Planes 四层样例。专项测试依赖这些固定数据与运行时。下方测试跳过 Lean 见证文件生成。
 

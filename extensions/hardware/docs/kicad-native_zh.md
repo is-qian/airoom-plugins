@@ -330,7 +330,7 @@
 
 [Backplane 69730fe](https://github.com/BackplaneWorks/Backplane/tree/69730fe2aa95316229e8f16f71877e3b2f295194) 的 Rust 源码按 MIT 许可移植，保留 [许可全文](../tools/airoom-kedit/src/Backplane-LICENSE)。移植范围包括 native/host/src/kicad 下的 knew、kedit、kroute、sch_sym、sch_plan、sch_audit 及相关子模块，整板布局使用 bp-placement，以及 bp-kicad-core 中的 nng、proto、fl、sexpr。独立进程 airoom-kedit 实现 Call，接收已暂存的工程，按运行时描述符编码请求并串行调用无界面 KiCad。适配点包括新工程初始化、套接字生命周期、图页选择、电源符号检索、同步网表路径、库操作限制和进程退出清理。图纸预览和检查由 airoom 负责。
 
-Linux x86_64 使用 extensions/hardware/scripts/install-hardware-linux.sh 安装硬件运行时，辅助程序由硬件扩展提供。编辑需要 Backplane KiCad 10.99.0-bp.17.3、API 2。原有标准 KiCad 9 CLI 继续承担旧格式工程读取。原生保存可能升级文件格式，建议保留原始版本，在配套 KiCad 中打开新稿。仅安装主程序不会安装编辑进程。
+Linux x86_64 使用 `extensions/hardware/scripts/install-hardware-linux.sh`，Apple Silicon 使用 `extensions/hardware/scripts/install-hardware-macos.sh`。配套 Mac 编辑引擎要求 macOS 26 或更高版本，详见[安装与验证](hardware-audit_zh.md#安装与验证)。辅助程序由硬件扩展提供。编辑需要 Backplane KiCad 10.99.0-bp.17.3、API 2。原有标准 KiCad 9 CLI 继续承担旧格式工程读取。原生保存可能升级文件格式，建议保留原始版本，在配套 KiCad 中打开新稿。仅安装主程序不会安装编辑进程。
 
 ## 工具协议
 

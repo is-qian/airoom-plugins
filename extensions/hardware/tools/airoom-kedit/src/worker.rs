@@ -93,13 +93,8 @@ impl Call for Session {
         {
             return true;
         }
-        let power = self
-            .cli
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("share/kicad/symbols/power.kicad_symdir");
+        let power = capture::support(self.cli.parent().unwrap().parent().unwrap())
+            .join("symbols/power.kicad_symdir");
         !power.is_dir()
             || (!name.contains('/') && power.join(format!("{name}.kicad_sym")).is_file())
     }

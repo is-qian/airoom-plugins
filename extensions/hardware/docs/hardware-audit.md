@@ -314,7 +314,17 @@ Scope covers even-layer FR-4 with nominal 0.035 mm copper and conventional throu
 
 ### Installation and verification
 
-On Linux x86_64, prepare standard KiCad CLI, Rust, curl, tar, and uv before running the [optional installer](../scripts/install-hardware-linux.sh). It installs pinned Backplane KiCad 10.99.0-bp.17.3, SolidCraft 0.67.0, and isolated Python environments for IPC and CAD in user application data. Editing, Gerber, and MCP helpers ship beside the hardware executable. The standard export fixture used KiCad 9.0.8. Other platforms need separate optional engine support.
+On Linux x86_64, prepare standard KiCad CLI, Rust, curl, tar, and uv before running the [optional installer](../scripts/install-hardware-linux.sh). It installs pinned Backplane KiCad 10.99.0-bp.17.3, SolidCraft 0.67.0, and isolated Python environments for IPC and CAD in user application data. Editing, Gerber, and MCP helpers ship beside the hardware executable. The standard export fixture used KiCad 9.0.8.
+
+On Apple Silicon, install Xcode Command Line Tools and uv. Poppler enables text extraction from PDFs. Run the [macOS installer](../scripts/install-hardware-macos.sh) from the plugin checkout. The ARM64 binary in [Backplane KiCad bp.17.3](https://github.com/BackplaneWorks/Backplane_KiCad/releases/tag/backplane-kicad-v10.99.0-bp.17.3) requires **macOS 26 or later**. On earlier systems append `--without-backplane` to the last command and install [standard KiCad](https://www.kicad.org/download/macos/) separately to read compatible designs. Native edits, bundled model libraries and SPICE require the full installation.
+
+```sh
+uname -m
+brew install uv poppler
+bash extensions/hardware/scripts/install-hardware-macos.sh
+```
+
+Check that the first command prints `arm64`. The script verifies download digests, architecture and tool startup. It installs Backplane, [SolidCraft CLI](https://github.com/tangency-labs/solidcraft/releases/tag/v0.67.0) and two isolated Python 3.12 environments in `~/Library/Application Support/dev.airoom.desktop/`. It checks existing engines on subsequent runs. If a directory is incomplete, preserve it by moving it aside before retrying. Re-enable the extension, check its engine status, and test ERC, DRC, native preview, simulation and STEP assembly on a disposable project copy.
 
 From the plugin repository, prepare an isolated `sample` with ecc83-pp and the full complex_hierarchy tree. Put a Rev B copy under `review/RGB4` and the four-layer Planes example with local libraries and legacy draft under `review/hw-Planes`. The integration tests require these fixtures and runtimes. The commands below skip Lean witness generation.
 

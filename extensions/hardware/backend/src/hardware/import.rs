@@ -78,7 +78,7 @@ pub(super) async fn run(root: PathBuf, room: Option<&str>, req: Request) -> Resu
             if pair {
                 return Err(invalid("Import one project archive at a time"));
             }
-            let mut check = Command::new("python3");
+            let mut check = cli::utility("python3");
             check
                 .current_dir(dir)
                 .args(["-I", "-S", "-c", include_str!("archive_check.py"), &file])
@@ -108,11 +108,12 @@ pub(super) async fn run(root: PathBuf, room: Option<&str>, req: Request) -> Resu
             command.arg(file);
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     unsafe {
         command.pre_exec(|| {
             for (key, max) in [
                 (libc::RLIMIT_FSIZE, 8u64 << 20),
+                #[cfg(target_os = "linux")]
                 (libc::RLIMIT_AS, 4 << 30),
                 (libc::RLIMIT_CPU, 60),
             ] {
@@ -229,7 +230,7 @@ with zipfile.ZipFile('pair.zip','w') as z:
     z.writestr('A.json','{"head":{"docType":"1","editorVersion":"6.5.42","x":"0","y":"0"},"canvas":"CA~1000~800~#FFFFFF~yes~#CCCCCC~10~1000~800~line~10~pixel~5~0~0","shape":["W~100 100 200 100~#008800~1~0~none~gge1~0"]}')
     z.writestr('B.json','{"head":{"docType":"3","editorVersion":"6.5.42","x":"0","y":"0"},"canvas":"CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mil~1~45~visible~0.5~0~0","shape":["TRACK~1~10~~100 100 500 100 500 400 100 400 100 100~gge1~0"],"layers":["1~TopLayer~#FF0000~true~true~true","2~BottomLayer~#0000FF~true~false~true","10~BoardOutLine~#FF00FF~true~false~false"]}')
 "##;
-        assert!(Command::new("python3")
+        assert!(cli::utility("python3")
             .current_dir(root)
             .args(["-I", "-S", "-c", make])
             .status()

@@ -35,10 +35,19 @@ pub fn describe(key: &str) -> Value {
     }
 }
 
+pub fn support(runtime: &Path) -> std::path::PathBuf {
+    runtime.join(if cfg!(target_os = "macos") {
+        "KiCad.app/Contents/SharedSupport"
+    } else {
+        "share/kicad"
+    })
+}
+
 pub fn libraries(runtime: &Path) -> Libs {
+    let runtime = support(runtime);
     Libs::installed_only(&[
-        runtime.join("share/kicad/symbols"),
-        runtime.join("share/kicad/backplane-library"),
+        runtime.join("symbols"),
+        runtime.join("backplane-library"),
     ])
 }
 
