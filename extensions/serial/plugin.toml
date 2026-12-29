@@ -1,0 +1,4 @@
+id = "serial"
+title = "Serial tools"
+description = "Serial monitor, port control and authorized agent tools."
+api = 1

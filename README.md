@@ -6,30 +6,30 @@ Install serial tools, a project terminal, or a hardware design workspace in [air
 
 | Plugin | Backend | Panel | Host requirements |
 | --- | --- | --- | --- |
-| Serial tools | [serial](serial/src/main.rs) | [SerialPanel](ui/src/components/SerialPanel.tsx) | Access to the serial device |
-| Terminal | [terminal](terminal/src/main.rs) | [ProjectTerminal](ui/src/components/ProjectTerminal.tsx) | A shell on the project host |
-| Hardware design | [hardware](hardware/src/main.rs) | [HardwarePanel](ui/src/components/HardwarePanel.tsx) | Separate KiCad and CAD runtimes for advanced features |
-| Pixel Office | [pixel-office](pixel-office/src/main.rs) | [Pixel Office](ui/src/pixel-office.tsx) | Host with room activity support |
-| Desktop Pet | [desktop-pet](desktop-pet/src/main.rs) | [Desktop Pet](ui/src/desktop-pet.tsx) | GTK 3 runtime, local Linux desktop for the floating window |
-| Hello example | [examples/hello](examples/hello/src/main.rs) | [Hello](ui/src/Hello.tsx) | Development only, excluded from releases by default |
+| Serial tools | [serial](extensions/serial/backend/src/main.rs) | [SerialPanel](extensions/serial/frontend/src/index.tsx) | Access to the serial device |
+| Terminal | [terminal](extensions/terminal/backend/src/main.rs) | [ProjectTerminal](extensions/terminal/frontend/src/index.tsx) | A shell on the project host |
+| Hardware design | [hardware](extensions/hardware/backend/src/main.rs) | [HardwarePanel](extensions/hardware/frontend/src/index.tsx) | Separate KiCad and CAD runtimes for advanced features |
+| Pixel Office | [pixel-office](extensions/pixel-office/backend/src/main.rs) | [Pixel Office](extensions/pixel-office/frontend/src/index.tsx) | Host with room activity support |
+| Desktop Pet | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | GTK 3 runtime, local Linux desktop for the floating window |
+| Hello example | [templates/basic](templates/basic/backend/src/main.rs) | [Hello](templates/basic/frontend/src/index.tsx) | Development only, excluded from releases by default |
 
 ## Install a plugin
 
-On a Linux x86_64 server with a recent airoom host, open **Extensions** in the right sidebar and select **Install**. For offline installation or upgrades, download the signed archive from [Releases](https://github.com/is-qian/airoom-plugins/releases/latest), keep its filename, and select **Install or upgrade from archive…** in **Extensions**.
+On Linux x86_64, open **Extensions** in the right sidebar and select **Install**. For offline installation or upgrades, download the signed archive from [Releases](https://github.com/is-qian/airoom-plugins/releases/latest), keep its filename, and select **Install or upgrade from archive…** in **Extensions**.
 
 Plugins run with your account permissions and share React with the host. Install only plugins you trust. On supported hosts, enter a GitHub repository URL to install a signed community plugin and check for updates. You can also confirm an unsigned local archive for your own generic plugin. Serial, Terminal and Hardware require official signatures. Projects under the same host account share the installation.
 
-Save terminal work and hardware drafts before upgrading or disabling a plugin. Upgrades preserve the enabled state. Uninstalling leaves projects, agents, and external runtimes in place. For hardware design, see [runtime setup](docs/hardware-audit.md#installation-and-verification) before running `bash scripts/install-hardware-linux.sh`.
+Save terminal work and hardware drafts before upgrading or disabling a plugin. Upgrades preserve the enabled state. Uninstalling leaves projects, agents, and external runtimes in place. For hardware design, see [runtime setup](extensions/hardware/docs/hardware-audit.md#installation-and-verification) and run `bash extensions/hardware/scripts/install-hardware-linux.sh` on Linux.
 
 ## Documentation
 
 | Guide | What you can do |
 | --- | --- |
-| [KiCad projects](docs/kicad-integration.md) | Start a design, inspect an existing board, or preview an enclosure |
-| [Native KiCad editing](docs/kicad-native.md) | Plan sheets, compare placement and routing candidates, and export manufacturing files |
-| [Components and datasheets](docs/component-library.md) | Import EasyEDA parts, check pins, edit a BOM, and annotate drawings |
-| [Hardware review](docs/hardware-audit.md) | Set up runtimes, check circuits, estimate power and voltage drop, and compare firmware pins |
-| [Engineering and mechanical design](docs/hardware-engineering.md) | Simulate circuits, model assemblies, and check motion, cables, mass, and clearances |
+| [KiCad projects](extensions/hardware/docs/kicad-integration.md) | Start a design, inspect an existing board, or preview an enclosure |
+| [Native KiCad editing](extensions/hardware/docs/kicad-native.md) | Plan sheets, compare placement and routing candidates, and export manufacturing files |
+| [Components and datasheets](extensions/hardware/docs/component-library.md) | Import EasyEDA parts, check pins, edit a BOM, and annotate drawings |
+| [Hardware review](extensions/hardware/docs/hardware-audit.md) | Set up runtimes, check circuits, estimate power and voltage drop, and compare firmware pins |
+| [Engineering and mechanical design](extensions/hardware/docs/hardware-engineering.md) | Simulate circuits, model assemblies, and check motion, cables, mass, and clearances |
 | [Plugin API](docs/api.md) | Implement a process and panel, handle requests, and validate package contents |
 | [Releases and upgrades](docs/release.md) | Configure signing, publish a catalog, and test upgrades |
 
@@ -37,39 +37,44 @@ Save terminal work and hardware drafts before upgrading or disabling a plugin. U
 
 Use Linux x86_64, stable Rust, Node.js 22, npm, Python 3.11 or later, and OpenSSL 3. On Debian or Ubuntu, install `build-essential pkg-config libudev-dev libgtk-3-dev`. The standard build uses this repository's Cargo and npm lockfiles and requires neither the airoom desktop stack nor KiCad.
 
+Each plugin lives in `extensions/<id>/`. Run these commands from the plugin repository root. Reinstall dependencies when switching scopes.
+
 ```sh
-npm --prefix ui ci
-npm --prefix ui test
-cargo test --locked --workspace
-bash scripts/build-plugins-linux.sh
-python3 scripts/check-packages.py
+./plugin deps desktop-pet
+./plugin test desktop-pet
+./plugin build desktop-pet
+./plugin pack desktop-pet
 ```
 
-- `target/dist/` contains a catalog and one archive per plugin. Unsigned builds are for development checks only.
-- `target/plugin-catalog/<id>/` holds the unpacked files. The package checker verifies file digests and sends a JSON-RPC `hello` to each executable.
-- To build one backend, run `cargo build --locked -p airoom-plugin-serial`. Build the panels with `npm --prefix ui run build`.
-- Hardware integration tests need [additional runtimes and fixtures](docs/hardware-audit.md#installation-and-verification).
+Packing builds the extension, verifies digests and tests the process handshake. Select the original archive under `target/extensions/desktop-pet/dist/` in Extensions and confirm trust. Publish from the complete distribution.
+
+```sh
+./plugin deps --all
+python3 tooling/test-catalog.py
+./plugin test --all
+./plugin pack --all
+./plugin check --all
+```
+
+- The full build selects native plugins and writes `target/dist/` and `target/plugin-catalog/<id>/`. Set `CARGO_TARGET_DIR` to change the output root.
+- `sdk/rust/` and `sdk/react/` hold the host contracts. Serial and Terminal declare `shared/terminal-screen/`. Desktop Pet and Pixel Office declare `shared/roomies-ui/` in their panel manifests.
+- Edit the plugin directory and refresh the root lockfiles when dependencies change. [Hardware integration tests](extensions/hardware/docs/hardware-audit.md#installation-and-verification) need runtimes and fixtures.
 
 ## Add a plugin
 
-Start with a clean working tree. The scaffolder creates a backend and React panel, registers the Cargo workspace member and catalog entry, and updates the lockfile.
+Choose one command. The first adds a plugin to this workspace. The second creates a standalone repository with SDK, template, tooling and release workflow.
 
 ```sh
-python3 scripts/new-plugin.py meter 'Meter' 'Read a measurement'
-cargo run --quiet -p airoom-plugin-meter <<'JSON'
-{"jsonrpc":"2.0","id":1,"method":"hello","params":null}
-{"jsonrpc":"2.0","id":2,"method":"query","params":{"name":"Meter"}}
-JSON
-bash scripts/build-plugins-linux.sh
-python3 scripts/check-packages.py
+./plugin new meter 'Meter' 'Read a measurement'
+./plugin new meter 'Meter' 'Read a measurement' --standalone ../airoom-meter
 ```
 
-Expect `{"api":1,"id":"meter"}` in the first result and `{"message":"Hello, Meter"}` in the second. Edit `meter/src/main.rs`, `ui/src/meter.tsx`, `meter/Cargo.toml`, and [catalog.json](catalog.json). Add input validation and tests. Export `Panel` and implement `query` without changing the host's plugin list.
+From the generated workspace root, run `./plugin deps meter` and `./plugin pack meter`. Edit `plugin.toml`, `backend/src/main.rs` and `frontend/src/index.tsx` under `extensions/meter/`. Implement query, export Panel and add validation and tests. Before publishing independently, configure your own key as in [Release setup](docs/release.md).
 
 Include the use case, required permissions, external dependencies, test results, and screenshots in your pull request. Official signing requires review. The generic `query` connects a panel to its own process. Agent tools, serial access, device operations, background events, and project edits need separate host authorization interfaces.
 
-[GitHub Actions](.github/workflows/plugins.yml) · [Rust SDK](sdk/src/lib.rs)
+[GitHub Actions](.github/workflows/plugins.yml) · [Rust SDK](sdk/rust/src/lib.rs)
 
 ## Attribution
 
-The hardware editor and manufacturing checks incorporate Backplane code. Retain the [KiCad editor license](crates/airoom-kedit/src/Backplane-LICENSE) and [Gerber license](crates/airoom-gerber/src/upstream/LICENSE) when distributing them. The texts are identical and the hardware package includes `Backplane-LICENSE`. External runtimes ship separately under their own licenses.
+The hardware editor and manufacturing checks incorporate Backplane code. Retain the [KiCad editor license](extensions/hardware/tools/airoom-kedit/src/Backplane-LICENSE) and [Gerber license](extensions/hardware/tools/airoom-gerber/src/upstream/LICENSE) when distributing them. The texts are identical and the hardware package includes `Backplane-LICENSE`. External runtimes ship separately under their own licenses.

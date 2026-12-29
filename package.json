@@ -1,0 +1,25 @@
+{
+  "name": "airoom-plugin-panels",
+  "private": true,
+  "version": "1.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "./plugin panels --all",
+    "test": "./plugin test-ui --all"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.10",
+    "esbuild": "^0.25.12",
+    "tailwindcss": "4.3.5",
+    "typescript": "^5.8.2",
+    "@tailwindcss/node": "4.3.5",
+    "@tailwindcss/oxide": "4.3.5",
+    "react": "^19.0.0"
+  },
+  "workspaces": [
+    "sdk/react",
+    "shared/*",
+    "extensions/*/frontend",
+    "templates/basic/frontend"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@airoom/panel-hardware",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "^19.0.0",
+    "lucide-react": "^0.487.0",
+    "@airoom/sdk": "1.0.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0"
+  }
+}

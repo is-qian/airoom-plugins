@@ -4,19 +4,16 @@
 
 ## 登记和版本
 
-[catalog.json](../catalog.json) 是构建输入。每个 ID 对应一个同名目录，包名为 `airoom-plugin-<id>`，独立版本来自该目录 Cargo.toml 的 package.version。使用三段稳定版本号，代码、面板或依赖发生可交付变化时提高对应插件版本。扩展中心只升级到更高版本。
+构建工具扫描 `extensions/<id>/plugin.toml`。进程包名是 `airoom-plugin-<id>`，版本只从 `backend/Cargo.toml` 的 `package.version` 读取。升级时递增三段稳定版本号。发布目录 `catalog.json` 由打包工具生成。
 
-```json
-{
-  "id": "meter",
-  "title": "Meter",
-  "description": "Read a measurement",
-  "entry": "./meter",
-  "exports": "Panel"
-}
+```toml
+id = "meter"
+title = "Meter"
+description = "Read a measurement"
+api = 1
 ```
 
-ID 匹配 `[a-z][a-z0-9-]{0,47}`，禁止重复。保留 project、changes、extensions、constructor、prototype 和示例 hello。serial、terminal、hardware 使用已有专用接口。入口相对于 ui/src，外部贡献使用 Panel 导出。
+ID 必须唯一且匹配 `[a-z][a-z0-9-]{0,47}`。保留 project、changes、extensions、constructor、prototype、sdk 和 hello。面板入口为 `frontend/src/index.tsx`，通用插件导出 Panel。serial、terminal、hardware 沿用专用接口。可选 `platforms` 数组默认为 Linux x86_64 和 Apple Silicon。额外工具、二进制、静态资源、技能及工具描述由插件自身声明，见[硬件清单](../extensions/hardware/plugin.toml)。声明不授予额外宿主权限。
 
 ## 进程接口
 
@@ -28,7 +25,7 @@ ID 匹配 `[a-z][a-z0-9-]{0,47}`，禁止重复。保留 project、changes、ext
 | query | 面板传入的 JSON 对象 | 可序列化的 JSON 值 | 普通自定义插件 |
 | query、agent | root、request，用户请求还带 room | 查询或提案结果 | hardware 专用，宿主判定工作树及授权 |
 | status、start、write、resize、close | workspace、cwd、cols、rows、data 的相应子集 | 状态或空结果 | terminal 专用 |
-| list、open、close、monitor、stop、status、cancel、write、logs、lines | 见[方法分派](../serial/src/main.rs) | 设备列表、会话状态、日志或空结果 | serial 专用 |
+| list、open、close、monitor、stop、status、cancel、write、logs、lines | 见[方法分派](../extensions/serial/backend/src/main.rs) | 设备列表、会话状态、日志或空结果 | serial 专用 |
 
 请求、成功及失败响应示例
 
@@ -42,7 +39,7 @@ ID 匹配 `[a-z][a-z0-9-]{0,47}`，禁止重复。保留 project、changes、ext
 
 每个宿主按插件串行调用。握手等待 5 秒，普通调用等待 20 秒，硬件等待 600 秒。进程响应单行上限 128 MiB，通用面板请求体上限 64 KiB。超时、进程退出或响应 ID 错误会结束实例，下一次请求可重新启动。宿主不会自动重放请求。涉及写操作时应自行实现幂等校验和异常恢复。
 
-event 通知只适用于串口和终端。允许的事件名和字段见 [SDK 类型](../sdk/src/models.rs)，其他事件会导致连接关闭。通用插件不接收工作树、房间、工具授权或密钥参数。进程隔离不提供操作系统沙箱。
+event 通知只适用于串口和终端。允许的事件名和字段见 [SDK 类型](../sdk/rust/src/models.rs)，其他事件会导致连接关闭。通用插件不接收工作树、房间、工具授权或密钥参数。进程隔离不提供操作系统沙箱。
 
 ## React 面板
 
@@ -53,17 +50,19 @@ type PanelProps = {
 }
 ```
 
-面板以 ESM 加载，使用宿主共享的 React 和 JSX 运行时。导出具名函数 Panel，参考 [Hello.tsx](../ui/src/Hello.tsx)。query 始终发送给当前插件的 query 方法。捕获 Promise 异常并显示错误，卸载时清理计时器、资源和订阅。使用局部样式和完整 Tailwind 类名，构建器会从引用的源文件生成 panelStyles。避免修改全局样式、读取其他插件或依赖宿主内部对象。三个已有插件的专用适配代码仅用于兼容。
+面板以 ESM 加载，使用宿主共享的 React 和 JSX 运行时。导出具名函数 Panel，参考 [index.tsx](../templates/basic/frontend/src/index.tsx)。query 始终发送给当前插件的 query 方法。捕获 Promise 异常并显示错误，卸载时清理计时器、资源和订阅。使用局部样式和完整 Tailwind 类名，构建器会从引用的源文件生成 panelStyles。避免修改全局样式、读取其他插件或依赖宿主内部对象。三个已有插件的专用适配代码仅用于兼容。
 
 ## 文件和签名
 
-每个归档按 `airoom-<id>-<version>-linux-x86_64.tar.gz` 命名，内部只有 `<id>/plugin.json`、`<id>/panel.js`、`<id>/airoom-plugin-<id>`。hardware 额外允许三个辅助程序、Backplane-LICENSE、skills.json、tool.json。禁止链接、重复文件、其他路径或额外文件。压缩包最多 24 MiB，解压流最多 128 MiB，单文件小于 64 MiB，清单最多 64 KiB。
+发布目录、签名清单和文件名使用相同的 `linux-x86_64` 或 `macos-aarch64`。源码目录可通过可选的 `platforms` 数组限制某一插件的适用平台，默认包含两种。插件主程序及所有硬件辅助程序都要与平台匹配。
+
+每个归档按 `airoom-<id>-<version>-<platform>.tar.gz` 命名，内部只有 `<id>/plugin.json`、`<id>/panel.js`、`<id>/airoom-plugin-<id>`。hardware 额外允许三个辅助程序、Backplane-LICENSE、skills.json、tool.json。禁止链接、重复文件、其他路径或额外文件。压缩包最多 24 MiB，解压流最多 128 MiB，单文件小于 64 MiB，清单最多 64 KiB。
 
 清单签名覆盖 payload 字符串的原始 UTF-8 字节。Ed25519 签名编码为十六进制，外层 JSON 字段为 `payload`、`signature`，社区签名目录与清单还应包含 `publicKey`（32 字节 Ed25519 公钥的小写十六进制）。payload 解码后有 id、api、version、platform、title、description 和 sha256，其中 sha256 将各文件名映射到小写十六进制摘要。浏览器和桌面 UI 在加载面板前会再次核对签名与脚本摘要。
 
 ## 可选技能和 BMAD 检查
 
-[hardware/bmad.json](../hardware/bmad.json) 是硬件插件示例。打包脚本将其内容写入签名清单的可选字段 `bmad`。插件 API 仍为 1。宿主未启用对应能力时保留普通流程。重新签名暂存包时，源码声明必须与构建时的清单一致。
+[hardware/bmad.json](../extensions/hardware/bmad.json) 是硬件插件示例。打包脚本将其内容写入签名清单的可选字段 `bmad`。插件 API 仍为 1。宿主未启用对应能力时保留普通流程。重新签名暂存包时，源码声明必须与构建时的清单一致。
 
 - 使用 `schema: 1`。技能 `id` 唯一并与 Markdown 文件头一致。打包时读取受签名保护的 `skills.json`，或将插件 `skills` 目录中对应的文档嵌入清单。员工偏好以 `plugin:skill` 表示手动绑定，`!plugin:skill` 表示禁用，两者都移除后恢复自动匹配。
 - `bind` 声明自动关联的基础技能，`chat` 控制对话加载，`stages` 限定任务阶段。技能上的 `checks` 非空时须命中已选项目。所需 `tool` 必须实际可用。以上声明均不能授权。
@@ -72,7 +71,7 @@ type PanelProps = {
 - `sharedInputs` 列出可共享输入的其他检查项。例如 `I2C` 和 `MOSFET` 可以从 `power` 获取电源轨电压。宿主仍校验输入摘要，只有勾选的项目参与验收。
 - 插件声明 `regeneratePlacement: true` 时，兼容宿主可在用户发起的 `native` 预览请求顶层设置同名标志。插件从修改后的 PCB 重新导出 `placement.csv`，排除不装件并核对位号、坐标、角度和面别。预览返回 `placement.sha256` 和 `copyRevision`。批准后才保存副本，不生成生产批次。员工调用不能设置该标志。
 
-硬件适配器锁定工程和版本，通过 `review.plan` 发送已确认的参数。报告需包含完整的 `checks`、`rows`、工程路径、版本、`contextId`、`checkedAt`、各项输入摘要和实际检查结果。核对已保存批次时需返回 `batchRevision`。缺少必检项或数量不符会阻止验收。可选 `assembly` 和 `simulation` 用于装配、仿真联查。其他电气输入参见[审查指南](hardware-audit_zh.md)。
+硬件适配器锁定工程和版本，通过 `review.plan` 发送已确认的参数。报告需包含完整的 `checks`、`rows`、工程路径、版本、`contextId`、`checkedAt`、各项输入摘要和实际检查结果。核对已保存批次时需返回 `batchRevision`。缺少必检项或数量不符会阻止验收。可选 `assembly` 和 `simulation` 用于装配、仿真联查。其他电气输入参见[审查指南](../extensions/hardware/docs/hardware-audit_zh.md)。
 
 硬件包仅在助手支持 `--bmad` 时声明 `scopedMcp: 1`。该模式通过当前轮次专用的 Unix 套接字转发请求，由宿主逐次校验并记录结果。只有用户通过宿主界面才能批准预览并另存新副本。
 

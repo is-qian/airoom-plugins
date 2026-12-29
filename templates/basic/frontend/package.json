@@ -1,0 +1,8 @@
+{
+  "name": "@airoom/panel-hello",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "^19.0.0"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@airoom/panel-serial",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "^19.0.0",
+    "lucide-react": "^0.487.0",
+    "@airoom/sdk": "1.0.0",
+    "@airoom/terminal-screen": "1.0.0"
+  }
+}

@@ -1,0 +1,11 @@
+id = "hardware"
+title = "Hardware design"
+description = "KiCad editing, simulation, enclosures and fabrication checks."
+api = 1
+
+[package]
+tools = ["airoom-kedit", "airoom-gerber"]
+binaries = ["airoom-hardware-mcp"]
+files = { Backplane-LICENSE = "tools/airoom-kedit/src/Backplane-LICENSE" }
+skills = true
+tool = true

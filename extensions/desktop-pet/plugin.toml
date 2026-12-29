@@ -1,0 +1,5 @@
+id = "desktop-pet"
+title = "Desktop Pet"
+description = "An interactive desktop cat with three illustration styles and room activity alerts."
+platforms = ["linux-x86_64"]
+api = 1

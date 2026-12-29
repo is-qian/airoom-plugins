@@ -1,0 +1,4 @@
+id = "terminal"
+title = "Terminal"
+description = "Interactive project and worktree shell."
+api = 1

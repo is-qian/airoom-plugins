@@ -21,7 +21,7 @@ openssl pkey -pubin -in release.pub -outform DER | tail -c 32 | od -An -tx1 | tr
 
 ## GitHub Actions
 
-[plugins.yml](../.github/workflows/plugins.yml) 在 PR、main 推送和手动运行时测试 Rust 和前端、编译所有正式插件、检查包和握手，保留构建产物。推送以 `v` 开头的标签会触发发布任务。[打包脚本](../scripts/package-plugins.py) 仅接受 `vX.Y.Z` 格式的稳定标签。发布任务下载同一轮的构建产物，签名并生成归档，不执行插件二进制。标签对应整批目录快照，插件分别使用各自的版本。
+[plugins.yml](../.github/workflows/plugins.yml) 在 PR 中只验证改动涉及的插件和共享库使用方。SDK、工具链或锁文件变更时全量验证。main 推送、手动运行及版本标签始终执行全量测试、打包、握手。推送以 `v` 开头的标签会触发发布任务。[打包脚本](../tooling/package-plugins.py) 仅接受 `vX.Y.Z` 格式的稳定标签。发布任务下载同一轮的构建产物，签名并生成归档，不执行插件二进制。标签对应整批目录快照，插件分别使用各自的版本。
 
 1. 提高有变化的插件版本，提交锁文件和测试。公共 SDK 或共用面板改动时提高所有受影响的插件版本。
 2. 合并评审通过的修改，确认 main 构建成功。在批准发布后创建并推送一个新标签。不要覆盖旧标签或重复使用已发布版本。

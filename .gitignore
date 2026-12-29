@@ -1,6 +1,6 @@
 /target/
 **/node_modules/
-ui/.plugins/
+**/.ruff_cache/
 *.pem
 *.key
 .env*

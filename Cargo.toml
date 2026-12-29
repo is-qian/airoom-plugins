@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["sdk", "serial", "hardware", "terminal", "pixel-office", "desktop-pet", "crates/*", "examples/*"]
+members = ["sdk/rust", "extensions/*/backend", "extensions/*/tools/*", "templates/basic/backend"]
 
 [workspace.package]
 version = "1.1.0"

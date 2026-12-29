@@ -1,0 +1,115 @@
+use serde_json::Value;
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Settings {
+    pub(crate) style: usize,
+    pub(crate) coat: usize,
+    pub(crate) size: i32,
+    pub(crate) mood: String,
+    pub(crate) follow: bool,
+    pub(crate) quiet: bool,
+    pub(crate) alerts: bool,
+    pub(crate) english: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            style: 0,
+            coat: 0,
+            size: 180,
+            mood: "idle".into(),
+            follow: true,
+            quiet: false,
+            alerts: true,
+            english: false,
+        }
+    }
+}
+impl Settings {
+    fn parse(p: &Value) -> Result<Self, String> {
+        let number = |key: &str, default: u64, min: u64, max: u64| {
+            p.get(key)
+                .map_or(Some(default), Value::as_u64)
+                .filter(|n| (min..=max).contains(n))
+                .ok_or_else(|| format!("Invalid {key}"))
+        };
+        let flag = |key: &str, default| {
+            p.get(key)
+                .map_or(Some(default), Value::as_bool)
+                .ok_or_else(|| format!("Invalid {key}"))
+        };
+        let mood = p["mood"]
+            .as_str()
+            .filter(|s| matches!(*s, "idle" | "busy" | "waiting"))
+            .ok_or("Invalid mood")?;
+        Ok(Self {
+            style: number("style", 0, 0, 2)? as usize,
+            coat: number("coat", 0, 0, 2)? as usize,
+            size: number("size", 180, 90, 280)? as i32,
+            mood: mood.into(),
+            follow: flag("follow", true)?,
+            quiet: flag("quiet", false)?,
+            alerts: flag("alerts", true)?,
+            english: flag("english", false)?,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Command {
+    Show(Option<Settings>),
+    Hide,
+    Status,
+    Update(Settings),
+    Play(String),
+}
+
+pub(crate) fn parse(method: &str, params: &Value) -> Result<Command, String> {
+    if method != "query" {
+        return Err("Unsupported method".into());
+    }
+    match params["action"].as_str() {
+        Some("show") => Ok(Command::Show(
+            params
+                .get("mood")
+                .map(|_| Settings::parse(params))
+                .transpose()?,
+        )),
+        Some("hide") => Ok(Command::Hide),
+        Some("status") => Ok(Command::Status),
+        Some("update") => Ok(Command::Update(Settings::parse(params)?)),
+        Some(action @ ("fish" | "heart" | "sleep" | "toy")) => Ok(Command::Play(action.into())),
+        _ => Err("Unknown action".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn only_known_commands_and_settings() {
+        assert!(parse("agent", &json!({"action":"show"})).is_err());
+        for (k, v) in [
+            ("coat", json!(3)),
+            ("style", json!(-1)),
+            ("size", json!(89)),
+            ("size", json!(281)),
+            ("quiet", json!(1)),
+            ("mood", json!("test")),
+        ] {
+            let mut p = json!({"action":"update","mood":"idle"});
+            p[k] = v;
+            assert!(parse("query", &p).is_err());
+        }
+        assert!(parse(
+            "query",
+            &json!({"action":"update","coat":2,"mood":"waiting"})
+        )
+        .is_ok());
+        assert_eq!(
+            parse("query", &json!({"action":"toy"})),
+            Ok(Command::Play("toy".into()))
+        );
+    }
+}

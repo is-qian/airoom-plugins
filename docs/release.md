@@ -21,7 +21,7 @@ Signed builds include the public key as `publicKey` in both the catalog and mani
 
 ## GitHub Actions
 
-[plugins.yml](../.github/workflows/plugins.yml) runs Rust and UI tests, builds the production plugins, checks packages and handshakes, and retains artifacts on pull requests, pushes to `main`, and manual runs. Pushing a tag that starts with `v` triggers the release job. The [packager](../scripts/package-plugins.py) requires a stable `vX.Y.Z` tag. That job downloads artifacts from the same run and signs and packages them without running plugin executables. The tag identifies the catalog snapshot. Each plugin has its own version.
+[plugins.yml](../.github/workflows/plugins.yml) tests and packages affected plugins and shared library consumers on pull requests. SDK, tooling and lockfile changes select the full suite. Main pushes, manual runs and tags always build the complete distribution. Pushing a tag that starts with `v` triggers the release job. The [packager](../tooling/package-plugins.py) requires a stable `vX.Y.Z` tag. That job downloads artifacts from the same run and signs and packages them without running plugin executables. The tag identifies the catalog snapshot. Each plugin has its own version.
 
 1. Bump each changed plugin, including all plugins affected by shared SDK or panel changes. Commit the lockfile and tests.
 2. Merge reviewed changes and verify the `main` build. After release approval, create and push a new tag. Preserve previous tags and never reuse a published version.

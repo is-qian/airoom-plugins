@@ -1,0 +1,12 @@
+{
+  "name": "@airoom/sdk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./types": "./types.ts",
+    "./api": "./api.d.ts",
+    "./demoData": "./demoData.d.ts",
+    "./i18n": "./i18n.d.ts"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@airoom/panel-pixel-office",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "^19.0.0",
+    "lucide-react": "^0.487.0",
+    "@airoom/roomies-ui": "1.0.0"
+  }
+}

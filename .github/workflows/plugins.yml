@@ -16,27 +16,49 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-3-dev pkg-config
-      - run: npm --prefix ui ci
-      - run: npm --prefix ui test
-      - run: cargo test --locked --workspace
-      - run: bash scripts/build-plugins-linux.sh
-      - run: python3 scripts/check-packages.py
+      - name: Check native runner
+        run: test "$(cd tooling && python3 -c 'from catalog import native_platform; print(native_platform())')" = "linux-x86_64"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-3-dev pkg-config
+      - run: python3 tooling/test-catalog.py
+      - id: select
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 tooling/affected.py >> "$GITHUB_OUTPUT"
+      - name: Test and package selected extensions
+        if: steps.select.outputs.scope != ''
+        env:
+          SCOPE: ${{ steps.select.outputs.scope }}
+        run: |
+          read -ra targets <<< "$SCOPE"
+          if [[ ${#targets[@]} == 1 ]]; then
+            ./plugin deps "${targets[0]}"
+          else
+            ./plugin deps --all
+          fi
+          for target in "${targets[@]}"; do
+            ./plugin test "$target"
+            ./plugin pack "$target"
+          done
+      - name: Verify standalone template and dependency boundaries
+        if: runner.os == 'Linux' && steps.select.outputs.scope == '--all'
+        run: bash tooling/test-workspace.sh
       - uses: actions/upload-artifact@v4
+        if: steps.select.outputs.scope != ''
         with:
           name: linux-x86_64
-          path: |
-            target/plugin-catalog/
+          path: ${{ steps.select.outputs.scope == '--all' && 'target/plugin-catalog/' || 'target/extensions/*/plugin-catalog/' }}
           if-no-files-found: error
   release:
     needs: build
@@ -65,7 +87,7 @@ jobs:
           export PLUGIN_SIGNING_KEY="$(mktemp)"
           trap 'rm -f "$PLUGIN_SIGNING_KEY"' EXIT
           printf '%s\n' "$SIGNING_PEM" > "$PLUGIN_SIGNING_KEY"
-          python3 scripts/package-plugins.py --from-catalog
+          python3 tooling/package-plugins.py --from-catalog
       - name: Publish stable release
         env:
           GH_TOKEN: ${{ github.token }}
