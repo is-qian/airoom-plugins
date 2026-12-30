@@ -86,7 +86,8 @@ type PanelProps = {
 
 两个可选面板独立打包。办公室使用像素图集，桌宠的面板与悬浮窗共用矢量素材，运行时两个插件互不调用。专用属性由新版宿主提供，普通插件仍使用原有 API 1。
 
-- `pixel-office` 接收 `team` 和 `openChat(id)`。每个成员包含 `id`、`name`、`role` 和 `mood`。缺少 `team` 表示宿主未支持，空数组表示没有当前成员。面板不向进程转发房间数据。
+- `pixel-office` 接收当前项目的全部员工 `team`、有序分组 `groups` 和私聊入口 `openChat(id)`。员工字段为 `id`、`name`、`role`、`mood` 和可为空的 `groupId`，分组字段为 `id` 和 `name`。待审批优先于工作中。没有分组时传空数组，缺少 `groups` 时按旧版房间名单展示。面板不向进程转发员工数据。
+- 像素办公室 1.0.1 支持可选的 `meetings` 数组。前两个位置分别对应会议室 A、B，空位为 `null`。每项仅包含群名 `name`、按座位顺序排列的员工 ID `memberIds` 和正在本群工作的员工 ID `speakerIds`。宿主按项目维护会议状态。缺少该字段时只显示原有办公区。
 - [独立桌宠](../extensions/desktop-pet/README_zh.md)接收 `active`、`localDesktop`、`mood` 和可选的 `notices`。新版宿主按已加载项目汇总工作状态，工作优先于待审批。`notices` 按 `waiting`、`error`、`task`、`dm`、`group`、`message` 提供非负整数计数，不含消息正文。收起侧栏后宿主仍保留组件以同步悬浮窗。
 
 ### 桌宠 query 接口
