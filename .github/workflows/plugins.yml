@@ -71,6 +71,7 @@ jobs:
         if: runner.os == 'macOS' && steps.select.outputs.hardware == 'true'
         run: |
           bash extensions/hardware/scripts/install-hardware-macos.sh
+          export AIROOM_TEST_HARDWARE_TOOLS="$PWD/target/release"
           cargo test --locked --release -p airoom-plugin-hardware --lib -- --ignored --test-threads=1 \
             library_before_project_creation native_hierarchy_route_and_approval standard_step_model \
             placement_preview_rebuilds_the_table_only_in_the_approved_copy linear_simulation \

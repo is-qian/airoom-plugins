@@ -11,6 +11,10 @@ pub(super) fn sibling(name: &str) -> Option<PathBuf> {
     if cfg!(test) && dir.ends_with("deps") {
         dir.pop();
     }
+    #[cfg(test)]
+    if let Some(tools) = std::env::var_os("AIROOM_TEST_HARDWARE_TOOLS") {
+        dir = PathBuf::from(tools);
+    }
     let exe = dir.join(name);
     exe.is_file().then_some(exe)
 }
