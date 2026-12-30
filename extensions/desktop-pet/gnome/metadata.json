@@ -1,0 +1,7 @@
+{
+  "uuid": "roomies-pointer@airoom",
+  "name": "airoom Desktop Pet Pointer",
+  "description": "Share pointer position and drag state with the visible airoom desktop pet for cursor following on GNOME Wayland.",
+  "shell-version": ["50"],
+  "version": 1
+}

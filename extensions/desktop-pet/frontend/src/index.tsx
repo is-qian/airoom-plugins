@@ -28,6 +28,7 @@ export function Panel({
   const t = translate(lang);
   const [cfg, setCfg] = useState(readPreferences);
   const prefs = useRef(cfg);
+  const [waylandFallback, setWaylandFallback] = useState(false);
   const [movable, setMovable] = useState(true);
   const [desktopUnsaved, setDesktopUnsaved] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
@@ -61,10 +62,12 @@ export function Panel({
           coat?: number;
           chase?: boolean;
           movable?: boolean;
+          waylandFallback?: boolean;
           unsaved?: boolean;
         };
         if (ticket === seq.current) {
           setVisible(result.visible);
+          setWaylandFallback(!!result.waylandFallback);
           setDesktopUnsaved(!!result.unsaved);
           if (typeof result.movable === 'boolean') setMovable(result.movable);
           if (
@@ -170,7 +173,7 @@ export function Panel({
         counts={counts}
         connected={notices !== undefined}
         mood={mood}
-        toggleBackground={() => change({ dark: !cfg.dark })}
+        setSky={(sky) => change({ sky })}
         act={(action) => {
           if (localDesktop && visible && !pending) void request(action);
         }}
@@ -192,10 +195,18 @@ export function Panel({
               {visible ? t('收回桌宠', 'Hide pet') : t('放到桌面', 'Show on desktop')}
             </button>
           </div>
+          {visible && movable && chase && !quiet && waylandFallback && (
+            <p className="hint pet-fallback" role="status">
+              {t(
+                '目前只能跟随 X11 窗口。请检查 GNOME 的 airoom Desktop Pet Pointer 扩展。首次安装后需注销系统再登录，才能在 airoom 等 Wayland 窗口中跟随。',
+                'Following is limited to X11 windows. Check the airoom Desktop Pet Pointer extension in GNOME. After first installing it, sign out and back in to follow over Wayland windows such as airoom.',
+              )}
+            </p>
+          )}
           <p className="hint">
             {t(
-              '右键换猫或开启跟随。小猫会先观察，再轻走、小跑或飞扑。重启后自动恢复，收回后不再显示。',
-              'Right-click to switch cats or follow the cursor. The cat watches, creeps, trots or pounces. Restores on restart until hidden.',
+              '右键换猫或开启跟随。小猫会先观察，再走路、小跑、骑车或坐纸飞机。重启后自动恢复，收回后不再显示。',
+              'Right-click to switch cats or follow the cursor. The cat watches, walks, trots, cycles or flies. Restores on restart until hidden.',
             )}
           </p>
         </>

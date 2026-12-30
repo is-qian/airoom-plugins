@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_zh.md)
 
-Desktop Pet v1.1.1 shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
+Desktop Pet v1.1.3 shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
 
 Install a compatible package in **Extensions**. If prompted, verify the source before selecting **Trust panel on this client**. Open **Desktop Pet** and choose **Show on desktop**. Drag the cat to move it. Choose **Hide pet** to keep it hidden on the next launch.
 
@@ -21,6 +21,10 @@ switch workspaces. Hide and show the pet again. The cat should remain above the 
 and typing should still go to the app. Check the window hints after each show with
 `xprop -id "$(wmctrl -l | awk '/airoom .* Roomies$/ {print $1; exit}')" _NET_WM_STATE _NET_WM_DESKTOP`. Expect
 `_NET_WM_STATE_ABOVE` and desktop `4294967295` (all workspaces).
+
+## Sidebar background
+
+The top-right button cycles through **Auto**, **Day** and **Night**. Upgrades default to Auto. Local time sets the scene to dawn at 05:00, daylight at 08:00, sunset at 17:00 and night at 19:00. The clock refreshes on focus and when the panel reopens. Each client saves its selection. The floating desktop window stays transparent.
 
 ## Motion and notifications
 
@@ -82,6 +86,33 @@ The native renderer uses travel distance for paw contact, wheel and crank rotati
 and the glide cycle. On a reversal the cat lands before turning. While moving, a small laptop marks
 active work. Typing resumes at rest. Actions, dragging and menus pause pursuit. Reduce motion disables travel and
 switches cats immediately. Movement and position restoration need X11 or XWayland.
+
+### Native Wayland windows on GNOME 50
+
+XWayland can report the last pointer position from an X11 window while the pointer
+moves over a native Wayland application. The optional [GNOME Shell extension](gnome/)
+provides coordinates in this case. The pet window still needs XWayland. The extension
+can read the global pointer, so review its source before enabling it.
+
+1. Install Desktop Pet v1.1.2 or a compatible newer version through airoom under
+   `~/.airoom/plugins/desktop-pet/`.
+2. From the plugin repository root run `gnome-extensions pack extensions/desktop-pet/gnome`
+   or use the provided extension zip.
+3. In the zip directory run `gnome-extensions install roomies-pointer@airoom.shell-extension.zip`.
+   Save your work, sign out of GNOME and back in, then run
+   `gnome-extensions enable roomies-pointer@airoom`.
+4. Show the cat and enable **Follow cursor**. Move across a maximized native Wayland
+   window, then across an X11 window. The cat should approach and stop short on both.
+
+The extension checks the caller's executable and visible window. It returns pointer
+coordinates, stage dimensions and a left/right button flag on request without
+broadcasting or recording positions. Requests pause while hidden, in the context
+menu, with reduced motion or with movement following off. Eye tracking alone uses
+X11. Run `gnome-extensions disable roomies-pointer@airoom` to return to X11 tracking.
+
+Since v1.1.3 the sidebar warns when following is limited to X11. Check the extension with `gnome-extensions info roomies-pointer@airoom`. To use airoom before signing out, quit it from the tray and launch it once with `GDK_BACKEND=x11 airoom`. This only affects that launch. Other native Wayland windows still need the extension.
+
+### Restore
 
 The local panel calls `restore` even when collapsed. Failed requests retry with
 backoff. While visible, periodic restores also recover a lost worker. A successful

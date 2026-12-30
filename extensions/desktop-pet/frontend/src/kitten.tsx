@@ -1,6 +1,8 @@
-import { useId, useRef, useState, useLayoutEffect, useMemo } from 'react';
+import { useId, useRef, useState, useLayoutEffect, useMemo, useEffect } from 'react';
 import { frame, priority, Reactions, type Action, type Counts, type Notice } from './motion';
 import { layers, renderer } from './scene';
+import { skyAt, watchSky, type SkyMode } from './sky';
+import { Garden } from './garden';
 import type { Preferences } from './preferences';
 import type { Mood } from '@airoom/roomies-ui';
 import { translate } from '@airoom/roomies-ui';
@@ -10,6 +12,7 @@ import {
   Moon,
   Volleyball,
   Sun,
+  Clock,
   Hand,
   MoveHorizontal,
   Sparkles,
@@ -23,12 +26,25 @@ type Props = {
   lang: string;
   mood: Mood;
   act: (a: Action) => void;
-  toggleBackground: () => void;
+  setSky: (mode: SkyMode) => void;
 };
 type Drag = { id: number; x: number; y: number; left: number; top: number; moved: boolean };
 
-export function Playground({ cfg, counts, connected, lang, mood, act, toggleBackground }: Props) {
+export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: Props) {
   const t = translate(lang);
+  const [localSky, setLocalSky] = useState(() => skyAt('auto', new Date()));
+  useEffect(() => watchSky(() => setLocalSky(skyAt('auto', new Date()))), []);
+  const sky = cfg.sky === 'auto' ? localSky : cfg.sky;
+  const skyModes = {
+    auto: [Clock, t('自动', 'Auto'), 'day'],
+    day: [Sun, t('白天', 'Day'), 'night'],
+    night: [Moon, t('夜晚', 'Night'), 'auto'],
+  } as const;
+  const [SkyIcon, mode, next] = skyModes[cfg.sky];
+  const skyLabel = t(
+    `背景为${mode}，切换为${skyModes[next][1]}`,
+    `Background is ${mode}. Switch to ${skyModes[next][1]}`,
+  );
   const prefix = 'pet' + useId().replace(/[^a-zA-Z0-9]/g, '') + '_';
   const badge = priority.find((k) => counts[k]);
   const [displayed, setDisplayed] = useState(cfg.coat);
@@ -122,7 +138,8 @@ export function Playground({ cfg, counts, connected, lang, mood, act, toggleBack
   return (
     <>
       <div
-        className={'scene pet-garden' + (cfg.dark ? ' night' : '') + (cfg.quiet ? ' still' : '')}
+        className={'scene pet-garden' + (cfg.quiet ? ' still' : '')}
+        data-sky={sky}
         onPointerMove={(e) => {
           const el = cat.current;
           if (!el) return;
@@ -158,7 +175,7 @@ export function Playground({ cfg, counts, connected, lang, mood, act, toggleBack
           cat.current?.style.removeProperty('--look-y');
         }}
       >
-        <div className="pet-orb" />
+        <Garden />
         <button
           className={
             'kitten ' + (action ?? (mood === 'busy' ? 'working' : '')) + (held ? ' held' : '')
@@ -220,11 +237,13 @@ export function Playground({ cfg, counts, connected, lang, mood, act, toggleBack
         </button>
         <button
           className="pet-light"
-          onClick={toggleBackground}
-          aria-label={t('切换昼夜背景', 'Toggle day or night')}
-          aria-pressed={cfg.dark}
+          type="button"
+          onClick={() => setSky(next)}
+          aria-label={skyLabel}
+          title={skyLabel}
         >
-          {cfg.dark ? <Sun size={16} /> : <Moon size={16} />}
+          <SkyIcon size={14} />
+          {mode}
         </button>
       </div>
       <div className="line pet-actions">

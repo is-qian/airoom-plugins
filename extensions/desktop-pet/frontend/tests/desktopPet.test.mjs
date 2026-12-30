@@ -12,7 +12,7 @@ test('keeps valid preferences and bounds the desktop window', () => {
       follow: false,
       quiet: true,
       alerts: false,
-      dark: true,
+      sky: 'night',
     };
     assert.deepEqual(preferences(pet), pet);
   }

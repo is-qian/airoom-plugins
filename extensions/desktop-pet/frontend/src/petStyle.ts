@@ -1,16 +1,33 @@
 export const petStyle = `
 .roomies .pet-settings .pet-styles{margin-bottom:12px}
 .roomies .pet-cats span{display:block;width:12px;height:12px;border-radius:50%}
-.roomies .pet-garden{height:clamp(205px,32vh,292px);isolation:isolate;background:linear-gradient(160deg,#afdeda,#f5edcf 78%);user-select:none}
-.roomies .pet-garden:before,.roomies .pet-garden:after{content:"";position:absolute;left:-25%;width:150%;height:55%;border-radius:50%;bottom:-29%;background:#98cab4;transform:rotate(7deg);z-index:-1}
-.roomies .pet-garden:after{bottom:-36%;background:#75b99e;transform:rotate(-8deg)}
-.roomies .pet-garden.night{background:radial-gradient(1.5px 1.5px at 10% 20%,#fff,transparent),radial-gradient(2px 2px at 73% 32%,#fff,transparent),linear-gradient(155deg,#2f3966,#947ca3)}
-.roomies .night:before{background:#495979}
-.roomies .night:after{background:#32445f}
-.roomies .pet-orb{position:absolute;left:9%;top:12%;width:38px;height:38px;border-radius:50%;background:#fff2bd;box-shadow:0 0 26px #fff8d1}
-.roomies .night .pet-orb{background:#fff6d8;box-shadow:0 0 22px #fff9cc44}
-.roomies button.pet-light,.roomies button.pet-light[aria-pressed=true]{position:absolute;right:9px;top:9px;background:#1b23355c;color:white;border:0;border-radius:50%;padding:8px}
-.roomies button.pet-light:hover{background:#1b23359f}
+.roomies .pet-garden{height:clamp(205px,32vh,292px);isolation:isolate;user-select:none;
+  --sky:#89d1ef;--horizon:#fff8da;--far:#92cfbc;--hill:#65b29e;--grass:#439787;--bloom:#ffefb6;
+  --sun:#fff4c1;--light:#fff8c8;--x:17%;--y:20%;--cloud:#fffcf2}
+.roomies .pet-garden[data-sky=dawn]{
+  --sky:#b0b7e7;--horizon:#ffe0af;--far:#d3a5ae;--hill:#968faa;--grass:#6e8093;--bloom:#ffdbcc;
+  --sun:#ffedb8;--light:#ffddae;--x:20%;--y:44%;--cloud:#fff4dd}
+.roomies .pet-garden[data-sky=dusk]{
+  --sky:#b084bf;--horizon:#ffa66a;--far:#dd7974;--hill:#9e556e;--grass:#653f69;--bloom:#ffbe84;
+  --sun:#ffdb85;--light:#ffb450;--x:78%;--y:43%;--cloud:#ffd6ab}
+.roomies .pet-garden[data-sky=night]{
+  --sky:#192550;--horizon:#796ba7;--far:#514f88;--hill:#353465;--grass:#24254c;--bloom:#d2c7ff;
+  --sun:#fff3ca;--light:#fff1d344;--x:18%;--y:23%;--cloud:#9d99db}
+.roomies .pet-view,.roomies .pet-view>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.roomies .pet-view{background:linear-gradient(transparent,var(--horizon) 68%),var(--sky)}
+.roomies .pet-orb{position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;background:var(--sun);box-shadow:0 0 28px 5px var(--light)}
+.roomies .pet-clouds{color:var(--cloud);opacity:.82}
+.roomies .pet-stars{opacity:0}
+.roomies [data-sky=night] .pet-orb{background:transparent;box-shadow:inset 12px -5px var(--sun);filter:drop-shadow(0 0 10px var(--light))}
+.roomies [data-sky=night] .pet-clouds{opacity:.13}
+.roomies [data-sky=night] .pet-stars{opacity:1}
+@media (prefers-reduced-motion:no-preference){
+  .roomies .pet-garden:not(.still) .pet-view,.roomies .pet-garden:not(.still) .pet-view *{
+    transition:background-color 1.2s,fill 1.2s,color 1.2s,opacity 1.2s,left 1.2s,top 1.2s,box-shadow 1.2s}
+}
+.roomies button.pet-light{position:absolute;right:9px;top:9px;background:#162137ad;color:white;border:0;border-radius:16px;gap:4px;padding:5px 9px;font-size:12px}
+.roomies button.pet-light:hover{background:#162137df}
+.roomies .pet-fallback{color:#ffce7e}
 .roomies button.kitten,.roomies button.kitten:hover {position:absolute;max-width:100%;max-height:100%;aspect-ratio:1;display:block;background:none;padding:0;cursor:grab;touch-action:none;border:none}
 .roomies button.kitten.held{cursor:grabbing}
 .roomies .kitten svg{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 5px 3px #354e5626)}

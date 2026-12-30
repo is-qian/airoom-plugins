@@ -188,20 +188,40 @@ impl Chase {
     }
 }
 
-pub fn follow(window: &gtk::Window, pet: &mut Pet) {
+pub fn follow(window: &gtk::Window, pet: &mut Pet, source: &mut crate::pointer::Pointer) {
     let display = WidgetExt::display(window);
     if pet.cfg.quiet || !(pet.cfg.chase || pet.tracks()) || !supported(window) {
+        source.reset();
         pet.chase.reset();
         return;
     }
-    let Some(pointer) = display.default_seat().and_then(|s| s.pointer()) else {
+    let (wx, wy) = window.position();
+    let (shell, changed) = if pet.cfg.chase {
+        source.read(window)
+    } else {
+        source.reset();
+        (None, false)
+    };
+    if changed {
         pet.chase.reset();
-        return;
+    }
+    let (cursor, dragging) = if let Some(sample) = shell {
+        sample
+    } else {
+        let Some(pointer) = display.default_seat().and_then(|s| s.pointer()) else {
+            pet.chase.reset();
+            return;
+        };
+        let Some(surface) = window.window() else {
+            return;
+        };
+        let (_, x, y, buttons) = surface.device_position(&pointer);
+        (
+            (wx + x, wy + y),
+            buttons.intersects(gdk::ModifierType::BUTTON1_MASK | gdk::ModifierType::BUTTON3_MASK),
+        )
     };
-    let Some(surface) = window.window() else {
-        return;
-    };
-    let (_, x, y, buttons) = surface.device_position(&pointer);
+    let (x, y) = (cursor.0 - wx, cursor.1 - wy);
     let size = pet.cfg.size;
     if pet.tracks() {
         let scale = 220. / size as f64;
@@ -210,9 +230,7 @@ pub fn follow(window: &gtk::Window, pet: &mut Pet) {
             ((y as f64 * scale - 94.) / 30.).clamp(-2., 2.),
         );
     }
-    if !pet.cfg.chase
-        || buttons.intersects(gdk::ModifierType::BUTTON1_MASK | gdk::ModifierType::BUTTON3_MASK)
-    {
+    if !pet.cfg.chase || dragging {
         pet.chase.reset();
         return;
     }
@@ -222,8 +240,6 @@ pub fn follow(window: &gtk::Window, pet: &mut Pet) {
         .last
         .replace(now)
         .map_or(0., |last| now.duration_since(last).as_secs_f64().min(0.067));
-    let (wx, wy) = window.position();
-    let cursor = (wx + x, wy + y);
     if !pet.animation.can_walk() {
         pet.chase.anchor.get_or_insert(cursor);
         pet.chase.journey = None;

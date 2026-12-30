@@ -1,6 +1,7 @@
 mod behavior;
 mod desktop;
 mod movement;
+mod pointer;
 mod render;
 mod settings;
 mod travel;

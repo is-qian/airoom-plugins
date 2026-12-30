@@ -281,13 +281,19 @@ pub(crate) fn run_window(
     });
     show_pet(&window);
     save(&window, &store, &model.borrow().cfg);
-    let status = move |window: &gtk::Window, store: &Store, pet: &Pet| {
-        let mut status = store.borrow().status(window.is_visible(), &pet.cfg);
-        status["movable"] = supported.into();
-        status
-    };
+    let mut pointer = crate::pointer::Pointer::new();
+    let status =
+        move |window: &gtk::Window, store: &Store, pet: &Pet, pointer: &crate::pointer::Pointer| {
+            let mut status = store.borrow().status(window.is_visible(), &pet.cfg);
+            status["movable"] = supported.into();
+            if window.is_visible() && pet.cfg.chase && !pet.cfg.quiet && pointer.wayland_fallback()
+            {
+                status["waylandFallback"] = true.into();
+            }
+            status
+        };
     if let Some(reply) = first {
-        let _ = reply.send(Ok(status(&window, &store, &model.borrow())));
+        let _ = reply.send(Ok(status(&window, &store, &model.borrow(), &pointer)));
     }
     let mut position = window.position();
     let mut moved = Instant::now();
@@ -346,7 +352,7 @@ pub(crate) fn run_window(
                 if show || persist {
                     save(&window, &store, &model.borrow().cfg);
                 }
-                let _ = reply.send(Ok(status(&window, &store, &model.borrow())));
+                let _ = reply.send(Ok(status(&window, &store, &model.borrow(), &pointer)));
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 if window.is_visible() && supported {
@@ -367,8 +373,9 @@ pub(crate) fn run_window(
             }
             last_frame = Instant::now();
             if !paused.get() {
-                movement::follow(&window, &mut pet);
+                movement::follow(&window, &mut pet, &mut pointer);
             } else {
+                pointer.reset();
                 pet.chase.reset();
             }
             if pet.tick() {
@@ -385,6 +392,8 @@ pub(crate) fn run_window(
                     save(&window, &store, &pet.cfg);
                 }
             }
+        } else {
+            pointer.reset();
         }
         glib::ControlFlow::Continue
     });

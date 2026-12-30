@@ -105,6 +105,6 @@ type PanelProps = {
 
 `restore`、`sync` 和 `update` 要求 `mood` 为 `idle`、`busy` 或 `waiting`。`show` 传入 `mood` 时也接受同一组参数。可选字段包括画风 `style` 和猫咪 `coat`（整数 0 至 2）、边长 `size`（整数 90 至 280，默认 180）、分类计数 `notices` 和布尔值 `follow`（目光跟随）、`chase`（移动跟随）、`quiet`（减少动态）、`alerts`（消息提醒）、`english`。恢复和同步优先沿用桌面端已有的 `coat` 和 `chase`。
 
-响应包含 `visible`、`coat`、`chase` 和 `unsaved`。窗口初始化后还会返回 `movable`。当 `unsaved` 为真时，应提示本次设置未能保存。启动恢复失败可重试 `restore`，收到 `visible: false` 后停止轮询，直到用户主动显示。
+响应包含 `visible`、`coat`、`chase` 和 `unsaved`。窗口初始化后还会返回 `movable`。桌宠 v1.1.3 起，开启移动跟随但 GNOME 扩展读取失败时会返回 `waylandFallback: true`，提示目前只能跟随 X11 窗口。当 `unsaved` 为真时，应提示本次设置未能保存。启动恢复失败可重试 `restore`，收到 `visible: false` 后停止轮询，直到用户主动显示。
 
 在本地 Linux 图形桌面运行 `cargo run --locked -p airoom-plugin-desktop-pet -- --preview` 可单独预览桌宠，右键选择「退出」。虚拟 X11 测试使用 `GDK_BACKEND=x11 xvfb-run -a cargo test --locked -p airoom-plugin-desktop-pet --test lifecycle -- --include-ignored`。无显示环境运行普通测试即可。

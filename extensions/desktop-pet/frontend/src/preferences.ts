@@ -1,3 +1,5 @@
+import type { SkyMode } from './sky';
+
 export const preferenceKey = 'roomies.pet.v2';
 
 export function preferences(raw: unknown, reduced = false) {
@@ -19,7 +21,7 @@ export function preferences(raw: unknown, reduced = false) {
     follow: flag('follow', true),
     quiet: flag('quiet', reduced),
     alerts: flag('alerts', true),
-    dark: flag('dark', false),
+    sky: (obj.sky === 'day' || obj.sky === 'night' ? obj.sky : 'auto') as SkyMode,
   };
 }
 export type Preferences = ReturnType<typeof preferences>;
