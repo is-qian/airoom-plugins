@@ -56,6 +56,8 @@ Scope styles locally and use complete Tailwind class names. The builder generate
 
 The Pixel Office host adapter supplies `team` for the current project, ordered `groups` and `openChat(id)`. Each employee has `id`, `name`, `role`, `mood` and nullable `groupId`. Each group has `id` and `name`. Pending approval takes priority over work across rooms. Pass an empty array for projects without groups. Omitted `groups` indicates a legacy room roster. The panel keeps roster data out of the plugin process.
 
+Pixel Office 1.0.2 reads the optional positive integer `unread` on each employee. It counts unread private messages in this project, excluding group messages and approvals. Omit it when there are none.
+
 Pixel Office 1.0.1 accepts an optional `meetings` array. The first two slots correspond to rooms A and B. A vacant slot is `null`. Each occupied slot supplies a group name (`name`), ordered employee IDs (`memberIds`) and IDs of employees currently working in that group (`speakerIds`). The host tracks meetings per project. Without the field the panel shows only the regular office.
 
 ## Files and signatures

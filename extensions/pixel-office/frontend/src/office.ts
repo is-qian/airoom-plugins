@@ -1,6 +1,17 @@
 import type { Mood } from '@airoom/roomies-ui';
 
-export type Member = { id: string; name: string; role: string; mood: Mood; groupId?: string | null };
+export type Member = { id: string; name: string; role: string; mood: Mood; groupId?: string | null; unread?: number };
+
+export function unreadInbox(team: Member[], selected?: Member) {
+  let total = 0;
+  let next: Member | undefined;
+  for (const member of team) {
+    if (!member.unread) continue;
+    total += member.unread;
+    if (!next || member === selected) next = member;
+  }
+  return { total, next };
+}
 export type Group = { id: string; name: string };
 const minColumns = 3;
 const columnWidth = 100;
