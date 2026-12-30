@@ -4,7 +4,16 @@ import { preferences, readPreferences, preferenceKey } from '../src/preferences.
 
 test('keeps valid preferences and bounds the desktop window', () => {
   for (const size of [90, 180, 280]) {
-    const pet = { style: 2, coat: 1, size, follow: false, quiet: true, alerts: false, dark: true };
+    const pet = {
+      style: 2,
+      coat: 1,
+      size,
+      chase: true,
+      follow: false,
+      quiet: true,
+      alerts: false,
+      dark: true,
+    };
     assert.deepEqual(preferences(pet), pet);
   }
   for (const size of [89, 281, 150.5, '180', null]) {
@@ -21,6 +30,7 @@ test('migrates the old coat and respects reduced motion when storage is unavaila
   globalThis.localStorage = { getItem: (k) => values.get(k) };
   try {
     assert.equal(readPreferences().coat, 2);
+    assert.equal(readPreferences().chase, false);
     assert.equal(readPreferences().quiet, true);
     values.set(preferenceKey, '{"style":1,"quiet":false}');
     assert.equal(readPreferences().style, 1);

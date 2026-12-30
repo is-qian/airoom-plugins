@@ -1,3 +1,4 @@
+use crate::behavior::{Counts, MOTION};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -7,8 +8,10 @@ pub(crate) struct Settings {
     pub(crate) size: i32,
     pub(crate) mood: String,
     pub(crate) follow: bool,
+    pub(crate) chase: bool,
     pub(crate) quiet: bool,
     pub(crate) alerts: bool,
+    pub(crate) notices: Counts,
     pub(crate) english: bool,
 }
 impl Default for Settings {
@@ -20,12 +23,25 @@ impl Default for Settings {
             mood: "idle".into(),
             follow: true,
             quiet: false,
+            chase: false,
             alerts: true,
+            notices: [0; 6],
             english: false,
         }
     }
 }
 impl Settings {
+    pub fn counts(&self) -> Counts {
+        if !self.alerts {
+            return [0; 6];
+        }
+        let mut counts = self.notices;
+        if self.mood == "waiting" {
+            counts[0] = counts[0].max(1);
+        }
+        counts
+    }
+
     fn parse(p: &Value) -> Result<Self, String> {
         let number = |key: &str, default: u64, min: u64, max: u64| {
             p.get(key)
@@ -42,12 +58,26 @@ impl Settings {
             .as_str()
             .filter(|s| matches!(*s, "idle" | "busy" | "waiting"))
             .ok_or("Invalid mood")?;
+        let mut notices = [0; 6];
+        if let Some(input) = p.get("notices") {
+            let map = input.as_object().ok_or("Invalid notices")?;
+            for (i, key) in MOTION.notices.iter().enumerate() {
+                if let Some(count) = map.get(key) {
+                    notices[i] = count
+                        .as_u64()
+                        .and_then(|v| v.try_into().ok())
+                        .ok_or("Invalid notice count")?;
+                }
+            }
+        }
         Ok(Self {
+            notices,
             style: number("style", 0, 0, 2)? as usize,
             coat: number("coat", 0, 0, 2)? as usize,
             size: number("size", 180, 90, 280)? as i32,
             mood: mood.into(),
             follow: flag("follow", true)?,
+            chase: flag("chase", false)?,
             quiet: flag("quiet", false)?,
             alerts: flag("alerts", true)?,
             english: flag("english", false)?,
@@ -58,6 +88,10 @@ impl Settings {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     Show(Option<Settings>),
+    Restore(Settings),
+    Sync(Settings),
+    Pick(usize),
+    Chase(bool),
     Hide,
     Status,
     Update(Settings),
@@ -75,10 +109,26 @@ pub(crate) fn parse(method: &str, params: &Value) -> Result<Command, String> {
                 .map(|_| Settings::parse(params))
                 .transpose()?,
         )),
+        Some("restore") => Ok(Command::Restore(Settings::parse(params)?)),
+        Some("sync") => Ok(Command::Sync(Settings::parse(params)?)),
+        Some("pick") => Ok(Command::Pick(
+            params["coat"]
+                .as_u64()
+                .filter(|n| *n < 3)
+                .ok_or("Invalid coat")? as usize,
+        )),
+        Some("chase") => Ok(Command::Chase(
+            params["chase"].as_bool().ok_or("Invalid chase")?,
+        )),
         Some("hide") => Ok(Command::Hide),
         Some("status") => Ok(Command::Status),
         Some("update") => Ok(Command::Update(Settings::parse(params)?)),
-        Some(action @ ("fish" | "heart" | "sleep" | "toy")) => Ok(Command::Play(action.into())),
+        Some(action)
+            if MOTION.clips.contains_key(action)
+                && !matches!(action, "rest" | "busy" | "depart" | "arrive") =>
+        {
+            Ok(Command::Play(action.into()))
+        }
         _ => Err("Unknown action".into()),
     }
 }
@@ -96,6 +146,8 @@ mod tests {
             ("size", json!(89)),
             ("size", json!(281)),
             ("quiet", json!(1)),
+            ("notices", json!({"dm": -1})),
+            ("notices", json!("error")),
             ("mood", json!("test")),
         ] {
             let mut p = json!({"action":"update","mood":"idle"});

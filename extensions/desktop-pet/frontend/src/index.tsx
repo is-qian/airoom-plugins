@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Cat, Monitor } from 'lucide-react';
 import type { Mood } from '@airoom/roomies-ui';
 import { Badge, Frame, translate } from '@airoom/roomies-ui';
@@ -6,7 +6,10 @@ import { Playground } from './kitten';
 import { petStyle } from './petStyle';
 import { preferenceKey, readPreferences, type Preferences } from './preferences';
 
+import { countsFor, type Counts } from './motion';
+
 type Props = {
+  notices?: Counts;
   lang: string;
   query: (params: object) => Promise<unknown>;
   active?: boolean;
@@ -14,18 +17,33 @@ type Props = {
   mood?: Mood;
 };
 
-export function Panel({ lang, query, active = true, localDesktop = false, mood = 'idle' }: Props) {
+export function Panel({
+  lang,
+  query,
+  active = true,
+  localDesktop = false,
+  notices,
+  mood = 'idle',
+}: Props) {
   const t = translate(lang);
   const [cfg, setCfg] = useState(readPreferences);
+  const prefs = useRef(cfg);
+  const [movable, setMovable] = useState(true);
+  const [desktopUnsaved, setDesktopUnsaved] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
   const [visible, setVisible] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const seq = useRef(0);
-  const { style, coat, size, follow, quiet, alerts } = cfg;
+  const { style, coat, size, follow, chase, quiet, alerts } = cfg;
+  const counts = useMemo(
+    () => countsFor(notices, mood === 'waiting', alerts),
+    [notices, mood, alerts],
+  );
   const english = !lang.startsWith('zh');
-  function change(patch: Partial<Preferences>) {
-    const next = { ...cfg, ...patch };
+  const change = useCallback((patch: Partial<Preferences>) => {
+    const next = { ...prefs.current, ...patch };
+    prefs.current = next;
     setCfg(next);
     try {
       localStorage.setItem(preferenceKey, JSON.stringify(next));
@@ -33,46 +51,97 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
     } catch {
       setUnsaved(true);
     }
-  }
+  }, []);
   const request = useCallback(
     async (action: string, body: object = {}) => {
       const ticket = ++seq.current;
       try {
-        const result = (await query({ action, ...body })) as { visible: boolean };
+        const result = (await query({ action, ...body })) as {
+          visible: boolean;
+          coat?: number;
+          chase?: boolean;
+          movable?: boolean;
+          unsaved?: boolean;
+        };
         if (ticket === seq.current) {
           setVisible(result.visible);
+          setDesktopUnsaved(!!result.unsaved);
+          if (typeof result.movable === 'boolean') setMovable(result.movable);
+          if (
+            (result.coat === 0 || result.coat === 1 || result.coat === 2) &&
+            typeof result.chase === 'boolean' &&
+            (result.coat !== prefs.current.coat || result.chase !== prefs.current.chase)
+          ) {
+            change({ coat: result.coat, chase: result.chase });
+          }
           setError('');
+          return result.visible;
         }
       } catch (e) {
         if (ticket === seq.current) setError(String(e));
       }
     },
-    [query],
+    [query, change],
   );
+  const desktop = {
+    style,
+    coat,
+    size,
+    follow,
+    chase,
+    quiet,
+    alerts,
+    mood,
+    english,
+    notices: counts,
+  };
+  const latest = useRef(desktop);
+  latest.current = desktop;
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
-    if (localDesktop && active) void request('status');
-  }, [active, localDesktop, request]);
-  useEffect(() => {
-    if (!localDesktop || !active || pending || !visible) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) void request('status');
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [active, localDesktop, visible, pending, request]);
+    if (!localDesktop || pending || (restored && !visible)) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    // Restore consults native intent even after a worker restart. Never replay "show".
+    const check = async () => {
+      const shown = await request('restore', latest.current);
+      if (cancelled) return;
+      if (shown !== undefined) {
+        setRestored(true);
+        if (!shown) return;
+        failures = 0;
+      } else {
+        failures++;
+      }
+      timer = setTimeout(
+        check,
+        failures ? Math.min(15000, 500 * 2 ** Math.min(failures - 1, 5)) : interval,
+      );
+    };
+    const interval = active ? 1250 : 5000;
+    if (!restored) void check();
+    else timer = setTimeout(check, interval);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [localDesktop, pending, restored, visible, active, request]);
+
   useEffect(() => {
     if (!localDesktop || !visible || pending) return;
-    // Coalesce slider input before crossing the plugin process boundary.
+    // Activity updates must never overwrite a choice made in the desktop menu.
     const timer = setTimeout(() => {
-      void request('update', { style, coat, size, follow, quiet, alerts, mood, english });
+      void request('sync', { style, size, follow, quiet, alerts, mood, english, notices: counts });
     }, 90);
     return () => clearTimeout(timer);
   }, [
+    counts,
     visible,
     localDesktop,
     pending,
     request,
     style,
-    coat,
     size,
     follow,
     quiet,
@@ -80,6 +149,12 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
     mood,
     english,
   ]);
+
+  function pick(next: number) {
+    if (coat === next) return;
+    change({ coat: next });
+    if (localDesktop) void request('pick', { coat: next });
+  }
 
   if (!active) return null;
   return (
@@ -92,6 +167,8 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
       <Playground
         lang={lang}
         cfg={cfg}
+        counts={counts}
+        connected={notices !== undefined}
         mood={mood}
         toggleBackground={() => change({ dark: !cfg.dark })}
         act={(action) => {
@@ -107,17 +184,7 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
               onClick={async () => {
                 setPending(true);
                 if (visible) await request('hide');
-                else
-                  await request('show', {
-                    style,
-                    coat,
-                    size,
-                    follow,
-                    quiet,
-                    alerts,
-                    mood,
-                    english,
-                  });
+                else await request('show', desktop);
                 setPending(false);
               }}
             >
@@ -127,8 +194,8 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
           </div>
           <p className="hint">
             {t(
-              '桌面上左键摸头或拖动，右键玩耍或收回。',
-              'Click to pat, drag to move. Right-click to play or hide.',
+              '右键换猫或开启跟随。小猫会先观察，再轻走、小跑或飞扑。重启后自动恢复，收回后不再显示。',
+              'Right-click to switch cats or follow the cursor. The cat watches, creeps, trots or pounces. Restores on restart until hidden.',
             )}
           </p>
         </>
@@ -156,8 +223,8 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
             ),
           )}
         </div>
-        <div className="line swatches">
-          <b style={{ marginRight: 'auto' }}>{t('毛色', 'Coat')}</b>
+        <b>{t('切换猫咪', 'Switch cat')}</b>
+        <div className="line pet-styles pet-cats">
           {['#f9a457', '#8fa4c6', '#f6dfcd'].map((color, i) => {
             const name = [t('橘子', 'Ginger'), t('蓝莓', 'Blueberry'), t('奶糖', 'Milk')][i];
             return (
@@ -166,9 +233,10 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
                 aria-pressed={coat === i}
                 title={name}
                 aria-label={name}
-                onClick={() => change({ coat: i })}
+                onClick={() => pick(i)}
               >
                 <span style={{ background: color }} />
+                {name}
               </button>
             );
           })}
@@ -192,15 +260,30 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
               disabled={quiet}
               onChange={(e) => change({ follow: e.currentTarget.checked })}
             />
-            {t('目光跟随', 'Follow pointer')}
+            {t('目光跟随', 'Track with eyes')}
           </label>
+          {localDesktop && (
+            <label>
+              <input
+                type="checkbox"
+                checked={chase && !quiet && movable}
+                disabled={quiet || !movable}
+                onChange={(e) => {
+                  const chase = e.currentTarget.checked;
+                  change({ chase });
+                  void request('chase', { chase });
+                }}
+              />
+              {t('跟着鼠标走', 'Follow cursor')}
+            </label>
+          )}
           <label>
             <input
               type="checkbox"
               checked={alerts}
               onChange={(e) => change({ alerts: e.currentTarget.checked })}
             />
-            {t('审批标记', 'Approval marker')}
+            {t('消息提醒', 'Alerts')}
           </label>
           <label>
             <input
@@ -211,7 +294,15 @@ export function Panel({ lang, query, active = true, localDesktop = false, mood =
             {t('减少动态', 'Reduce motion')}
           </label>
         </div>
-        {unsaved && (
+        {!movable && (
+          <p className="hint">
+            {t(
+              '当前桌面不支持移动跟随，请使用 X11 或 XWayland。',
+              'Cursor following requires X11 or XWayland.',
+            )}
+          </p>
+        )}
+        {(unsaved || desktopUnsaved) && (
           <p role="alert">
             {t('无法保存设置，本次仍可使用。', 'Settings could not be saved for next time.')}
           </p>

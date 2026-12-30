@@ -1,16 +1,19 @@
 mod behavior;
+mod desktop;
+mod movement;
 mod render;
 mod settings;
+mod travel;
 mod window;
 
 use airoom_plugin_sdk::{error::AiRoomError, serve};
+use desktop::Desktop;
 use render::Pet;
-use serde_json::json;
 use settings::{parse, Command, Settings};
 use std::{sync::mpsc, time::Duration};
 use window::{init_display, run_window};
 
-type Reply = Result<bool, String>;
+type Reply = Result<serde_json::Value, String>;
 type Request = (Command, mpsc::Sender<Reply>);
 
 fn main() -> std::io::Result<()> {
@@ -22,6 +25,7 @@ fn main() -> std::io::Result<()> {
         run_window(
             rx,
             None,
+            Desktop::default(),
             Pet::new(Settings::default()).map_err(std::io::Error::other)?,
         );
         return Ok(());
@@ -36,38 +40,60 @@ fn main() -> std::io::Result<()> {
                     let (reply, response) = mpsc::channel();
                     tx.send((command, reply))
                         .map_err(|_| AiRoomError::Other("Window stopped".into()))?;
-                    let visible = response
+                    let status = response
                         .recv_timeout(Duration::from_secs(4))
                         .map_err(|_| AiRoomError::Other("Window timeout".into()))?
                         .map_err(AiRoomError::Other)?;
-                    Ok(json!({"visible":visible}))
+                    Ok(status)
                 }
             }))
     });
+    let mut desktop = Desktop::load();
     let mut settings = Settings::default();
+    desktop.merge(&mut settings);
     while let Ok((command, reply)) = rx.recv() {
         match command {
-            Command::Show(cfg) => {
-                if !init_display() {
-                    let _ = reply.send(Err("No local GTK display available".into()));
+            Command::Restore(mut cfg) | Command::Sync(mut cfg) => {
+                desktop.merge(&mut cfg);
+                settings = cfg;
+                if !desktop.visible() {
+                    let _ = reply.send(Ok(desktop.status(false, &settings)));
                     continue;
                 }
-                match Pet::new(cfg.unwrap_or_else(|| settings.clone())) {
-                    Ok(pet) => {
-                        run_window(rx, Some(reply), pet);
-                        break;
-                    }
-                    Err(e) => {
-                        let _ = reply.send(Err(e));
-                    }
+            }
+            Command::Show(cfg) => {
+                if let Some(cfg) = cfg {
+                    settings = cfg;
                 }
             }
-            Command::Update(cfg) => {
-                settings = cfg;
-                let _ = reply.send(Ok(false));
+            other => {
+                let keep_visible = desktop.visible() && !matches!(other, Command::Hide);
+                match other {
+                    Command::Update(cfg) => settings = cfg,
+                    Command::Pick(n) => settings.coat = n,
+                    Command::Chase(on) => settings.chase = on,
+                    Command::Hide => (),
+                    _ => {
+                        let _ = reply.send(Ok(desktop.status(false, &settings)));
+                        continue;
+                    }
+                }
+                desktop.save(keep_visible, None, &settings);
+                let _ = reply.send(Ok(desktop.status(false, &settings)));
+                continue;
             }
-            _ => {
-                let _ = reply.send(Ok(false));
+        }
+        if !init_display() {
+            let _ = reply.send(Err("No local GTK display available".into()));
+            continue;
+        }
+        match Pet::new(settings.clone()) {
+            Ok(pet) => {
+                run_window(rx, Some(reply), desktop, pet);
+                break;
+            }
+            Err(e) => {
+                let _ = reply.send(Err(e));
             }
         }
     }

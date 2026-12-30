@@ -15,6 +15,7 @@ export function preferences(raw: unknown, reduced = false) {
       obj.size <= 280
         ? obj.size
         : 180,
+    chase: flag('chase', false),
     follow: flag('follow', true),
     quiet: flag('quiet', reduced),
     alerts: flag('alerts', true),

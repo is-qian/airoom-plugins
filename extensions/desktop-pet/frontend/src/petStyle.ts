@@ -1,6 +1,6 @@
 export const petStyle = `
-    .roomies .swatches button{padding:4px;flex:0;border-radius:50%}
-    .roomies .swatches span{display:block;width:21px;height:21px;border-radius:50%}
+.roomies .pet-settings .pet-styles{margin-bottom:12px}
+.roomies .pet-cats span{display:block;width:12px;height:12px;border-radius:50%}
 .roomies .pet-garden{height:clamp(205px,32vh,292px);isolation:isolate;background:linear-gradient(160deg,#afdeda,#f5edcf 78%);user-select:none}
 .roomies .pet-garden:before,.roomies .pet-garden:after{content:"";position:absolute;left:-25%;width:150%;height:55%;border-radius:50%;bottom:-29%;background:#98cab4;transform:rotate(7deg);z-index:-1}
 .roomies .pet-garden:after{bottom:-36%;background:#75b99e;transform:rotate(-8deg)}
@@ -22,21 +22,11 @@ export const petStyle = `
 .roomies .pet-settings input[type=range]{flex:1;width:80px}
 .roomies .pet-options{display:flex;flex-wrap:wrap;gap:10px 14px;margin:14px 0;font-size:12px}
 .roomies .pet-look{transform:translate(var(--look-x,0),var(--look-y,0));transition:transform .12s}
-.roomies .pet-invisible,.roomies .pet-lids{opacity:0}
-.roomies .pet-head{animation:roomiesBreathe 2.5s infinite ease-in-out}
-.roomies .sleep .pet-head{transform:translateY(12px);animation:none}
-.roomies .heart .pet-head{animation:roomiesNuzzle 1s infinite ease-in-out}
-.roomies .pet-tail{transform-origin:140px 176px;animation:roomiesSwing 2s infinite alternate ease-in-out}
-.roomies .pet-blink{animation:roomiesBlink 4.3s infinite steps(1)}
-.roomies .pet-lids{animation:roomiesLids 4.3s infinite steps(1)}
-.roomies .toy .pet-paw,.roomies .working .pet-paw{animation:roomiesTap .32s infinite alternate ease-in-out}
-.roomies .pet-toy{animation:roomiesBall 1.05s infinite ease-in-out}
-.roomies .still .kitten *{animation:none;transition:none}
-@keyframes roomiesBreathe{50%{transform:translateY(3px)}}
-@keyframes roomiesNuzzle{25%{transform:translateX(5px)}75%{transform:translateX(-5px)}}
-@keyframes roomiesSwing{from{transform:rotate(-5deg)}to{transform:rotate(7deg)}}
-@keyframes roomiesBlink{0%,100%{opacity:1}96%{opacity:0}}
-@keyframes roomiesLids{0%,100%{opacity:0}96%{opacity:1}}
-@keyframes roomiesTap{to{transform:translateY(-12px)}}
-@keyframes roomiesBall{0%,100%{transform:translate(0,0)}25%{transform:translate(33px,-32px)}50%{transform:translate(8px,0)}75%{transform:translate(-32px,-22px)}}
+.roomies .still .kitten *{transition:none}
+.roomies .line.pet-actions,.roomies .pet-demo .line{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.roomies .pet-demo{margin:10px 0;color:#a5dcdb;font-size:12px}
+.roomies .pet-demo summary{cursor:pointer}
+.roomies .pet-demo .line{grid-template-columns:repeat(3,minmax(0,1fr))}
+.roomies .pet-demo button{padding:6px 3px}
+.roomies .pet-actions button{flex-wrap:wrap;white-space:normal;line-height:1.25}
 `;
