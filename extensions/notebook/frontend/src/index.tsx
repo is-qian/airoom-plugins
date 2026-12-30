@@ -1,20 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Copy, NotebookPen, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { getT } from './i18n';
-import type { NotebookProps, NoteEditorProps, NoteSummary, NoteText } from './notebook';
+import type { PanelProps, WorkspaceExtension, WorkspaceHost } from '@airoom/sdk/workspace';
+import { draftFromMessages, listNotes, noteFields, type NoteEditorTarget, type NoteSummary, type NoteText } from './notebook';
 
-export { draftFromMessages } from './notebook';
+export function workspaceExtension(lang: string): WorkspaceExtension {
+  const t = getT(lang);
+  return {
+    title: t.notebook, description: t.description, Icon: NotebookPen, fullHeight: true,
+    messageActions: [{
+      id: 'save', label: t.addToNote, selectionLabel: t.selectionToNote, multiLabel: t.selectForNote,
+      run: (host, messages, selection) => openEditor(host, lang, draftFromMessages(messages, selection)),
+    }],
+  };
+}
+
+function openEditor(host: WorkspaceHost, lang: string, target: NoteEditorTarget) {
+  host.openDialog(close => <NoteEditor host={host} target={target} lang={lang} onClose={close} />);
+}
 
 const iconButton = 'p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer';
 const primary = 'inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-2 text-white cursor-pointer disabled:opacity-50 disabled:cursor-default';
 const field = 'rounded-lg border border-slate-700 focus:border-blue-400 outline-none px-3 py-2';
 
-export function Panel({ lang, notebook }: { lang: string; notebook?: NotebookProps }) {
-  if (!notebook) return <p className="p-3 text-xs">{getT(lang).unavailable}</p>;
-  return <Notebook lang={lang} {...notebook} />;
+export function Panel({ lang, host, refresh }: PanelProps) {
+  if (!host) return <p className="p-3 text-xs">{getT(lang).unavailable}</p>;
+  return <Notebook lang={lang} host={host} refresh={refresh} />;
 }
 
-function Notebook({ request, lang, onOpen, onSource, refresh }: NotebookProps & { lang: string }) {
+function Notebook({ host, lang, refresh }: { host: WorkspaceHost; lang: string; refresh: number }) {
+  const { records, openMessage: onSource } = host;
+  const onOpen = (target: NoteEditorTarget) => openEditor(host, lang, target);
   const t = getT(lang);
   const [query, setQuery] = useState('');
   const [notes, setNotes] = useState<NoteSummary[] | null>(null);
@@ -32,20 +48,20 @@ function Notebook({ request, lang, onOpen, onSource, refresh }: NotebookProps & 
     setNotes(null);
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request({ action: 'list', query });
-        if (active && result.kind === 'list') setNotes(result.notes);
+        const result = await listNotes(records, query, () => active);
+        if (active) setNotes(result);
       } catch (err) {
         if (active) setError(String(err));
       }
     }, query ? 180 : 0);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [request, query, reload, refresh]);
+  }, [records, query, reload, refresh]);
 
   async function deleteNote(note: NoteSummary) {
     if (deleting || note !== confirmDelete) return;
     setDeleting(true);
     try {
-      const result = await request({ action: 'delete', id: note.id, revision: note.revision });
+      const result = await records({ action: 'delete', id: note.id, revision: note.revision });
       if (result.kind === 'saved') {
         setNotes(current => current?.filter(item => item.id !== note.id) ?? null);
       } else {
@@ -126,7 +142,10 @@ function Notebook({ request, lang, onOpen, onSource, refresh }: NotebookProps & 
   );
 }
 
-export function NoteEditor({ request, copyText, target, lang, onClose, onSaved }: NoteEditorProps) {
+function NoteEditor({ host, target, lang, onClose }: {
+  host: WorkspaceHost; target: NoteEditorTarget; lang: string; onClose: () => void;
+}) {
+  const { records, copyText } = host;
   const t = getT(lang);
   const dialog = useRef<HTMLDialogElement>(null);
   const id = 'id' in target ? target.id : null;
@@ -149,15 +168,16 @@ export function NoteEditor({ request, copyText, target, lang, onClose, onSaved }
   useEffect(() => {
     if (!id) return;
     let active = true;
-    request({ action: 'read', id }).then(result => {
+    records({ action: 'read', id }).then(result => {
       if (!active) return;
       if (result.kind !== 'detail') return setError(t.noteConflict);
-      setInitial(result);
-      setTitle(result.title);
-      setBody(result.body);
+      const { title, body } = result.fields;
+      setInitial({ title, body, revision: result.revision });
+      setTitle(title);
+      setBody(body);
     }).catch(err => { if (active) setError(String(err)); });
     return () => { active = false; };
-  }, [request, id, t]);
+  }, [records, id, t]);
   useEffect(() => {
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(false), 1800);
@@ -177,13 +197,17 @@ export function NoteEditor({ request, copyText, target, lang, onClose, onSaved }
     setError('');
     setConfirm(null);
     try {
-      const result = await request('id' in target
+      const fields = noteFields({ title, body });
+      if (!remove && !fields) return setError(t.invalidNote);
+      const result = await records('id' in target
         ? remove
           ? { action: 'delete', id: target.id, revision: initial.revision! }
-          : { action: 'update', id: target.id, revision: initial.revision!, title, body }
-        : { action: 'create', message_id: target.message_id, title, body });
-      if (result.kind === 'saved') onSaved();
-      else setError(t.noteConflict);
+          : { action: 'update', id: target.id, revision: initial.revision!, fields: fields! }
+        : { action: 'create', message_id: target.message_id, fields: fields! });
+      if (result.kind === 'saved') {
+        onClose();
+        host.refreshPanel(!id);
+      } else setError(t.noteConflict);
     } catch (err) {
       setError(String(err));
     } finally {

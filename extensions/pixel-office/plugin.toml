@@ -2,3 +2,5 @@ id = "pixel-office"
 title = "Pixel Office"
 description = "Follow group meetings, speakers and project employees on one office floor."
 api = 1
+icon = "Building2"
+locales = { zh = { title = "像素办公室", description = "查看项目员工、分组和群聊会议，点选员工进入私聊。" } }

@@ -102,8 +102,15 @@ def package_one(item, version, host, staged):
                 file.chmod(0o755)
         meta = dict(id=name, api=1, version=version, platform=host,
                     title=item["title"], description=item["description"])
+        for key in ("locales", "icon"):
+            if key in item:
+                meta[key] = item[key]
         extension = contributions(base, package)
-        data = dict(meta, **extension, sha256={p.name: digest(p) for p in package.iterdir()})
+        if spec.get("tool"):
+            tool = json.loads((package / "tool.json").read_text())
+            extension["toolContributions"] = [{"name": tool["function"]["name"], "asset": "tool.json"}]
+        assets = sorted(package_files(item) - {"plugin.json", "panel.js", "airoom-plugin-" + name})
+        data = dict(meta, **extension, panelApi=2, packageAssets=assets, sha256={p.name: digest(p) for p in package.iterdir()})
         if staged:
             original = json.loads((staged / "plugin.json").read_text())
             if "payload" in original:

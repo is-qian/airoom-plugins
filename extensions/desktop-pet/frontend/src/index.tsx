@@ -1,3 +1,13 @@
+import type { PanelProps, WorkspaceExtension } from '@airoom/sdk/workspace';
+export function workspaceExtension(lang: string): WorkspaceExtension {
+  const zh = lang.startsWith('zh');
+  return {
+    title: zh ? '独立桌宠' : 'Desktop Pet',
+    description: zh ? '在面板里逗猫，或在本机 Linux 桌面打开悬浮窗。' : 'An interactive desktop cat with three illustration styles and room activity alerts.',
+    Icon: Cat, resident: true, fullHeight: true, workIntervalMs: 15000,
+  };
+}
+
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Cat, Monitor } from 'lucide-react';
 import type { Mood } from '@airoom/roomies-ui';
@@ -17,7 +27,19 @@ type Props = {
   mood?: Mood;
 };
 
-export function Panel({
+import { petActivity, petNotices } from './activity';
+
+export function Panel(props: PanelProps & Props) {
+  const { activity } = props;
+  const state = useMemo(() => {
+    if (!activity) return {};
+    const { mood, waiting } = petActivity(activity.work);
+    return { mood, notices: petNotices(activity.unread, waiting, activity.tasks, activity.errors) };
+  }, [activity?.work, activity?.unread, activity?.tasks, activity?.errors]);
+  return <Pet {...props} {...state} />;
+}
+
+function Pet({
   lang,
   query,
   active = true,

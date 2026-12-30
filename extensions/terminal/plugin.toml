@@ -2,3 +2,5 @@ id = "terminal"
 title = "Terminal"
 description = "Interactive project and worktree shell."
 api = 1
+icon = "TerminalSquare"
+locales = { zh = { title = "终端", description = "在项目或工作树中运行交互式 Shell，使用当前系统用户权限。" } }

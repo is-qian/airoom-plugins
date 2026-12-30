@@ -49,6 +49,8 @@ def package_files(item):
         files.append("tool.json")
     if len(files) != len(set(files)) or any(not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", f) for f in files):
         raise ValueError("Invalid or duplicate package file")
+    if len(files) > 35 or any(len(f) > 128 or f.lower() in {"source.json", "generation", "disabled"} for f in files):
+        raise ValueError("Reserved or excessive package files")
     return set(files)
 
 
@@ -57,6 +59,13 @@ def read_entry(name):
     item = tomllib.loads((base / "plugin.toml").read_text())
     if item["id"] != name or item["api"] != 1 or not all(item[k].strip() for k in ("title", "description")):
         raise ValueError("Invalid plugin metadata for " + name)
+    if "icon" in item and not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,47}", item["icon"]):
+        raise ValueError("Invalid icon")
+    for lang, text in item.get("locales", {}).items():
+        if not re.fullmatch(r"[a-z]{2}(-[A-Za-z]{2,8})?", lang) or not all(
+            isinstance(text.get(k), str) and text[k].strip() for k in ("title", "description")
+        ):
+            raise ValueError("Invalid localized metadata")
     package = tomllib.loads((base / "backend/Cargo.toml").read_text())["package"]
     if package["name"] != "airoom-plugin-" + name or not re.fullmatch(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}", package["version"]):
         raise ValueError("Invalid package or version for " + name)

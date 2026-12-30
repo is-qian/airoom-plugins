@@ -1,3 +1,13 @@
+import type { PanelProps, WorkspaceExtension } from '@airoom/sdk/workspace';
+export function workspaceExtension(lang: string): WorkspaceExtension {
+  const zh = lang.startsWith('zh');
+  return {
+    title: zh ? '像素办公室' : 'Pixel Office',
+    description: zh ? '查看项目员工、分组和群聊会议，点选员工进入私聊。' : 'Follow group meetings, speakers and project employees on one office floor.',
+    Icon: Building2, resident: true, fullHeight: true, activity: true,
+  };
+}
+
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Building2, ChevronRight, Heart, Mail, MessageCircle, Moon, Sun } from 'lucide-react';
 import { Frame, moodText, translate, type Translator } from '@airoom/roomies-ui';
@@ -229,7 +239,28 @@ function Walkers({ floor, walks, height, team, selected, pick, reaction, speaker
   );
 }
 
-export function Panel({
+import { useReducer } from 'react';
+import type { ActivityEvent } from '@airoom/sdk/workspace';
+import { officeSchedules } from './officeMeetings';
+import { projectOffice } from './roomActivity';
+
+export function Panel(props: PanelProps) {
+  const { active = true, activity, session } = props;
+  const [schedules, update] = useReducer(officeSchedules, new Map());
+  const project = activity?.project;
+  useLayoutEffect(() => {
+    if (project) update(project);
+  }, [project]);
+  useLayoutEffect(() => session?.subscribe<ActivityEvent>('activity', update), [session]);
+  if (!active) return null;
+  if (!activity) return <Office {...props} />;
+  const id = project?.workspace.id;
+  const team = projectOffice(project ?? null, activity.statuses, id ? schedules.get(id)?.meetings : [],
+    id ? activity.unread[id] : undefined);
+  return <Office key={id} lang={props.lang} {...team} openChat={activity.openChat} />;
+}
+
+function Office({
   lang,
   team,
   groups: projectGroups,

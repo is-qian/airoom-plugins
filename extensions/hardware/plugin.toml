@@ -2,6 +2,8 @@ id = "hardware"
 title = "Hardware design"
 description = "KiCad editing, simulation, enclosures and fabrication checks."
 api = 1
+icon = "CircuitBoard"
+locales = { zh = { title = "硬件设计", description = "编辑 KiCad 工程、检查制造文件、设计外壳。需另备 KiCad 和 CAD 运行时。" } }
 
 [package]
 tools = ["airoom-kedit", "airoom-gerber"]

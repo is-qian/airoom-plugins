@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from 'react';
 import { CircuitBoard, CornerDownLeft, FileUp, X } from 'lucide-react';
 import { inspectDesign, maxDesignBytes, type Design, type Part } from '../hardware';
 import { exampleBoard } from '../hardwareExample';
-import { api } from '@airoom/sdk/api';
+import type { PluginSession } from '@airoom/sdk/workspace';
 import { getT, type Lang } from '@airoom/sdk/i18n';
 
 interface Props {
@@ -122,7 +122,7 @@ function Inspector({ lang, design, name, onInsert, canInsert, focus, jump }: Pro
   );
 }
 
-export function HardwarePanel({ target, completed, messages, lang, onInsert, canInsert, workspaceId, roomId }: Props & { target?: import('../hardware').HardwareTarget; completed?: string; messages: import('@airoom/sdk/types').Message[]; workspaceId: string; roomId: string | null }) {
+export function HardwarePanel({ session, localDesktop, target, completed, messages, lang, onInsert, canInsert, workspaceId, roomId }: Props & { session: PluginSession; localDesktop: boolean; target?: import('../hardware').HardwareTarget; completed?: string; messages: import('@airoom/sdk/types').Message[]; workspaceId: string; roomId: string | null }) {
   const t = getT(lang);
   const file = useRef<HTMLInputElement>(null);
   const request = useRef(0);
@@ -131,10 +131,10 @@ export function HardwarePanel({ target, completed, messages, lang, onInsert, can
   const [error, setError] = useState('');
 
   async function pickLocal() {
-    if (!api.pickHardwareFile) return file.current?.click();
+    if (!localDesktop) return file.current?.click();
     const id = ++request.current;
     try {
-      const selected = await api.pickHardwareFile(workspaceId, roomId);
+      const selected = await session.request<{ name: string; source: string } | null>('pick');
       if (selected && request.current === id) await open(selected);
     } catch (err) {
       if (request.current === id) setError(err === 'too_large' ? t.hwTooBig : t.hwError);
@@ -167,7 +167,7 @@ export function HardwarePanel({ target, completed, messages, lang, onInsert, can
         e.target.value = '';
         if (selected) void open(selected);
       }} />
-      {!preview && <HardwareProject {...{ target, completed, messages, lang, workspaceId, roomId, onInsert, canInsert }}
+      {!preview && <HardwareProject {...{ session, target, completed, messages, lang, workspaceId, roomId, onInsert, canInsert }}
         renderMap={(design, name,focus,jump) => <Inspector key={name+focus} {...{ lang, design, name, onInsert, canInsert, focus, jump }} />} />}
       {!preview && <div className="border-t border-slate-800 pt-2 text-slate-400">{t.hwLocal}</div>}
       <div className="flex gap-2 flex-wrap">

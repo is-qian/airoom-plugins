@@ -34,7 +34,7 @@ class CatalogTest(unittest.TestCase):
                 list(entries(only=bad))
 
     def test_invalid_files(self):
-        for file in ("../file", "plugin.json", "panel.js", "sub/file"):
+        for file in ("../file", "plugin.json", "panel.js", "sub/file", "disabled", "generation", "source.json"):
             with self.assertRaises(ValueError):
                 package_files(dict(id="demo", package=dict(files={file: "input"})))
 
@@ -46,7 +46,7 @@ class CatalogTest(unittest.TestCase):
     def test_official_consumers(self):
         self.assertEqual(affected(["shared/roomies-ui/index.tsx"], "linux-x86_64"), ["desktop-pet", "pixel-office"])
         self.assertEqual(affected(["shared/roomies-ui/index.tsx"], "macos-aarch64"), ["pixel-office"])
-        self.assertEqual(affected(["shared/terminal-screen/index.ts"], "linux-x86_64"), ["serial", "terminal"])
+        self.assertEqual(affected(["shared/terminal-screen/index.ts"], "linux-x86_64"), ["serial"])
         self.assertEqual(affected(["extensions/desktop-pet/README.md"], "macos-aarch64"), [])
         self.assertTrue({"serial", "terminal", "hardware", "pixel-office", "desktop-pet"} <=
                         {item["id"] for item, _ in entries()})

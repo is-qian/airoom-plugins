@@ -9,7 +9,6 @@ const out = path.join(process.env.CARGO_TARGET_DIR || 'target', 'panels');
 const shared = {
   react: 'react',
   'react/jsx-runtime': 'jsx',
-  '@airoom/sdk/api': 'api',
   '@airoom/sdk/i18n': 'i18n',
   '@airoom/sdk/demoData': 'demo',
 };
@@ -82,7 +81,7 @@ for (const id of process.argv.slice(2)) {
   const script = result.outputFiles.find(file => file.path.endsWith('.js'));
   const styles = result.outputFiles.find(file => file.path.endsWith('.css'));
   const { exports } = Object.values(result.metafile.outputs).find(output => output.entryPoint);
-  if (!exports.length || exports.includes('panelStyles')) throw new Error('Invalid panel exports for ' + id);
+  if (!exports.includes('Panel') || exports.includes('panelStyles')) throw new Error('Invalid panel exports for ' + id);
   const files = Object.keys(result.metafile.inputs).filter((p) => p.startsWith(frontend + '/') || p.startsWith('shared/'));
   const candidates = new Scanner({ sources: [] }).scanFiles(
     await Promise.all(

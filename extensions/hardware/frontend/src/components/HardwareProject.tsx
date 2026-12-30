@@ -19,7 +19,7 @@ import { factoryPlan, type Factory } from '../factory';
 import { HardwareDelivery, FactorySummary } from './HardwareDelivery';
 import type { Message } from '@airoom/sdk/types';
 import { RefreshCw } from 'lucide-react';
-import { api } from '@airoom/sdk/api';
+import type { PluginSession } from '@airoom/sdk/workspace';
 import { boardModel } from '../boardModel';
 import { HardwareEnclosure } from './HardwareEnclosure';
 import { BoardPreview } from './BoardPreview';
@@ -34,6 +34,7 @@ type Props = {
   target?: HardwareTarget;
   completed?: string;
   lang: Lang;
+  session: PluginSession;
   workspaceId: string;
   roomId: string | null;
   canInsert: boolean;
@@ -167,7 +168,7 @@ function Rows({ lang, report, insert, locate, save, budget }: { budget?:(plan?:R
   </div>;
 }
 
-export function HardwareProject({ completed, target, messages, lang, workspaceId, roomId, canInsert, onInsert, renderMap }: Props) {
+export function HardwareProject({ session, completed, target, messages, lang, workspaceId, roomId, canInsert, onInsert, renderMap }: Props) {
   const t = getT(lang);
   const zh=lang==='zh-CN';
   const [focus,setFocus]=useState('');
@@ -189,7 +190,7 @@ export function HardwareProject({ completed, target, messages, lang, workspaceId
   const [busy, wait] = useState(false);
   const [error, fail] = useState('');
   const sequence = useRef(0);
-  const query = <T,>(request: Record<string, unknown>) => api.hardwareQuery<T>(workspaceId, roomId, request);
+  const query = <T,>(request: Record<string, unknown>) => session.request<T>('project', request);
 
   const issues=useIssues(JSON.stringify([workspaceId,roomId]),query,path,project?.revision);
 

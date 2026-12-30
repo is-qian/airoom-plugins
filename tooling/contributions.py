@@ -8,6 +8,13 @@ def contributions(directory, package):
         return {}
     data = json.loads(spec.read_text())
     checks = data.get("checks", [])
+    workflow = data.get("workflow")
+    if workflow is not None:
+        defaults = workflow.get("defaultChecks", [])
+        if (workflow.get("kind") != "project-review" or len(set(defaults)) != len(defaults)
+                or not set(defaults) <= set(checks)
+                or not set(workflow.get("inputs", {}).values()) <= set(checks)):
+            raise ValueError("Invalid workflow contribution")
     for key, consumers in data.get("sharedInputs", {}).items():
         if not key or not isinstance(consumers, list) or not consumers or not set(consumers) <= set(checks):
             raise ValueError("Unknown shared input consumers for " + key)

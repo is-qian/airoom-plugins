@@ -3,3 +3,5 @@ title = "Desktop Pet"
 description = "An interactive desktop cat with three illustration styles and room activity alerts."
 platforms = ["linux-x86_64"]
 api = 1
+icon = "Cat"
+locales = { zh = { title = "独立桌宠", description = "在面板里逗猫，或在本机 Linux 桌面打开悬浮窗。" } }

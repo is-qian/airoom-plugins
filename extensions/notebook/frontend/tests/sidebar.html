@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Delete a note from the sidebar</title>
+<main style="display:flex;width:280px;height:480px"></main>
+<output>Running…</output>
+<script type="module">
+  import React, { createElement } from 'react';
+  import * as jsx from 'react/jsx-runtime';
+  import { flushSync } from 'react-dom';
+  import { createRoot } from 'react-dom/client';
+  import code from '../../../../target/panels/notebook.js?raw';
+
+  const host = document.querySelector('main');
+  const output = document.querySelector('output');
+  globalThis.__airoomSdk = { react: React, jsx };
+  const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+  const { Panel, panelStyles } = await import(/* @vite-ignore */ url);
+  URL.revokeObjectURL(url);
+  document.head.appendChild(document.createElement('style')).textContent = panelStyles;
+  const t = {
+    delete: '删除', cancel: '取消', noteDelete: '确定删除这篇笔记吗？',
+    noteDeleteConflict: '笔记已被修改或删除', noteSource: '回到原消息', noNoteResults: '没有找到匹配的笔记',
+  };
+  const notes = [
+    { id: 'a', title: 'Alpha', revision: 2, updated_at: 100, preview: 'One' },
+    { id: 'b', title: 'Beta', revision: 7, updated_at: 200, preview: 'Two',
+      room_id: 'r', message_id: 'm', room_name: 'Room', sender: 'Bob' },
+  ];
+  const requests = [];
+  let reply, opened, source;
+  const mockRequest = async request => {
+    if (request.action === 'list') {
+      const records = notes.filter(note => note.title.includes(request.query))
+        .map(({ title, preview, ...meta }) => ({ ...meta, fields: { title, body: preview } }));
+      return { kind: 'list', records, more: false };
+    }
+    requests.push(request);
+    return new Promise(resolve => { reply = resolve; });
+  };
+  const cards = () => [...host.querySelectorAll('article')];
+  const click = button => flushSync(() => button.click());
+  const trash = card => card.querySelector('button[title="' + t.delete + '"]');
+  const action = label => [...host.querySelectorAll('article button')].find(b => b.textContent === label);
+  function check(ok, message) {
+    if (!ok) throw Error(message);
+  }
+  async function until(condition) {
+    const start = performance.now();
+    while (!condition()) {
+      check(performance.now() - start < 3000, 'Timed out waiting for ' + condition);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+  }
+
+  try {
+    const root = createRoot(host);
+    root.render(createElement(Panel, {
+      lang: 'zh-CN',
+      refresh: 0,
+      host: {
+        records: mockRequest,
+        openDialog: () => { opened = true; },
+        openMessage: (...ids) => { source = ids.join('/'); },
+      },
+    }));
+    await until(() => cards().length === 2);
+    click(trash(cards()[1]));
+    check(cards()[1].textContent.includes(t.noteDelete), 'Missing confirmation on Beta');
+    click(action(t.cancel));
+    check(!requests.length && !opened && !source && cards().length === 2, 'Cancel had side effects');
+
+    click(trash(cards()[1]));
+    click(action(t.delete));
+    check(action(t.delete).disabled, 'Duplicate submission possible');
+    const [request] = requests;
+    check(request.action === 'delete'
+      && request.id === 'b' && request.revision === 7, 'Wrong note or revision');
+    reply({ kind: 'conflict' });
+    await until(() => cards()[1].textContent.includes(t.noteDeleteConflict));
+    check(!opened && !source && requests.length === 1, 'Delete triggered navigation or retried');
+
+    notes[1] = { ...notes[1], revision: 8 };
+    const input = host.querySelector('input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Beta');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await until(() => cards().length === 1);
+    click(cards()[0].querySelector('button[title="' + t.noteSource + '"]'));
+    check(source === 'r/m', 'Wrong source');
+    click(trash(cards()[0]));
+    click(action(t.delete));
+    check(requests.length === 2 && requests[1].revision === 8, 'Missing refreshed revision');
+    reply({ kind: 'saved' });
+    await until(() => host.textContent.includes(t.noNoteResults));
+    check(!opened && input.value === 'Beta' && !cards().length, 'Search or editor changed');
+    output.textContent = 'PASS';
+  } catch (error) {
+    output.textContent = 'FAIL ' + error;
+    throw error;
+  }
+</script>

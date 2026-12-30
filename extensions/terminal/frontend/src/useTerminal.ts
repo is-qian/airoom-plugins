@@ -2,11 +2,12 @@ import { useLayoutEffect, useRef } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { api } from '@airoom/sdk/api';
+import type { PluginSession } from '@airoom/sdk/workspace';
 import { letterSpacing, type Spacing } from './terminalSpacing';
 import { inputQueue, outputDelta } from './terminalStream';
 
 export function useTerminal(
+  session: PluginSession,
   workspaceId: string,
   running: boolean,
   output: string,
@@ -102,7 +103,7 @@ export function useTerminal(
     const terminal = terminalRef.current!;
     if (!running) return;
     const queue = inputQueue(
-      (data) => api.writeTerminal(workspaceId, data),
+      (data) => session.request<void>('write', data),
       (err) => setError(String(err)),
     );
     const input = terminal.onData((data) => {
@@ -117,7 +118,7 @@ export function useTerminal(
     const resize = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        void api.resizeTerminal(workspaceId, terminal.cols, terminal.rows).catch(() => {});
+        void session.request<void>('resize', terminal.cols, terminal.rows).catch(() => {});
       }, 100);
     };
     const listener = terminal.onResize(resize);
@@ -129,7 +130,7 @@ export function useTerminal(
       queue.dispose();
       terminal.options.disableStdin = true;
     };
-  }, [workspaceId, running]);
+  }, [session, workspaceId, running]);
 
   return { screenRef, terminalRef };
 }

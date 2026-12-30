@@ -2,3 +2,5 @@ id = "serial"
 title = "Serial tools"
 description = "Serial monitor, port control and authorized agent tools."
 api = 1
+icon = "Cable"
+locales = { zh = { title = "串口工具", description = "连接主机串口、监听数据，供已授权的员工调试。" } }

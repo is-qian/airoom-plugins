@@ -3,7 +3,7 @@ export interface RightPanelProps {
   lang: string;
   collapsed: boolean;
   workspaceId: string | null;
-  workspaces: WorkspaceInfo[];
+  workspaces: Pick<WorkspaceInfo, 'id' | 'name'>[];
   defaultPort: string | null;
   defaultBaudRate: number;
   monitorSupported: boolean | null;

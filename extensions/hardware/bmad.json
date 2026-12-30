@@ -1,5 +1,10 @@
 {
   "schema": 1,
+  "workflow": {
+    "kind": "project-review",
+    "defaultChecks": ["ERC", "DRC"],
+    "inputs": {"power":"Power","firmware":"CubeMX","i2c":"I2C","mosfet":"MOSFET","assembly":"Assembly","simulation":"Simulation"}
+  },
   "scopedMcp": 1,
   "sharedInputs": {"power":["I2C","MOSFET"]},
   "regeneratePlacement": true,

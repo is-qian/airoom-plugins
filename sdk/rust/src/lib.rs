@@ -14,6 +14,19 @@ fn send(message: Value) -> io::Result<()> {
     out.flush()
 }
 
+pub fn panel_event(name: &str, data: Value) -> io::Result<()> {
+    let msg = json!({"jsonrpc":"2.0","method":"panel_event","params":{"name":name,"data":data}});
+    if name.len() > 48
+        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        || matches!(name, "project" | "changes" | "extensions" | "constructor" | "prototype")
+        || msg.to_string().len() >= 65536
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid panel event"));
+    }
+    send(msg)
+}
+
 pub fn events() -> broadcast::Sender<RuntimeEvent> {
     let (tx, mut rx) = broadcast::channel(1024);
     tokio::spawn(async move {

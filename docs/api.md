@@ -13,7 +13,7 @@ description = "Read a measurement"
 api = 1
 ```
 
-Use a unique ID matching `[a-z][a-z0-9-]{0,47}`. Reserved names are project, changes, extensions, constructor, prototype, sdk and hello. Export Panel from `frontend/src/index.tsx`. Serial, Terminal and Hardware retain their dedicated interfaces. Optional `platforms` defaults to Linux x86_64 and Apple Silicon. See the [hardware manifest](../extensions/hardware/plugin.toml) for extra tools, binaries, static files, skills and tool descriptors. Declarations grant no extra host privileges.
+Use a unique ID matching `[a-z][a-z0-9-]{0,47}`. Reserved names are project, changes, extensions, constructor, prototype, sdk and hello. Export Panel from `frontend/src/index.tsx`. All new panels use this entry point. Upgrade the host first. The packer sets panelApi to 2 and keeps the process API at 1. Optional `platforms` defaults to Linux x86_64 and Apple Silicon. See the [hardware manifest](../extensions/hardware/plugin.toml) for extra tools, binaries, static files, skills and tool descriptors. Declarations grant no extra host privileges.
 
 ## Process protocol
 
@@ -54,17 +54,36 @@ The host loads the panel as an ES module and shares its React and JSX runtimes. 
 
 Scope styles locally and use complete Tailwind class names. The builder generates `panelStyles` from referenced sources. Avoid global style changes, access to other plugins, and reliance on host internals. The three dedicated adapters exist for compatibility.
 
-The Pixel Office host adapter supplies `team` for the current project, ordered `groups` and `openChat(id)`. Each employee has `id`, `name`, `role`, `mood` and nullable `groupId`. Each group has `id` and `name`. Pending approval takes priority over work across rooms. Pass an empty array for projects without groups. Omitted `groups` indicates a legacy room roster. The panel keeps roster data out of the plugin process.
+For legacy packages only, the Pixel Office host adapter supplies `team` for the current project, ordered `groups` and `openChat(id)`. Each employee has `id`, `name`, `role`, `mood` and nullable `groupId`. Each group has `id` and `name`. Pending approval takes priority over work across rooms. Pass an empty array for projects without groups. Omitted `groups` indicates a legacy room roster. The panel keeps roster data out of the plugin process.
 
 Pixel Office 1.0.2 reads the optional positive integer `unread` on each employee. It counts unread private messages in this project, excluding group messages and approvals. Omit it when there are none.
 
 Pixel Office 1.0.1 accepts an optional `meetings` array. The first two slots correspond to rooms A and B. A vacant slot is `null`. Each occupied slot supplies a group name (`name`), ordered employee IDs (`memberIds`) and IDs of employees currently working in that group (`speakerIds`). The host tracks meetings per project. Without the field the panel shows only the regular office.
 
+### Panel sessions
+
+Use [PanelProps](../sdk/react/workspace.ts). A manifest can provide an icon name and localized title and description under `locales.zh`. A resident panel stays mounted with `active=false` while hidden. Return null when inactive. Use `activity` for project activity summaries. The host shares the shortest requested `workIntervalMs` between subscribers, from 5000 to 3600000 ms.
+
+Use `session.request('query', params)` for ordinary backend queries. Device, shell and review methods require separate host authorization. Use `session.setIndicator(true)` for a running session. Disconnect explicitly when finished.
+
+Send `airoom_plugin_sdk::panel_event("updated", data)` from Rust and subscribe with `session.subscribe('plugin:updated', handler)`. Call the returned unsubscribe function on cleanup. Names follow host plugin ID rules. The complete JSON line including its newline must fit in 64 KiB. These notifications reach connected clients for the same plugin and installation generation. Keep private project data out of them. Query current state after reconnect.
+
+Set `roomScoped` to receive message summaries and remount when the room changes. Use `messageDecorations` to provide buttons with a label, detail and target. A `promptContribution` returns a suggested edit and a button label for user confirmation.
+
+### Workspace extensions
+
+Export `workspaceExtension(lang)` to contribute a localized title, description, icon, layout and message actions. Use type-only imports from `@airoom/sdk/workspace` as defined in [workspace.ts](../sdk/react/workspace.ts). Check the optional `host` prop when no project is open or an older host loads the panel. Existing panels can continue using `query`.
+
+- Actions receive the selected message IDs, senders and text in chat order, plus optional selected text. Set `multiLabel` to offer multi-select. Give actions distinct IDs within a plugin.
+- Use `host.openDialog` to render plugin UI, `openMessage` to navigate within the project and `copyText` to copy text. Call `refreshPanel(true)` to reveal the panel or omit the argument to just increment the `refresh` prop.
+- `host.records` scopes data by project and plugin ID. Each record supports 16 string fields with keys of 1–128 bytes and a combined JSON size of up to 16 MiB. Optional message links clear when the source disappears. Lists search field values and return 50 rows per page, newest update first, with up to 256 characters per field. Page with `offset` and use `read` for full text. Supply `revision` for updates and deletes. Preserve edits and prompt for a refresh on `conflict`.
+- Workspace access requires an official package or confirmed local development build. Disable, upgrade and uninstall invalidate subsequent calls from the old instance. Uninstall preserves records. Panels run in the host JavaScript context. Load only trusted code.
+
 ## Files and signatures
 
 Use `linux-x86_64` or `macos-aarch64` in the catalog entry, signed manifest and filename. An optional `platforms` array in the source catalog restricts an extension to selected hosts. The default includes both. Each executable must match its target, including all hardware helpers.
 
-Name each archive `airoom-<id>-<version>-<platform>.tar.gz`. Include only `<id>/plugin.json`, `<id>/panel.js`, and `<id>/airoom-plugin-<id>`. Hardware also allows three helpers, `Backplane-LICENSE`, `skills.json`, and `tool.json`. The installer rejects links, duplicate entries, other paths, and extra files.
+Name each archive `airoom-<id>-<version>-<platform>.tar.gz`. Include `<id>/plugin.json`, `<id>/panel.js`, and `<id>/airoom-plugin-<id>`. Declare up to 32 additional flat filenames in packageAssets with a maximum length of 128 bytes each. Pin all files in sha256. The names source.json, generation and disabled are reserved. Tool descriptors use toolContributions. Project review defaults and input mappings use bmad.workflow. The installer rejects links, duplicate entries, other paths, and extra files.
 
 | Item | Limit |
 | --- | --- |

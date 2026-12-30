@@ -6,7 +6,7 @@ import {
   Square,
   TerminalSquare,
 } from 'lucide-react';
-import { api } from '@airoom/sdk/api';
+import type { PluginSession } from '@airoom/sdk/workspace';
 import { getDemoScene } from '@airoom/sdk/demoData';
 import { readSpacing, saveSpacing, type Spacing } from '../terminalSpacing';
 import { useTerminal } from '../useTerminal';
@@ -14,6 +14,7 @@ import { getT, type Lang } from '@airoom/sdk/i18n';
 import type { TerminalStatus } from '@airoom/sdk/types';
 
 interface ProjectTerminalProps {
+  session: PluginSession;
   lang: Lang;
   workspaceId: string;
   workspacePath: string;
@@ -26,7 +27,7 @@ interface ProjectTerminalProps {
 }
 
 export const ProjectTerminal: React.FC<ProjectTerminalProps> = ({
-  lang,
+  session, lang,
   workspaceId,
   workspacePath,
   roomId = null,
@@ -42,12 +43,12 @@ export const ProjectTerminal: React.FC<ProjectTerminalProps> = ({
   const [spacing, setSpacing] = useState(readSpacing);
   const zh = lang.startsWith('zh');
   const running = active && !!workspaceId && !!status?.running && !getDemoScene();
-  const { screenRef, terminalRef } = useTerminal(workspaceId, running && !busy, output, spacing, setErrorMsg);
+  const { screenRef, terminalRef } = useTerminal(session, workspaceId, running && !busy, output, spacing, setErrorMsg);
   const autoStartedRef = useRef<Set<string>>(new Set());
 
   const start = () => {
     const { cols, rows } = terminalRef.current!;
-    return api.startTerminal(workspaceId, cols, rows, roomId);
+    return session.request<TerminalStatus>('start', cols, rows);
   };
 
   useEffect(() => {
@@ -55,7 +56,7 @@ export const ProjectTerminal: React.FC<ProjectTerminalProps> = ({
     let cancelled = false;
     const boot = async () => {
       try {
-        const st = await api.getTerminalStatus(workspaceId, roomId);
+        const st = await session.request<TerminalStatus>('status');
         if (cancelled) return;
         onStatusUpdate(st);
         if (!st.running && !autoStartedRef.current.has(workspaceId)) {
@@ -80,7 +81,7 @@ export const ProjectTerminal: React.FC<ProjectTerminalProps> = ({
     setErrorMsg(null);
     try {
       if (restart) {
-        const stopped = await api.closeTerminal(workspaceId, roomId);
+        const stopped = await session.request<TerminalStatus>('close');
         if (terminal !== terminalRef.current) return;
         onStatusUpdate(stopped);
       }
@@ -102,7 +103,7 @@ export const ProjectTerminal: React.FC<ProjectTerminalProps> = ({
     setBusy(true);
     setErrorMsg(null);
     try {
-      const st = await api.closeTerminal(workspaceId, roomId);
+      const st = await session.request<TerminalStatus>('close');
       onStatusUpdate(st);
     } catch (err) {
       setErrorMsg(String(err));

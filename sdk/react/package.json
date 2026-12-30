@@ -3,7 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
   "exports": {
+    "./workspace": "./workspace.ts",
     "./types": "./types.ts",
     "./api": "./api.d.ts",
     "./demoData": "./demoData.d.ts",
