@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_zh.md)
 
-Desktop Pet v1.1.3 shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
+Desktop Pet v1.1.4 shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
 
 Install a compatible package in **Extensions**. If prompted, verify the source before selecting **Trust panel on this client**. Open **Desktop Pet** and choose **Show on desktop**. Drag the cat to move it. Choose **Hide pet** to keep it hidden on the next launch.
 
@@ -27,6 +27,11 @@ and typing should still go to the app. Check the window hints after each show wi
 The top-right button cycles through **Auto**, **Day** and **Night**. Upgrades default to Auto. Local time sets the scene to dawn at 05:00, daylight at 08:00, sunset at 17:00 and night at 19:00. The clock refreshes on focus and when the panel reopens. Each client saves its selection. The floating desktop window stays transparent.
 
 ## Motion and notifications
+
+Drag the cat at least 5 pixels in the sidebar or on the desktop. The paws dangle
+and the cat swings with the pointer. On release the cat lands, resumes its activity
+and plays any queued alerts that are still unread. Reduce motion allows repositioning
+without the lift and landing.
 
 Tap the face, paws or tail. Try the remaining interactions from the panel or the
 desktop context menu. The panel's **Preview alerts** buttons also work offline.

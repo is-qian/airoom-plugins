@@ -1,3 +1,4 @@
+import { Carry } from './carry';
 import { useId, useRef, useState, useLayoutEffect, useMemo, useEffect } from 'react';
 import { frame, priority, Reactions, type Action, type Counts, type Notice } from './motion';
 import { layers, renderer } from './scene';
@@ -28,7 +29,16 @@ type Props = {
   act: (a: Action) => void;
   setSky: (mode: SkyMode) => void;
 };
-type Drag = { id: number; x: number; y: number; left: number; top: number; moved: boolean };
+type Drag = {
+  id: number;
+  x: number;
+  y: number;
+  left: number;
+  top: number;
+  lastX: number;
+  lastY: number;
+  moved: boolean;
+};
 
 export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: Props) {
   const t = translate(lang);
@@ -57,11 +67,14 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
   const [replay, setReplay] = useState(0);
   const svg = useRef<SVGSVGElement>(null);
   const [pos, setPos] = useState({ x: 0.5, y: 0.68 });
+  const [carry] = useState(() => new Carry());
   const [held, setHeld] = useState(false);
   const drag = useRef<Drag | null>(null);
   const cat = useRef<HTMLButtonElement>(null);
   const follow = cfg.follow && !cfg.quiet;
   useLayoutEffect(() => {
+    if (cfg.quiet) carry.active = false;
+    reactions.pause(carry.active, performance.now());
     const draw = renderer(svg.current!, cfg.style === 2);
     if (!cfg.quiet && displayed !== cfg.coat && reactions.action !== 'depart') {
       reactions.play('depart', performance.now());
@@ -70,6 +83,8 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
     let handle = 0;
     let previous = -Infinity;
     const paint = (now: number) => {
+      carry.tick(now);
+      reactions.pause(carry.active, now);
       const active = reactions.tick(now);
       if (active !== 'depart' && displayed !== cfg.coat) setDisplayed(cfg.coat);
       if (active !== action) setAction(active);
@@ -81,11 +96,12 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
         mood === 'busy',
         cfg.quiet,
       );
-      draw(clip, time, phase, follow);
+      if (carry.active) draw('carry', carry.phase, carry.phase, false, carry);
+      else draw(clip, time, phase, follow);
       previous = now;
     };
     const animate = (now: number) => {
-      if (now - previous >= 30) paint(now);
+      if (carry.active || now - previous >= 30) paint(now);
       handle = requestAnimationFrame(animate);
     };
     paint(performance.now());
@@ -99,6 +115,7 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
     return () => cancelAnimationFrame(handle);
   }, [
     art,
+    carry,
     cfg.coat,
     displayed,
     cfg.style,
@@ -149,6 +166,12 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
             const dx = e.clientX - d.x,
               dy = e.clientY - d.y;
             if (!d.moved && Math.hypot(dx, dy) < 5) return;
+            if (!cfg.quiet) {
+              if (!d.moved) carry.grab(performance.now());
+              carry.move(e.clientX - d.lastX, e.clientY - d.lastY, Math.min(b.width, b.height));
+            }
+            d.lastX = e.clientX;
+            d.lastY = e.clientY;
             d.moved = true;
             setHeld(true);
             const r = e.currentTarget.getBoundingClientRect();
@@ -200,6 +223,8 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
               y: e.clientY,
               left: b.left - r.left,
               top: b.top - r.top,
+              lastX: e.clientX,
+              lastY: e.clientY,
               moved: false,
             };
           }}
@@ -207,6 +232,7 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
             const d = drag.current;
             if (d?.id !== e.pointerId) return;
             drag.current = null;
+            carry.release();
             setHeld(false);
             if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) {
               const b = e.currentTarget.getBoundingClientRect();
@@ -219,6 +245,7 @@ export function Playground({ cfg, counts, connected, lang, mood, act, setSky }: 
           onLostPointerCapture={(e) => {
             if (drag.current?.id === e.pointerId) {
               drag.current = null;
+              carry.release();
               setHeld(false);
             }
           }}

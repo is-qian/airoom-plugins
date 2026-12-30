@@ -12,13 +12,16 @@ struct Layer {
     x: f64,
     y: f64,
 }
-type Layers = HashMap<String, Layer>;
+struct Layers {
+    parts: HashMap<String, Layer>,
+    fur: crate::travel::Fur,
+}
 
 fn layers(cfg: &Settings) -> Result<Layers, String> {
     let art: Value = serde_json::from_str(ART).unwrap();
     let travel: Value = serde_json::from_str(include_str!("../../assets/travel.json")).unwrap();
     let style = &art["styles"][cfg.style];
-    let mut result = Layers::new();
+    let mut result = HashMap::new();
     for (name, part) in style
         .as_object()
         .unwrap()
@@ -78,7 +81,20 @@ fn layers(cfg: &Settings) -> Result<Layers, String> {
         ctx.paint().map_err(|e| e.to_string())?;
         result.insert(name.clone(), Layer { surface, x, y });
     }
-    Ok(result)
+    let coat = &art["colors"][cfg.coat];
+    let (edge, outline) = [("#ce8042", 2.), ("#533329", 6.), ("#2b343a", 4.5)][cfg.style];
+    Ok(Layers {
+        parts: result,
+        fur: crate::travel::Fur {
+            edge: edge.parse().unwrap(),
+            fill: coat[if cfg.style == 2 { 3 } else { 0 }]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            outline,
+        },
+    })
 }
 
 pub(crate) struct Pet {
@@ -87,6 +103,7 @@ pub(crate) struct Pet {
     pub animation: Animation,
     art: Layers,
     outgoing: Option<Layers>,
+    pub carry: crate::carry::Carry,
     pub chase: crate::movement::Chase,
 }
 
@@ -97,6 +114,7 @@ impl Pet {
         Ok(Self {
             art: layers(&cfg)?,
             outgoing: None,
+            carry: Default::default(),
             chase: Default::default(),
             cfg,
             gaze: (0., 0.),
@@ -126,6 +144,8 @@ impl Pet {
     }
 
     pub fn tick(&mut self) -> bool {
+        self.carry.tick(self.cfg.size);
+        self.animation.pause(self.carry.active() && !self.cfg.quiet);
         let redraw = self.animation.tick(self.cfg.quiet);
         if !self.animation.switching() {
             self.outgoing = None;
@@ -138,9 +158,12 @@ impl Pet {
         ctx.set_source_rgba(0., 0., 0., 0.);
         let _ = ctx.paint();
         ctx.set_operator(cairo::Operator::Over);
-        let frame = self
-            .animation
-            .frame(self.cfg.quiet, self.cfg.mood == "busy");
+        let frame = if self.carry.active() && !self.cfg.quiet {
+            ("carry", self.carry.phase(), self.carry.phase())
+        } else {
+            self.animation
+                .frame(self.cfg.quiet, self.cfg.mood == "busy")
+        };
         self.draw_frame(ctx, frame);
     }
 
@@ -158,12 +181,12 @@ impl Pet {
             .map_or("eyes", |(_, name)| name.as_str());
         let paint = |name: &str, alpha: f64| {
             ctx.scale(0.5, 0.5);
-            let art = if action == "depart" {
+            let art = if action == "depart" || (action == "carry" && self.animation.leaving()) {
                 self.outgoing.as_ref().unwrap_or(&self.art)
             } else {
                 &self.art
             };
-            let layer = &art[name];
+            let layer = &art.parts[name];
             let _ = ctx.set_source_surface(&layer.surface, layer.x, layer.y);
             ctx.rectangle(
                 layer.x - 1.,
@@ -179,7 +202,7 @@ impl Pet {
             .journey
             .filter(|_| self.animation.can_walk() && !self.cfg.quiet);
         if let Some(j) = journey {
-            crate::travel::draw(ctx, paint, j, time, self.gaze);
+            crate::travel::draw(ctx, &self.art.fur, paint, j, time, self.gaze);
         } else {
             for (part, cx, cy) in &MOTION.parts {
                 if part == "/" {
@@ -191,11 +214,12 @@ impl Pet {
                     "armR" => Some(("handR", 10.)),
                     _ => None,
                 };
-                let track = clip.tracks.get(arm.map_or(part.as_str(), |(hand, _)| hand));
+                let joint = arm.map_or(part.as_str(), |(hand, _)| hand);
+                let track = clip.tracks.get(joint);
                 if track.is_none() && !MOTION.base.contains(part) {
                     continue;
                 }
-                let [mut x, mut y, mut angle, sx, mut sy, alpha] = match track {
+                let mut transform = match track {
                     Some(keys) => pose(keys, phase),
                     None => rest
                         .tracks
@@ -204,6 +228,11 @@ impl Pet {
                             pose(keys, time % rest.duration)
                         }),
                 };
+                if action == "carry" {
+                    self.carry
+                        .pose(joint, &mut transform, MOTION.base.contains(part));
+                }
+                let [mut x, mut y, mut angle, sx, mut sy, alpha] = transform;
                 if alpha <= 0. {
                     continue;
                 }
