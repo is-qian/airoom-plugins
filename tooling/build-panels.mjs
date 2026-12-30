@@ -57,6 +57,7 @@ for (const id of process.argv.slice(2)) {
   await checkImports(base, frontend);
   const result = await build({
     entryPoints: [frontend + '/src/index.tsx'],
+    outfile: path.join(out, id + '.js'),
     metafile: true,
     target: 'es2020',
     bundle: true,
@@ -78,7 +79,9 @@ for (const id of process.argv.slice(2)) {
       },
     ],
   });
-  const exports = Object.values(result.metafile.outputs)[0].exports;
+  const script = result.outputFiles.find(file => file.path.endsWith('.js'));
+  const styles = result.outputFiles.find(file => file.path.endsWith('.css'));
+  const { exports } = Object.values(result.metafile.outputs).find(output => output.entryPoint);
   if (!exports.length || exports.includes('panelStyles')) throw new Error('Invalid panel exports for ' + id);
   const files = Object.keys(result.metafile.inputs).filter((p) => p.startsWith(frontend + '/') || p.startsWith('shared/'));
   const candidates = new Scanner({ sources: [] }).scanFiles(
@@ -95,9 +98,9 @@ for (const id of process.argv.slice(2)) {
   );
   await writeFile(
     path.join(out, id + '.js'),
-    result.outputFiles[0].text +
+    script.text +
       '\nexport const panelStyles=' +
-      JSON.stringify(css.build(candidates)) +
+      JSON.stringify(css.build(candidates) + (styles?.text ?? '')) +
       ';\n',
   );
 }
