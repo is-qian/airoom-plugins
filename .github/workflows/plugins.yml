@@ -37,6 +37,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check native runner
         run: test "$(cd tooling && python3 -c 'from catalog import native_platform; print(native_platform())')" = "${{ matrix.platform }}"
+      - name: Use a canonical workspace root for macOS hardware tests
+        if: runner.os == 'macOS'
+        run: echo "TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-3-dev pkg-config
       - run: python3 tooling/test-catalog.py
