@@ -108,7 +108,15 @@ async fn binary_and_text_reach_both_endpoints_and_logs() {
         && e.data == "OK\r\n"
         && e.hex.as_deref() == Some("4F 4B 0D 0A")));
     manager.stop_monitor("a", &status.session_id).await.unwrap();
-    assert!(!std::path::Path::new(status.virtual_port.as_ref().unwrap()).exists());
+    assert!(manager.status_for_workspace("a").is_none());
+    let virtual_port = status.virtual_port.as_deref().unwrap();
+    #[cfg(target_os = "linux")]
+    assert!(!std::path::Path::new(virtual_port).exists());
+    // Darwin can retain the device node while the client holds the slave open.
+    drop(client);
+    assert!(tokio_serial::new(virtual_port, client_baud())
+        .open_native_async()
+        .is_err());
     manager.open_port("b", &path, 115200, None).await.unwrap();
     manager.close_port("b").await;
 }
