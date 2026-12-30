@@ -87,6 +87,24 @@ type PanelProps = {
 两个可选面板独立打包。办公室使用像素图集，桌宠的面板与悬浮窗共用矢量素材，运行时两个插件互不调用。专用属性由新版宿主提供，普通插件仍使用原有 API 1。
 
 - `pixel-office` 接收 `team` 和 `openChat(id)`。每个成员包含 `id`、`name`、`role` 和 `mood`。缺少 `team` 表示宿主未支持，空数组表示没有当前成员。面板不向进程转发房间数据。
-- `desktop-pet` 接收 `active`、`localDesktop` 和房间汇总 `mood`。宿主保留该组件以便收起侧栏后仍可更新悬浮窗。仅本机桌面端发送 query。动作包括 `status`、`show`、`hide`、`heart`、`fish`、`toy`、`sleep` 和 `update`。`update` 需要 `mood` 为 idle、busy 或 waiting，可同时传入画风 `style` 和毛色 `coat`（整数 0 至 2）、边长 `size`（整数 90 至 280，默认 180）和布尔值 `follow`、`quiet`、`alerts`、`english`。减少动态时暂停目光跟随。玩耍期间仍显示已开启的审批标记。`show` 可携带同一组参数，省略 `mood` 时沿用上次设置。成功返回 `{visible: boolean}`。只有 show 初始化图形显示。浏览器和 SSH 的控制请求由新版宿主拒绝。
+- [独立桌宠](../extensions/desktop-pet/README_zh.md)接收 `active`、`localDesktop`、`mood` 和可选的 `notices`。新版宿主按已加载项目汇总工作状态，工作优先于待审批。`notices` 按 `waiting`、`error`、`task`、`dm`、`group`、`message` 提供非负整数计数，不含消息正文。收起侧栏后宿主仍保留组件以同步悬浮窗。
+
+### 桌宠 query 接口
+
+仅本机桌面端发送控制请求。浏览器和 SSH 客户端使用面板模式。桌宠 v1.1.1 支持以下操作。
+
+| `action` | 行为 |
+| --- | --- |
+| `status` | 查询当前状态 |
+| `show`、`hide` | 显示或收回并记住选择。`show` 省略 `mood` 时沿用已有设置 |
+| `restore` | 按保存的显示状态恢复窗口，主动收回后保持隐藏 |
+| `sync` | 同步活动和面板设置，保留右键选择的猫咪和移动跟随开关 |
+| `pick`、`chase` | 分别传入整数 `coat` 或布尔值 `chase`，单独切换猫咪或移动跟随 |
+| `update` | 应用整组设置，未传的可选字段使用默认值 |
+| `heart`、`fish`、`toy`、`sleep` 等 | 在可见的悬浮窗播放互动，六个通知键也可用于试播 |
+
+`restore`、`sync` 和 `update` 要求 `mood` 为 `idle`、`busy` 或 `waiting`。`show` 传入 `mood` 时也接受同一组参数。可选字段包括画风 `style` 和猫咪 `coat`（整数 0 至 2）、边长 `size`（整数 90 至 280，默认 180）、分类计数 `notices` 和布尔值 `follow`（目光跟随）、`chase`（移动跟随）、`quiet`（减少动态）、`alerts`（消息提醒）、`english`。恢复和同步优先沿用桌面端已有的 `coat` 和 `chase`。
+
+响应包含 `visible`、`coat`、`chase` 和 `unsaved`。窗口初始化后还会返回 `movable`。当 `unsaved` 为真时，应提示本次设置未能保存。启动恢复失败可重试 `restore`，收到 `visible: false` 后停止轮询，直到用户主动显示。
 
 在本地 Linux 图形桌面运行 `cargo run --locked -p airoom-plugin-desktop-pet -- --preview` 可单独预览桌宠，右键选择「退出」。虚拟 X11 测试使用 `GDK_BACKEND=x11 xvfb-run -a cargo test --locked -p airoom-plugin-desktop-pet --test lifecycle -- --include-ignored`。无显示环境运行普通测试即可。

@@ -10,7 +10,7 @@ Install serial tools, a project terminal, or a hardware design workspace in [air
 | Terminal | [terminal](extensions/terminal/backend/src/main.rs) | [ProjectTerminal](extensions/terminal/frontend/src/index.tsx) | A shell on the project host |
 | Hardware design | [hardware](extensions/hardware/backend/src/main.rs) | [HardwarePanel](extensions/hardware/frontend/src/index.tsx) | Separate KiCad and CAD runtimes for advanced features |
 | Pixel Office | [pixel-office](extensions/pixel-office/backend/src/main.rs) | [Pixel Office](extensions/pixel-office/frontend/src/index.tsx) | Host with room activity support |
-| Desktop Pet | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | GTK 3 runtime, local Linux desktop for the floating window |
+| [Desktop Pet](extensions/desktop-pet/README.md) | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | Linux x86_64 with GTK 3, local desktop for the floating window |
 | Hello example | [templates/basic](templates/basic/backend/src/main.rs) | [Hello](templates/basic/frontend/src/index.tsx) | Development only, excluded from releases by default |
 
 ## Install a plugin

@@ -1,6 +1,12 @@
 # Desktop Pet
 
-An interactive desktop cat with three illustration styles and room activity alerts.
+**English** · [简体中文](README_zh.md)
+
+Desktop Pet v1.1.1 shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
+
+Install a compatible package in **Extensions**. If prompted, verify the source before selecting **Trust panel on this client**. Open **Desktop Pet** and choose **Show on desktop**. Drag the cat to move it. Choose **Hide pet** to keep it hidden on the next launch.
+
+With a compatible host, the cat keeps typing while anyone is working across loaded projects, even when you switch rooms. Alerts briefly interrupt typing. When work and approvals overlap, the approval badge stays visible with alerts enabled.
 
 [Manifest](plugin.toml) · [Process](backend/src/main.rs) · [Panel](frontend/src/index.tsx)
 

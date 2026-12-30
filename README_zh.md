@@ -10,7 +10,7 @@
 | 终端 | [terminal](extensions/terminal/backend/src/main.rs) | [ProjectTerminal](extensions/terminal/frontend/src/index.tsx) | 项目所在主机有可用 Shell |
 | 硬件设计 | [hardware](extensions/hardware/backend/src/main.rs) | [HardwarePanel](extensions/hardware/frontend/src/index.tsx) | KiCad 和 CAD 运行时另装 |
 | 像素办公室 | [pixel-office](extensions/pixel-office/backend/src/main.rs) | [Pixel Office](extensions/pixel-office/frontend/src/index.tsx) | 需要支持房间状态的宿主 |
-| 独立桌宠 | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | GTK 3 运行库，悬浮窗需本机 Linux 图形桌面 |
+| [独立桌宠](extensions/desktop-pet/README_zh.md) | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | Linux x86_64 和 GTK 3 运行库，悬浮窗需本机图形桌面 |
 | Hello 示例 | [templates/basic](templates/basic/backend/src/main.rs) | [Hello](templates/basic/frontend/src/index.tsx) | 开发示例，默认不发布 |
 
 ## 用户安装
