@@ -32,6 +32,6 @@ Linux x86_64 和 Apple Silicon 分别在原生环境构建。macOS 26 执行硬�
 
 ## 扩展中心
 
-宿主请求 `<releases>/latest/download/catalog.json`。默认来源为官方主仓库同属的 airoom-plugins 仓库。管理员可在宿主进程设置 `AIROOM_PLUGIN_RELEASES` 指向 HTTPS 镜像的 releases 根地址。切换来源不会更改受信任密钥。目录最多 512 KiB、256 项，签名外层格式见[接口](api_zh.md)。payload 内含 schema=1、tag 和 plugins 数组。每个条目包含 id、title、description、version、api、platform、asset、size 和 sha256。asset 是文件名，size 为字节数。
+宿主请求 `<releases>/latest/download/catalog.json`。默认来源为官方主仓库同属的 airoom-plugins 仓库。管理员可在宿主进程设置 `AIROOM_PLUGIN_RELEASES` 指向 HTTPS 镜像的 releases 根地址。切换来源不会更改受信任密钥。目录最多 512 KiB、256 项，签名外层格式见[接口](api_zh.md)。payload 内含 schema=1、tag 和 plugins 数组。每个条目包含 id、title、description、version、api、panelApi、platform、asset、size 和 sha256。asset 是文件名，size 为字节数。
 
-客户端只显示兼容条目，按目录中固定的标签从 `<releases>/download/<tag>/<asset>` 下载。网络故障保留已验签的缓存，缓存只记录元数据，离线安装还需本地包。宿主核验归档大小、摘要、清单签名和文件，在临时目录握手成功后切换。升级要求安装所在文件系统支持原子交换。Linux 使用 `RENAME_EXCHANGE`，Apple Silicon 使用 `RENAME_SWAP`，失败时保留原版。已禁用插件升级后仍禁用，启用中的会话会重启。需要回到旧版时，保存工作并卸载后手动安装保留的可信旧包。
+客户端只显示兼容条目，按目录中固定的标签从 `<releases>/download/<tag>/<asset>` 下载。网络故障保留已验签的缓存，缓存只记录元数据，离线安装还需本地包。宿主核验归档大小、摘要、清单签名和文件，在临时目录握手成功后切换。升级要求安装所在文件系统支持原子交换。Linux 使用 `RENAME_EXCHANGE`，Apple Silicon 使用 `RENAME_SWAP`，失败时保留原版。已禁用插件升级后仍禁用，启用中的会话会重启。需要回到旧版时，保存工作并卸载后手动安装支持面板 API 2 的可信包。

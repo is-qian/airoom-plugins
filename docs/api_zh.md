@@ -1,4 +1,4 @@
-# API 1
+# 进程 API 1 与面板 API 2
 
 [English](api.md) · **简体中文** · [文档](../README_zh.md#文档)
 
@@ -13,7 +13,7 @@ description = "Read a measurement"
 api = 1
 ```
 
-ID 必须唯一且匹配 `[a-z][a-z0-9-]{0,47}`。保留 project、changes、extensions、constructor、prototype、sdk 和 hello。面板入口为 `frontend/src/index.tsx`，所有新面板导出 Panel。进程 API 保持 1，打包器写入 panelApi 2。请先更新宿主。可选 `platforms` 数组默认为 Linux x86_64 和 Apple Silicon。额外工具、二进制、静态资源、技能及工具描述由插件自身声明，见[硬件清单](../extensions/hardware/plugin.toml)。声明不授予额外宿主权限。
+ID 必须唯一且匹配 `[a-z][a-z0-9-]{0,47}`。保留 project、changes、extensions、constructor、prototype、sdk 和 hello。面板入口为 `frontend/src/index.tsx`，所有面板导出 `Panel`。打包器在清单与目录写入 `panelApi: 2` 和 `api: 1`。清单缺少面板版本或版本不受支持时，宿主拒绝加载。可选 `platforms` 数组默认为 Linux x86_64 和 Apple Silicon。额外工具、二进制、静态资源、技能及工具描述由插件自身声明，见[硬件清单](../extensions/hardware/plugin.toml)。声明不授予额外宿主权限。
 
 ## 进程接口
 
@@ -50,7 +50,7 @@ type PanelProps = {
 }
 ```
 
-面板以 ESM 加载，使用宿主共享的 React 和 JSX 运行时。导出具名函数 Panel，参考 [index.tsx](../templates/basic/frontend/src/index.tsx)。query 始终发送给当前插件的 query 方法。捕获 Promise 异常并显示错误，卸载时清理计时器、资源和订阅。使用局部样式和完整 Tailwind 类名，构建器会从引用的源文件生成 panelStyles。避免修改全局样式、读取其他插件或依赖宿主内部对象。三个已有插件的专用适配代码仅用于兼容。
+面板以 ESM 加载，使用宿主共享的 React 和 JSX 运行时。导出具名函数 Panel，参考 [index.tsx](../templates/basic/frontend/src/index.tsx)。query 始终发送给当前插件的 query 方法。捕获 Promise 异常并显示错误，卸载时清理计时器、资源和订阅。使用局部样式和完整 Tailwind 类名，构建器会从引用的源文件生成 panelStyles。避免修改全局样式、读取其他插件或依赖宿主内部对象。
 
 ### 面板会话
 
@@ -62,7 +62,7 @@ type PanelProps = {
 
 ### 项目扩展
 
-支持项目扩展的宿主会调用面板导出的 `workspaceExtension(lang)`，读取本地化标题、说明、图标、布局和消息菜单。类型见 [workspace.ts](../sdk/react/workspace.ts)，用 `import type` 从 `@airoom/sdk/workspace` 导入。面板检查可选属性 `host`，缺少项目或宿主版本过旧时应提示用户。普通面板仍然可以只使用 `query`。
+支持项目扩展的宿主会调用面板导出的 `workspaceExtension(lang)`，读取本地化标题、说明、图标、布局和消息菜单。类型见 [workspace.ts](../sdk/react/workspace.ts)，用 `import type` 从 `@airoom/sdk/workspace` 导入。面板检查可选属性 `host`，缺少项目时应提示用户。普通面板仍然可以只使用 `query`。
 
 - 消息操作只接收用户选中的消息，按对话顺序提供 ID、发送者、正文和可选的选中文字。声明 `multiLabel` 后可多选。操作 ID 在同一插件内唯一。
 - `host.openDialog` 挂载插件组件，`openMessage` 定位当前项目内的原消息，`copyText` 复制文本。`refreshPanel(true)` 会展开面板，省略参数时只更新 `refresh`。
@@ -73,9 +73,9 @@ type PanelProps = {
 
 发布目录、签名清单和文件名使用相同的 `linux-x86_64` 或 `macos-aarch64`。源码目录可通过可选的 `platforms` 数组限制某一插件的适用平台，默认包含两种。插件主程序及所有硬件辅助程序都要与平台匹配。
 
-每个归档按 `airoom-<id>-<version>-<platform>.tar.gz` 命名，内部包含 `<id>/plugin.json`、`<id>/panel.js`、`<id>/airoom-plugin-<id>`。额外资源由 packageAssets 声明，最多 32 个扁平文件，单个名称最长 128 字节。每个文件都要列入 sha256。保留 source.json、generation、disabled。工具描述由 toolContributions 引用，项目审查默认项与输入映射由 bmad.workflow 声明。禁止链接、重复文件、其他路径或额外文件。压缩包最多 24 MiB，解压流最多 128 MiB，单文件小于 64 MiB，清单最多 64 KiB。
+每个归档按 `airoom-<id>-<version>-<platform>.tar.gz` 命名，内部包含 `<id>/plugin.json`、`<id>/panel.js`、`<id>/airoom-plugin-<id>`。额外资源由 `packageAssets` 声明，无额外资源时填写空数组，最多 32 个扁平文件，单个名称最长 128 字节。每个文件都要列入 sha256。保留 source.json、generation、disabled。工具描述由 toolContributions 引用，项目审查默认项与输入映射由 bmad.workflow 声明。禁止链接、重复文件、其他路径或额外文件。压缩包最多 24 MiB，解压流最多 128 MiB，单文件小于 64 MiB，清单最多 64 KiB。
 
-清单签名覆盖 payload 字符串的原始 UTF-8 字节。Ed25519 签名编码为十六进制，外层 JSON 字段为 `payload`、`signature`，社区签名目录与清单还应包含 `publicKey`（32 字节 Ed25519 公钥的小写十六进制）。payload 解码后有 id、api、version、platform、title、description 和 sha256，其中 sha256 将各文件名映射到小写十六进制摘要。浏览器和桌面 UI 在加载面板前会再次核对签名与脚本摘要。
+清单签名覆盖 payload 字符串的原始 UTF-8 字节。Ed25519 签名编码为十六进制，外层 JSON 字段为 `payload`、`signature`，社区签名目录与清单还应包含 `publicKey`（32 字节 Ed25519 公钥的小写十六进制）。payload 解码后有 id、api、panelApi、packageAssets、version、platform、title、description 和 sha256，其中 sha256 将各文件名映射到小写十六进制摘要。浏览器和桌面 UI 在加载面板前会再次核对签名与脚本摘要。
 
 ## 可选技能和 BMAD 检查
 
@@ -101,16 +101,11 @@ type PanelProps = {
 
 ## Roomies 面板
 
-两个可选面板独立打包。办公室使用像素图集，桌宠的面板与悬浮窗共用矢量素材，运行时两个插件互不调用。像素办公室 1.0.3 起自行排位，桌宠 1.1.5 起自行汇总提醒。以下专用属性仅供旧包适配。
-
-- `pixel-office` 接收当前项目的全部员工 `team`、有序分组 `groups` 和私聊入口 `openChat(id)`。员工字段为 `id`、`name`、`role`、`mood` 和可为空的 `groupId`，分组字段为 `id` 和 `name`。待审批优先于工作中。没有分组时传空数组，缺少 `groups` 时按旧版房间名单展示。面板不向进程转发员工数据。
-- 像素办公室 1.0.2 支持员工可选字段 `unread`。该正整数仅统计当前项目中该员工的未读私聊消息，不含群消息和审批。没有未读私聊时省略该字段。
-- 像素办公室 1.0.1 支持可选的 `meetings` 数组。前两个位置分别对应会议室 A、B，空位为 `null`。每项仅包含群名 `name`、按座位顺序排列的员工 ID `memberIds` 和正在本群工作的员工 ID `speakerIds`。宿主按项目维护会议状态。缺少该字段时只显示原有办公区。
-- [独立桌宠](../extensions/desktop-pet/README_zh.md)接收 `active`、`localDesktop`、`mood` 和可选的 `notices`。新版宿主按已加载项目汇总工作状态，工作优先于待审批。`notices` 按 `waiting`、`error`、`task`、`dm`、`group`、`message` 提供非负整数计数，不含消息正文。收起侧栏后宿主仍保留组件以同步悬浮窗。
+像素办公室根据 `activity` 的项目员工、分组、未读私聊与活动事件自行安排会议座位，使用 `activity.openChat(id)` 打开私聊。[独立桌宠](../extensions/desktop-pet/README_zh.md)根据已加载项目的工作状态和未读计数计算心情和提醒。收起侧栏后保留组件以同步悬浮窗。
 
 ### 桌宠 query 接口
 
-仅本机桌面端发送控制请求。浏览器和 SSH 客户端使用面板模式。桌宠 v1.1.1 支持以下操作。
+仅本机桌面端发送控制请求。浏览器和 SSH 客户端使用面板模式。桌宠支持以下操作。
 
 | `action` | 行为 |
 | --- | --- |

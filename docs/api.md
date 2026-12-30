@@ -1,4 +1,4 @@
-# API 1
+# Process API 1 and panel API 2
 
 **English** · [简体中文](api_zh.md) · [Documentation](../README.md#documentation)
 
@@ -13,7 +13,7 @@ description = "Read a measurement"
 api = 1
 ```
 
-Use a unique ID matching `[a-z][a-z0-9-]{0,47}`. Reserved names are project, changes, extensions, constructor, prototype, sdk and hello. Export Panel from `frontend/src/index.tsx`. All new panels use this entry point. Upgrade the host first. The packer sets panelApi to 2 and keeps the process API at 1. Optional `platforms` defaults to Linux x86_64 and Apple Silicon. See the [hardware manifest](../extensions/hardware/plugin.toml) for extra tools, binaries, static files, skills and tool descriptors. Declarations grant no extra host privileges.
+Use a unique ID matching `[a-z][a-z0-9-]{0,47}`. Reserved names are project, changes, extensions, constructor, prototype, sdk and hello. Export Panel from `frontend/src/index.tsx`. The packer writes `panelApi: 2` and `api: 1` to the manifest and catalog. The host rejects manifests with a missing or unsupported panel version. Optional `platforms` defaults to Linux x86_64 and Apple Silicon. See the [hardware manifest](../extensions/hardware/plugin.toml) for extra tools, binaries, static files, skills and tool descriptors. Declarations grant no extra host privileges.
 
 ## Process protocol
 
@@ -52,13 +52,9 @@ type PanelProps = {
 
 The host loads the panel as an ES module and shares its React and JSX runtimes. Export a named `Panel` function as in [index.tsx](../templates/basic/frontend/src/index.tsx). The `query` prop calls the current plugin's `query` method. Display rejected promises as errors and clean up timers, resources, and subscriptions on unmount.
 
-Scope styles locally and use complete Tailwind class names. The builder generates `panelStyles` from referenced sources. Avoid global style changes, access to other plugins, and reliance on host internals. The three dedicated adapters exist for compatibility.
+Scope styles locally and use complete Tailwind class names. The builder generates `panelStyles` from referenced sources. Avoid global style changes, access to other plugins, and reliance on host internals.
 
-For legacy packages only, the Pixel Office host adapter supplies `team` for the current project, ordered `groups` and `openChat(id)`. Each employee has `id`, `name`, `role`, `mood` and nullable `groupId`. Each group has `id` and `name`. Pending approval takes priority over work across rooms. Pass an empty array for projects without groups. Omitted `groups` indicates a legacy room roster. The panel keeps roster data out of the plugin process.
-
-Pixel Office 1.0.2 reads the optional positive integer `unread` on each employee. It counts unread private messages in this project, excluding group messages and approvals. Omit it when there are none.
-
-Pixel Office 1.0.1 accepts an optional `meetings` array. The first two slots correspond to rooms A and B. A vacant slot is `null`. Each occupied slot supplies a group name (`name`), ordered employee IDs (`memberIds`) and IDs of employees currently working in that group (`speakerIds`). The host tracks meetings per project. Without the field the panel shows only the regular office.
+Pixel Office computes seating and private message counts from `activity` and uses `activity.openChat(id)` to start a chat. Desktop Pet derives its mood and alert counts from activity across projects.
 
 ### Panel sessions
 
@@ -72,7 +68,7 @@ Set `roomScoped` to receive message summaries and remount when the room changes.
 
 ### Workspace extensions
 
-Export `workspaceExtension(lang)` to contribute a localized title, description, icon, layout and message actions. Use type-only imports from `@airoom/sdk/workspace` as defined in [workspace.ts](../sdk/react/workspace.ts). Check the optional `host` prop when no project is open or an older host loads the panel. Existing panels can continue using `query`.
+Export `workspaceExtension(lang)` to contribute a localized title, description, icon, layout and message actions. Use type-only imports from `@airoom/sdk/workspace` as defined in [workspace.ts](../sdk/react/workspace.ts). Check the optional `host` prop when no project is open. Existing panels can continue using `query`.
 
 - Actions receive the selected message IDs, senders and text in chat order, plus optional selected text. Set `multiLabel` to offer multi-select. Give actions distinct IDs within a plugin.
 - Use `host.openDialog` to render plugin UI, `openMessage` to navigate within the project and `copyText` to copy text. Call `refreshPanel(true)` to reveal the panel or omit the argument to just increment the `refresh` prop.
@@ -83,7 +79,7 @@ Export `workspaceExtension(lang)` to contribute a localized title, description, 
 
 Use `linux-x86_64` or `macos-aarch64` in the catalog entry, signed manifest and filename. An optional `platforms` array in the source catalog restricts an extension to selected hosts. The default includes both. Each executable must match its target, including all hardware helpers.
 
-Name each archive `airoom-<id>-<version>-<platform>.tar.gz`. Include `<id>/plugin.json`, `<id>/panel.js`, and `<id>/airoom-plugin-<id>`. Declare up to 32 additional flat filenames in packageAssets with a maximum length of 128 bytes each. Pin all files in sha256. The names source.json, generation and disabled are reserved. Tool descriptors use toolContributions. Project review defaults and input mappings use bmad.workflow. The installer rejects links, duplicate entries, other paths, and extra files.
+Name each archive `airoom-<id>-<version>-<platform>.tar.gz`. Include `<id>/plugin.json`, `<id>/panel.js`, and `<id>/airoom-plugin-<id>`. Set `packageAssets` to an empty array or declare up to 32 additional flat filenames with a maximum length of 128 bytes each. Pin all files in sha256. The names source.json, generation and disabled are reserved. Tool descriptors use toolContributions. Project review defaults and input mappings use bmad.workflow. The installer rejects links, duplicate entries, other paths, and extra files.
 
 | Item | Limit |
 | --- | --- |
@@ -92,7 +88,7 @@ Name each archive `airoom-<id>-<version>-<platform>.tar.gz`. Include `<id>/plugi
 | Individual file | Less than 64 MiB |
 | Manifest | 64 KiB |
 
-The outer JSON contains `payload` and `signature`. Community catalogs and manifests also include `publicKey`, the 32-byte Ed25519 public key in lowercase hex. Sign the exact UTF-8 bytes of the payload string and encode the Ed25519 signature as hex. The decoded payload contains `id`, `api`, `version`, `platform`, `title`, `description`, and `sha256`. The last field maps each filename to its lowercase hex digest. Browser and desktop clients verify the signature and script digest again before loading the panel.
+The outer JSON contains `payload` and `signature`. Community catalogs and manifests also include `publicKey`, the 32-byte Ed25519 public key in lowercase hex. Sign the exact UTF-8 bytes of the payload string and encode the Ed25519 signature as hex. The decoded payload contains `id`, `api`, `panelApi`, `packageAssets`, `version`, `platform`, `title`, `description`, and `sha256`. The last field maps each filename to its lowercase hex digest. Browser and desktop clients verify the signature and script digest again before loading the panel.
 
 ## Optional skills and BMAD checks
 

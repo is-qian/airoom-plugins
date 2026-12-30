@@ -100,7 +100,7 @@ def package_one(item, version, host, staged):
             if file.name.startswith("airoom-"):
                 check_binary(file, host)
                 file.chmod(0o755)
-        meta = dict(id=name, api=1, version=version, platform=host,
+        meta = dict(id=name, api=1, panelApi=2, version=version, platform=host,
                     title=item["title"], description=item["description"])
         for key in ("locales", "icon"):
             if key in item:
@@ -110,7 +110,7 @@ def package_one(item, version, host, staged):
             tool = json.loads((package / "tool.json").read_text())
             extension["toolContributions"] = [{"name": tool["function"]["name"], "asset": "tool.json"}]
         assets = sorted(package_files(item) - {"plugin.json", "panel.js", "airoom-plugin-" + name})
-        data = dict(meta, **extension, panelApi=2, packageAssets=assets, sha256={p.name: digest(p) for p in package.iterdir()})
+        data = dict(meta, **extension, packageAssets=assets, sha256={p.name: digest(p) for p in package.iterdir()})
         if staged:
             original = json.loads((staged / "plugin.json").read_text())
             if "payload" in original:

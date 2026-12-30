@@ -12,7 +12,6 @@ export function workspaceExtension(lang: string): WorkspaceExtension {
 import { useLayoutEffect, useState } from 'react';
 import type { TerminalStatus } from '@airoom/sdk/types';
 import { ProjectTerminal } from './components/ProjectTerminal';
-export { ProjectTerminal };
 
 export function Panel({ active, lang, workspaceId, workspacePath, roomId, session }: PanelProps) {
   const [status, setStatus] = useState<TerminalStatus | null>(null);

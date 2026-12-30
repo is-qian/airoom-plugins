@@ -29,5 +29,3 @@ export function Panel({ workspaceId, roomId, lang, onInsert, messages, completed
   return <HardwarePanel {...{ workspaceId, roomId, lang, onInsert, messages, completed, session, localDesktop }}
     target={target as HardwareTarget | undefined} canInsert={!!roomId} />;
 }
-export { HardwarePanel };
-export { hardwareTargets, deliveryPrompt } from './hardware';

@@ -37,7 +37,7 @@ for item in items:
         assert manifest["platform"] == host and item["asset"] == f'airoom-{name}-{item["version"]}-{host}.tar.gz'
         assert sorted(archive.getnames()) == sorted(name + "/" + f for f in package_files(spec))
         assert set(manifest["sha256"]) == package_files(spec) - {"plugin.json"}
-        assert manifest["panelApi"] == 2
+        assert manifest["panelApi"] == item["panelApi"] == 2
         assert manifest["packageAssets"] == sorted(package_files(spec) - {"plugin.json", "panel.js", "airoom-plugin-" + name})
         for key in ("locales", "icon"):
             assert manifest.get(key) == item.get(key) == spec.get(key)

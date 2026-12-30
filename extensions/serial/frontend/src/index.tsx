@@ -13,7 +13,6 @@ import { useLayoutEffect, useState } from 'react';
 import type { SerialSessionStatus, SerialPortInfo } from '@airoom/sdk/types';
 import { SerialSync, appendSerialLogs, type SerialEvent } from './serialSession';
 import { SerialPanel } from './components/SerialPanel';
-export { SerialPanel };
 
 type Ports = {
   workspaces: { id: string; name: string }[];

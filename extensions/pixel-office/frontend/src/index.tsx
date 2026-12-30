@@ -142,15 +142,15 @@ function Portrait({ role }: { role: string }) {
 
 type Floor = ReturnType<typeof walkMap>;
 
-function useWalks(floor: Floor, roomHeight: number, enabled: boolean) {
+function useWalks(floor: Floor, roomHeight: number) {
   const previous = useRef<Floor | null>(null);
   const [state, setState] = useState<{ walks: Walks; height: number }>(() => ({ walks: new Map(), height: roomHeight }));
   useLayoutEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const before = previous.current;
-    previous.current = enabled ? floor : null;
+    previous.current = floor;
     const now = performance.now();
-    const animate = enabled && before && !motion.matches && !document.hidden;
+    const animate = before && !motion.matches && !document.hidden;
     setState(old => {
       // Keep the old door below the last standing row until everyone has walked out.
       const height = Math.max(roomHeight, old.height);
@@ -158,7 +158,7 @@ function useWalks(floor: Floor, roomHeight: number, enabled: boolean) {
       if (!walks.size && !old.walks.size && roomHeight === old.height) return old;
       return { walks, height: walks.size ? height : roomHeight };
     });
-  }, [floor, roomHeight, enabled]);
+  }, [floor, roomHeight]);
   useLayoutEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const stop = () => {
@@ -245,15 +245,14 @@ import { officeSchedules } from './officeMeetings';
 import { projectOffice } from './roomActivity';
 
 export function Panel(props: PanelProps) {
-  const { active = true, activity, session } = props;
+  const { active, activity, session } = props;
   const [schedules, update] = useReducer(officeSchedules, new Map());
   const project = activity?.project;
   useLayoutEffect(() => {
     if (project) update(project);
   }, [project]);
-  useLayoutEffect(() => session?.subscribe<ActivityEvent>('activity', update), [session]);
-  if (!active) return null;
-  if (!activity) return <Office {...props} />;
+  useLayoutEffect(() => session.subscribe<ActivityEvent>('activity', update), [session]);
+  if (!active || !activity) return null;
   const id = project?.workspace.id;
   const team = projectOffice(project ?? null, activity.statuses, id ? schedules.get(id)?.meetings : [],
     id ? activity.unread[id] : undefined);
@@ -262,16 +261,16 @@ export function Panel(props: PanelProps) {
 
 function Office({
   lang,
-  team,
-  groups: projectGroups,
+  team: all,
+  groups,
   meetings,
   openChat,
 }: {
   lang: string;
-  team?: Member[];
-  groups?: Group[];
-  meetings?: (Meeting | null)[];
-  openChat?: (id: string) => void;
+  team: Member[];
+  groups: Group[];
+  meetings: (Meeting | null)[];
+  openChat: (id: string) => void;
 }) {
   const t = translate(lang);
   const [theme, setTheme] = useState(readTheme);
@@ -279,8 +278,6 @@ function Office({
   const { accents } = palette;
   const [id, setId] = useState<string>();
   const [reaction, play] = useReaction();
-  const all = team ?? [];
-  const groups = projectGroups ?? [];
   const map = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState(() => officeLayout(0));
   useLayoutEffect(() => {
@@ -298,12 +295,12 @@ function Office({
     return () => observer.disconnect();
   }, []);
   const { columns, width, inset, deskX } = layout;
-  const areas = useMemo(() => officeAreas(team ?? [], projectGroups ?? [], columns), [team, projectGroups, columns]);
+  const areas = useMemo(() => officeAreas(all, groups, columns), [all, groups, columns]);
   const selected = all.find((a) => a.id === id) ?? all.find((a) => a.mood === 'waiting') ?? all[0];
   const { total, next } = unreadInbox(all, selected);
-  const { rooms, away, height: roomHeight } = useMemo(() => meetingLayout(team ?? [], meetings ?? []), [team, meetings]);
+  const { rooms, away, height: roomHeight } = useMemo(() => meetingLayout(all, meetings), [all, meetings]);
   const floor = useMemo(() => walkMap(layout, areas, groups.length > 0, rooms), [layout, areas, groups.length, rooms]);
-  const { walks, height } = useWalks(floor, roomHeight, !!meetings);
+  const { walks, height } = useWalks(floor, roomHeight);
   const emptyDesks = new Set([...away, ...walks.keys()]);
   const currentRoom = rooms.find(room => room.people.some(a => a.member === selected));
   const speaking = currentRoom?.people.some(a => a.member === selected && a.speaking);
@@ -391,14 +388,6 @@ function Office({
     .dm-inbox svg:first-child{color:#ff96ae}
     .dm-inbox .clip{margin-left:auto}
       `}</style>
-      {team && !projectGroups && (
-        <p className="hint">
-          {t('当前版本仅提供房间成员。更新 airoom 可查看整个项目。', 'Update airoom to see the whole project. Only room members are available.')}
-        </p>
-      )}
-      {projectGroups && !meetings && (
-        <p className="hint">{t('更新 airoom 后可显示群聊会议。', 'Update airoom to show group meetings.')}</p>
-      )}
       <div className="office-summary">
         <span className="badge">{all.length} {t('位员工', 'employees')}</span>
         {selected && <>
@@ -410,44 +399,42 @@ function Office({
       </div>
       <div className="office-map scene" data-theme={theme} ref={map}>
         <SceneCanvas width={width} height={windowHeight} clock draw={(c, tick) => officeWindow(c, tick, windowTime(new Date()), accents[0], palette)} />
-        {meetings && (
-          <div className="meeting-pair">
-            {rooms.map(({ name, people }, index) => {
-              const title = name || t('会议室 ', 'Room ') + (index ? 'B' : 'A');
-              return (
-                <div className="meetings" role="group" key={index} aria-label={title}>
-                  <SceneCanvas width={width / 2} height={height} draw={(c, tick) => conferenceRoom(
-                    c, index, people, selected?.id, selected?.id === id ? reaction : null, tick, walks, palette,
-                  )} />
-                  <div className="board" style={{ top: 8 / height * 100 + '%', height: 17 / height * 100 + '%' }}>
-                    <span className="clip" title={title}>{title}</span>
-                  </div>
-                  {people.map(({ member, x, y, standing, speaking }) => {
-                    if (walks.has(member.id)) return null;
-                    const position = standing ? t('站立', 'Standing') : t('就座', 'Seated');
-                    const status = speaking ? speakingText : member.mood === 'waiting'
-                      ? moodText(member.mood, t) : t('参会中', 'In meeting');
-                    const label = memberLabel(member, t, title, position, status);
-                    return (
-                      <button key={member.id} title={label} aria-label={label}
-                        className={['desk attendee', standing ? 'standing' : 'seated',
-                          speaking ? 'speaking' : ''].join(' ')}
-                        aria-pressed={member === selected} onClick={() => pick(member)}
-                        style={{
-                          left: (x + inset) / (width / 2) * 100 + '%', top: (y - 6) / height * 100 + '%',
-                          width: 33 / (width / 2) * 100 + '%', height: 40 / height * 100 + '%',
-                        }}>
-                        <UnreadBubble count={member.unread} right={!standing && x > roomWidth / 2} />
-                        <span className="plate"><span className="clip">{member.name}</span></span>
-                      </button>
-                    );
-                  })}
+        <div className="meeting-pair">
+          {rooms.map(({ name, people }, index) => {
+            const title = name || t('会议室 ', 'Room ') + (index ? 'B' : 'A');
+            return (
+              <div className="meetings" role="group" key={index} aria-label={title}>
+                <SceneCanvas width={width / 2} height={height} draw={(c, tick) => conferenceRoom(
+                  c, index, people, selected?.id, selected?.id === id ? reaction : null, tick, walks, palette,
+                )} />
+                <div className="board" style={{ top: 8 / height * 100 + '%', height: 17 / height * 100 + '%' }}>
+                  <span className="clip" title={title}>{title}</span>
                 </div>
-              );
-            })}
-          </div>
-        )}
-        {meetings && <SceneCanvas width={width} height={hallHeight} draw={c => hallway(c, palette)} />}
+                {people.map(({ member, x, y, standing, speaking }) => {
+                  if (walks.has(member.id)) return null;
+                  const position = standing ? t('站立', 'Standing') : t('就座', 'Seated');
+                  const status = speaking ? speakingText : member.mood === 'waiting'
+                    ? moodText(member.mood, t) : t('参会中', 'In meeting');
+                  const label = memberLabel(member, t, title, position, status);
+                  return (
+                    <button key={member.id} title={label} aria-label={label}
+                      className={['desk attendee', standing ? 'standing' : 'seated',
+                        speaking ? 'speaking' : ''].join(' ')}
+                      aria-pressed={member === selected} onClick={() => pick(member)}
+                      style={{
+                        left: (x + inset) / (width / 2) * 100 + '%', top: (y - 6) / height * 100 + '%',
+                        width: 33 / (width / 2) * 100 + '%', height: 40 / height * 100 + '%',
+                      }}>
+                      <UnreadBubble count={member.unread} right={!standing && x > roomWidth / 2} />
+                      <span className="plate"><span className="clip">{member.name}</span></span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+        <SceneCanvas width={width} height={hallHeight} draw={c => hallway(c, palette)} />
         {areas.map(({ group, rows, count }, index) => {
           const name = group?.name ?? (groups.length ? t('未分组', 'Ungrouped') : t('办公室', 'Office'));
           const accent = accents[index % accents.length];
@@ -496,13 +483,11 @@ function Office({
       </div>
       {!selected ? (
         <p className="hint">
-          {team
-            ? projectGroups && t('当前项目还没有员工。', 'This project has no employees yet.')
-            : t('请更新 airoom 以获取项目员工。', 'Update airoom to connect the project roster.')}
+          {t('当前项目还没有员工。', 'This project has no employees yet.')}
         </p>
       ) : (
         <div className="office-footer">
-          {next && openChat && (
+          {next && (
             <button className="dm-inbox" onClick={() => openChat(next.id)}
               title={memberLabel(next, t, t('查看私聊', 'Open chat'))}>
               <Mail size={16} />
@@ -527,12 +512,10 @@ function Office({
               <Heart size={15} color="#ff9d9e" />
               {t('摸摸头', 'Pat')}
             </button>
-            {openChat && (
-              <button className="primary" onClick={() => openChat(selected.id)}>
-                <MessageCircle size={15} />
-                {t('去私聊', 'Chat')}
-              </button>
-            )}
+            <button className="primary" onClick={() => openChat(selected.id)}>
+              <MessageCircle size={15} />
+              {t('去私聊', 'Chat')}
+            </button>
           </div>
         </div>
       )}

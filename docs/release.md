@@ -34,8 +34,8 @@ Native runners build Linux x86_64 and Apple Silicon packages separately. macOS 2
 
 The host requests `<releases>/latest/download/catalog.json` from the official airoom owner's `airoom-plugins` repository by default. To use an HTTPS mirror, set `AIROOM_PLUGIN_RELEASES` to its releases root in the host process. Changing the source leaves the trusted key unchanged.
 
-The catalog allows up to 512 KiB and 256 entries and uses the [signed envelope](api.md#files-and-signatures). The payload contains `schema=1`, `tag`, and a `plugins` array. Each entry has `id`, `title`, `description`, `version`, `api`, `platform`, `asset` (filename), `size` (bytes), and `sha256`.
+The catalog allows up to 512 KiB and 256 entries and uses the [signed envelope](api.md#files-and-signatures). The payload contains `schema=1`, `tag`, and a `plugins` array. Each entry has `id`, `title`, `description`, `version`, `api`, `panelApi`, `platform`, `asset` (filename), `size` (bytes), and `sha256`.
 
 Clients display compatible entries and use the pinned tag to fetch `<releases>/download/<tag>/<asset>`. Network errors preserve verified catalog metadata. Offline installation requires a local archive. The host verifies archive size and digest, manifest signature, and files, then checks the handshake in a staging directory. Upgrades require atomic directory exchange on the installation filesystem. Linux uses `RENAME_EXCHANGE` and Apple Silicon uses `RENAME_SWAP`. Failures leave the previous installation intact.
 
-Disabled plugins stay disabled. Active sessions restart. To roll back, save work, uninstall the plugin, and manually install a retained trusted archive.
+Disabled plugins stay disabled. Active sessions restart. To roll back, save work, uninstall the plugin, and manually install a trusted archive with panel API 2.

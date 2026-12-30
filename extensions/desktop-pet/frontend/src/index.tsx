@@ -29,14 +29,14 @@ type Props = {
 
 import { petActivity, petNotices } from './activity';
 
-export function Panel(props: PanelProps & Props) {
+export function Panel(props: PanelProps) {
   const { activity } = props;
   const state = useMemo(() => {
     if (!activity) return {};
     const { mood, waiting } = petActivity(activity.work);
     return { mood, notices: petNotices(activity.unread, waiting, activity.tasks, activity.errors) };
   }, [activity?.work, activity?.unread, activity?.tasks, activity?.errors]);
-  return <Pet {...props} {...state} />;
+  return <Pet lang={props.lang} query={props.query} active={props.active} localDesktop={props.localDesktop} {...state} />;
 }
 
 function Pet({
