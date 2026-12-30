@@ -153,7 +153,7 @@ Rust 服务负责尺寸校验、器件包络、背面焊盘与支柱冲突检查
 ```sh
 cad_env="${XDG_DATA_HOME:-$HOME/.local/share}/dev.airoom.desktop/cad-v1"
 uv venv --python 3.12 "$cad_env"
-uv pip install --python "$cad_env/bin/python" cadquery-ocp-novtk==8.0.1.1.0
+uv pip install --python "$cad_env/bin/python" cadquery-ocp-novtk==8.0.1.2.0
 ```
 
 服务器或远程工作树须在执行服务一侧部署。缺少运行时仍可生成 OpenSCAD、几何数据、检查报告和版本清单。导出脚本由程序内置，读取固定文件名的数值几何，45 秒超时，回读 STEP 检查每个零件是否为单一有效实体。不会执行员工提供的脚本。

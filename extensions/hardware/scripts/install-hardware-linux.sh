@@ -25,5 +25,5 @@ for name in ipc-v1 cad-v1; do
     if [[ ! -e "$prefix/$name" ]]; then uv venv --python 3.12 "$prefix/$name"; fi
 done
 uv pip install --python "$prefix/ipc-v1/bin/python" protobuf==7.37.1 pynng==0.9.0
-uv pip install --python "$prefix/cad-v1/bin/python" cadquery-ocp-novtk==8.0.1.1.0
+uv pip install --python "$prefix/cad-v1/bin/python" cadquery-ocp-novtk==8.0.1.2.0
 echo "Runtimes ready. Install Hardware Design from Extensions in airoom."

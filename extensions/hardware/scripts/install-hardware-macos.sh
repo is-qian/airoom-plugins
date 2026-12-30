@@ -70,7 +70,7 @@ for name in ipc-v1 cad-v1; do
     "$prefix/$name/bin/python" -I -c 'import platform,sys; assert platform.machine()=="arm64" and sys.version_info[:2]==(3,12)'
 done
 uv pip install --only-binary :all: --python "$prefix/ipc-v1/bin/python" protobuf==7.37.1 pynng==0.9.0
-uv pip install --only-binary :all: --python "$prefix/cad-v1/bin/python" cadquery-ocp-novtk==8.0.1.1.0
+uv pip install --only-binary :all: --python "$prefix/cad-v1/bin/python" cadquery-ocp-novtk==8.0.1.2.0
 "$prefix/ipc-v1/bin/python" -I -c 'import pynng, google.protobuf'
 "$prefix/cad-v1/bin/python" -I -c 'from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox; assert not BRepPrimAPI_MakeBox(1,1,1).Shape().IsNull()'
 command -v pdftotext >/dev/null || echo "For datasheet text extraction install Poppler with brew install poppler."

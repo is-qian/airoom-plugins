@@ -153,7 +153,7 @@ For STEP and STL, install the optional Open CASCADE Python environment on the ex
 ```sh
 cad_env="${XDG_DATA_HOME:-$HOME/.local/share}/dev.airoom.desktop/cad-v1"
 uv venv --python 3.12 "$cad_env"
-uv pip install --python "$cad_env/bin/python" cadquery-ocp-novtk==8.0.1.1.0
+uv pip install --python "$cad_env/bin/python" cadquery-ocp-novtk==8.0.1.2.0
 ```
 
 Without this runtime, OpenSCAD, geometry, check reports, and the manifest remain available. An embedded exporter reads numerical geometry from fixed filenames under a 45-second timeout and checks that each STEP part reads back as a single valid solid. Agent-supplied scripts are never executed.
