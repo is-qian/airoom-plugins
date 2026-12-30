@@ -75,6 +75,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "airoom-plugin-notebook"
+version = "1.0.0"
+dependencies = [
+ "airoom-plugin-sdk",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "airoom-plugin-pixel-office"
 version = "1.0.1"
 dependencies = [

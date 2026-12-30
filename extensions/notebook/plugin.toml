@@ -1,0 +1,4 @@
+id = "notebook"
+title = "Notebook"
+description = "Create, search and edit project notes linked to chat messages."
+api = 1
