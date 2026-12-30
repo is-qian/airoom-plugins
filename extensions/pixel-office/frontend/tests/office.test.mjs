@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { meetingLayout, officeAreas, officeLayout, roomWidth, windowTime } from '../src/office.ts';
+import { meetingLayout, officeAreas, officeLayout, roomWidth, unreadInbox, windowTime } from '../src/office.ts';
+
+test('unread private chats prioritize the selected employee and clear only on host updates', () => {
+  const a = { id: 'a', unread: 105 }, b = { id: 'b', unread: 2 }, c = { id: 'c' };
+  const team = [a, b, c];
+  assert.deepEqual(unreadInbox(team, c), { total: 107, next: a });
+  assert.deepEqual(unreadInbox(team, b), { total: 107, next: b });
+  b.unread = 0;
+  assert.deepEqual(unreadInbox(team, b), { total: 105, next: a });
+  assert.deepEqual(unreadInbox([b, c]), { total: 0, next: undefined });
+});
 
 test('the floor scales uniformly below four columns and expands at each breakpoint', () => {
   const base = officeLayout(399);

@@ -1,3 +1,5 @@
+import type { Palette } from './theme';
+import { aisleX } from './walk';
 import art from '../../assets/cat.json';
 
 import type { Mood } from '@airoom/roomies-ui';
@@ -202,14 +204,17 @@ export function officeWindow(
   tick: number,
   time: ReturnType<typeof windowTime>,
   accent: string,
+  palette: Palette,
 ) {
   const box = brush(c);
   const { width } = c.canvas;
+  const view = palette.window;
   skyline(c, width, 49, tick, time);
+  box(0, 0, width, 49, view.tint);
   for (const x of [0, width - 41]) {
-    box(x, 0, 41, 55, '#60394a');
+    box(x, 0, 41, 55, view.shelf);
     for (let row = 0; row < 2; row++) {
-      box(x + 4, 5 + row * 20, 33, 17, '#382744');
+      box(x + 4, 5 + row * 20, 33, 17, view.recess);
       for (let i = 0; i < 7; i++) {
         const h = 7 + ((i * 7 + row + x) % 8);
         box(
@@ -221,17 +226,17 @@ export function officeWindow(
         );
         box(x + 6 + i * 4, 23 + row * 20 - h, 3, 1, '#ffe1a795');
       }
-      box(x + 3, 21 + row * 20, 35, 2, '#dd8961');
+      box(x + 3, 21 + row * 20, 35, 2, view.ledge);
     }
   }
   const panes = Math.round((width - 84) / 35);
   for (let i = 0; i <= panes; i++) {
     const x = 41 + Math.round(i * (width - 84) / panes);
     box(x, 0, 3, 50, ink);
-    box(x + 2, 0, 1, 50, '#9b5b5c');
+    box(x + 2, 0, 1, 50, view.frame);
   }
   box(41, 15, width - 82, 2, ink);
-  box(0, 47, width, 7, '#6c374a');
+  box(0, 47, width, 7, view.sill);
   box(0, 47, width, 2, accent);
   for (const x of [52, width - 53]) {
     box(x, 0, 1, 13, ink);
@@ -243,65 +248,76 @@ export function officeWindow(
   plant(c, width - 28, 51);
 }
 
-function floor(c: Context) {
+function floor(c: Context, wood: Palette['floor']) {
   const box = brush(c);
   const { width, height } = c.canvas;
-  box(0, 0, width, height, '#944650');
+  box(0, 0, width, height, wood.gap);
   for (let i = 0; i * 9 < height; i++) {
     const y = i * 9;
-    box(0, y, width, 8, i % 2 ? '#c57056' : '#d3805d');
-    box(0, y, width, 1, '#e79865');
+    box(0, y, width, 8, i % 2 ? wood.plank : wood.alternate);
+    box(0, y, width, 1, wood.bevel);
     for (let j = 0; j * 47 < width + 47; j++) {
       const x = j * 47 - ((i * 19) % 47);
-      box(x, y, 1, 9, '#a65854');
-      box(x + 4, y + 6, 8, 1, '#b26251');
-      box(x + 8, y + 2, 22, 1, '#de895d');
+      box(x, y, 1, 9, wood.seam);
+      box(x + 4, y + 6, 8, 1, wood.knot);
+      box(x + 8, y + 2, 22, 1, wood.grain);
     }
   }
   for (const x of [0, width - 5]) {
-    box(x, 0, 5, height, '#64344a');
-    box(x + 1, 0, 2, height, '#ad6054');
+    box(x, 0, 5, height, wood.border);
+    box(x + 1, 0, 2, height, wood.edge);
   }
 }
 
-export const partitionHeight = 45;
+export function hallway(c: Context, palette: Palette) {
+  floor(c, palette.floor);
+  const box = brush(c);
+  for (const [i, style] of palette.rooms.entries()) {
+    const x = Math.floor(c.canvas.width * (i ? .75 : .25));
+    rounded(c, x - 19, 2, 39, 15, 3, ink);
+    rounded(c, x - 18, 3, 37, 12, 2, style.rug);
+    for (const side of [-1, 1]) {
+      box(x + side * 15, 4, 1, 10, style.edge);
+      for (let j = 0; j < 4; j++) box(x + side * j, 6 + j, 1, 3, style.trim);
+    }
+  }
+}
 export const sign = { x: 21, y: 13, width: 116, height: 23 };
 
-export function partition(c: Context, accent: string) {
-  floor(c);
+export function partition(c: Context, accent: string, palette: Palette) {
+  const panel = palette.partition;
+  floor(c, palette.floor);
   const box = brush(c);
-  // Leave the boards visible through the doorway between the two panels.
-  const door = c.canvas.width - 65;
-  box(door, 26, 32, 15, '#713c46');
+  const door = aisleX(c.canvas.width) - 16;
+  box(door, 26, 32, 15, panel.threshold);
   box(door + 1, 26, 30, 13, '#335462');
   for (const y of [27, 37]) box(door + 2, y, 28, 1, accent);
   for (let x = door + 3; x < door + 30; x += 3) box(x, 29, 1, 7, '#487078');
-  for (const [x, w] of [[0, door - 4], [door + 36, 29]]) {
-    box(x, 32, w, 8, '#64324c77');
-    box(x, 5, w, 32, ink);
-    box(x + 2, 8, w - 4, 26, '#426077');
-    box(x + 2, 9, w - 4, 14, '#73b5c0');
-    box(x + 2, 10, w - 4, 4, '#a2dcd6');
-    for (let pane = x + 5; pane < x + w - 17; pane += 25) {
-      for (let i = 0; i < 11; i++) {
-        box(pane + 11 - i, 11 + i, 3, 1, '#ccf6e8');
-        box(pane + 16 - i, 11 + i, 1, 1, '#ccf6e8');
-      }
-      box(pane - 3, 8, 2, 25, ink);
+  const w = door - 4;
+  box(0, 32, w, 8, '#64324c77');
+  box(0, 5, w, 32, ink);
+  box(2, 8, w - 4, 26, panel.base);
+  box(2, 9, w - 4, 14, panel.glass);
+  box(2, 10, w - 4, 4, panel.sheen);
+  for (let pane = 5; pane < w - 17; pane += 25) {
+    for (let i = 0; i < 11; i++) {
+      box(pane + 11 - i, 11 + i, 3, 1, panel.glint);
+      box(pane + 16 - i, 11 + i, 1, 1, panel.glint);
     }
-    for (const y of [5, 23, 32]) {
-      box(x, y, w, 4, ink);
-      box(x, y + 1, w, 2, '#b16351');
-      box(x, y + 1, w, 1, '#ffd18f');
-    }
-    for (const post of [x, x + w - 6]) {
-      box(post, 4, 6, 34, ink);
-      box(post + 1, 6, 4, 30, '#904957');
-      box(post + 1, 6, 1, 30, '#ef9561');
-      box(post + 1, 5, 4, 2, accent);
-    }
+    box(pane - 3, 8, 2, 25, ink);
   }
-  plant(c, c.canvas.width - 15, 42);
+  for (const y of [5, 23, 32]) {
+    box(0, y, w, 4, ink);
+    box(0, y + 1, w, 2, panel.rail);
+    box(0, y + 1, w, 1, panel.rim);
+  }
+  for (const post of [0, w - 6]) {
+    box(post, 4, 6, 34, ink);
+    box(post + 1, 6, 4, 30, panel.post);
+    box(post + 1, 6, 1, 30, panel.edge);
+    box(post + 1, 5, 4, 2, accent);
+  }
+  plant(c, door - 17, 42);
   const { x, y, width, height } = sign;
   for (const hook of [x + 10, x + width - 13]) {
     box(hook, 4, 3, y - 3, ink);
@@ -324,8 +340,10 @@ export function deskRow(
   accent: string,
   last: boolean,
   away: Set<string>,
+  palette: Palette,
 ) {
-  floor(c);
+  const { desk } = palette;
+  floor(c, palette.floor);
   const box = brush(c);
   const height = c.canvas.height;
   for (let i = 0; i < columns; i++) {
@@ -333,8 +351,8 @@ export function deskRow(
     const a = away.has(row[i]?.id) ? undefined : row[i],
       busy = a?.mood === 'busy',
       chosen = a && a.id === selected;
-    box(x - 29, y + 8, 58, 12, '#62324b77');
-    box(x - 23, y + 13, 46, 7, chosen ? '#3c8b86' : '#a5484c');
+    box(x - 29, y + 8, 58, 12, desk.shadow);
+    box(x - 23, y + 13, 46, 7, chosen ? '#3c8b86' : desk.mat);
     box(x - 22, y + 14, 44, 5, chosen ? '#79edc6' : accent);
     box(x - 12, y - 19, 24, 27, ink);
     box(x - 10, y - 18, 20, 26, '#4b4268');
@@ -348,9 +366,9 @@ export function deskRow(
     }
     for (const dx of [-23, 18]) box(x + dx, y + 6, 5, 11, ink);
     box(x - 26, y - 3, 52, 13, ink);
-    box(x - 25, y - 2, 50, 7, '#ffa971');
-    box(x - 25, y + 4, 50, 1, '#ffda8d');
-    box(x - 25, y + 6, 50, 3, '#b55942');
+    box(x - 25, y - 2, 50, 7, desk.top);
+    box(x - 25, y + 4, 50, 1, desk.rim);
+    box(x - 25, y + 6, 50, 3, desk.front);
     if (!a) continue;
     box(x - 16, y, 16, 4, ink);
     box(x - 15, y + 1, 14, 2, '#8290a8');
@@ -384,6 +402,42 @@ function speech(c: Context, x: number, y: number, tick: number) {
   }
 }
 
+export function walker(c: Context, kind: Species, dx: number, dy: number, step: number,
+  selected: boolean, speaking: boolean, reaction: Reaction | null) {
+  const box = brush(c);
+  const fur = coats[kind];
+  c.clearRect(0, 0, 40, 44);
+  rounded(c, 9, 37, 22, 5, 2, selected ? '#67efc9' : '#48283988');
+  c.save();
+  c.translate(20, 0);
+  if (dx > 0) c.scale(-1, 1);
+  const stride = [0, 1, 0, -1][step];
+  for (const side of [-1, 1]) {
+    const x = side * 4 - 3 - (dx ? side * stride * 2 : 0);
+    const y = 35 - Math.max(0, side * stride * 2);
+    box(x, y, 6, 5, ink);
+    box(x + 1, y + 1, 4, 3, '#' + fur.l);
+  }
+  c.translate(-11, 15 - Math.abs(stride));
+  animal(c, kind);
+  if (dy < 0) {
+    // Keep the ears and silhouette, replacing the face and chest with the back of the coat.
+    for (let y = 5; y < 20; y++) {
+      const row = art.cat[y];
+      const left = row.indexOf('#') + 1;
+      const right = y >= 14 ? row.indexOf('#', 12) : row.lastIndexOf('#');
+      box(left, y, right - left, 1, '#' + (y === 14 ? colors.g : y === 13 || y === 19 ? fur.d : fur.a));
+    }
+    box(8, 5, 1, 3, '#' + fur.d);
+    box(11, 5, 2, 4, '#' + fur.d);
+    rounded(c, 8 + stride, 16, 6, 5, 2, ink);
+    box(9 + stride, 17, 4, 3, '#' + fur.l);
+  }
+  c.restore();
+  if (reaction) bubble(c, 29, 8, reaction, step);
+  else if (speaking) speech(c, 29, 8, step);
+}
+
 function rounded(c: Context, x: number, y: number, w: number, h: number, radius: number, color: string) {
   const box = brush(c);
   box(x, y + radius, w, h - 2 * radius, color);
@@ -394,31 +448,27 @@ function rounded(c: Context, x: number, y: number, w: number, h: number, radius:
   }
 }
 
-const roomStyles = [
-  { wall: '#a66251', rug: '#336464', edge: '#79b8a0', seat: '#538780', trim: '#ffce81', board: '#204845' },
-  { wall: '#875465', rug: '#48436d', edge: '#9686c0', seat: '#756699', trim: '#ffad92', board: '#283e57' },
-];
-
-function meetingWall(c: Context, index: number, occupied: boolean) {
+function meetingWall(c: Context, index: number, occupied: boolean, palette: Palette) {
+  const { meeting } = palette;
   const box = brush(c);
-  const { wall, board, trim } = roomStyles[index];
+  const { wall, board, trim } = palette.rooms[index];
   const w = c.canvas.width;
   box(4, 0, w - 8, 32, wall);
   for (let x = 7; x < w - 4; x += 8) {
     box(x, 0, 1, 31, '#512c4755');
-    box(x + 1, 0, 1, 31, '#ffb46733');
+    box(x + 1, 0, 1, 31, meeting.wallLight);
   }
   box(4, 0, w - 8, 4, '#43263d66');
-  box(4, 30, w - 8, 5, '#67394a');
-  box(4, 30, w - 8, 1, '#ee9b63');
+  box(4, 30, w - 8, 5, meeting.rail);
+  box(4, 30, w - 8, 1, meeting.rim);
   box(4, 35, w - 8, 2, '#5b2b4544');
   box(12, 4, w - 24, 27, ink);
   box(13, 5, w - 26, 25, trim);
-  box(14, 6, w - 28, 23, '#ab5a43');
+  box(14, 6, w - 28, 23, meeting.frame);
   box(15, 7, w - 30, 21, '#162938');
   box(16, 8, w - 32, 19, board);
   box(11, 28, w - 22, 3, '#663649');
-  box(11, 28, w - 22, 1, '#ffbf79');
+  box(11, 28, w - 22, 1, meeting.chalkTray);
   box(w - 40, 26, 6, 1, '#fff3d9');
   box(w - 31, 24, 10, 3, '#f7ac67');
   box(w - 31, 26, 10, 1, '#a75841');
@@ -433,16 +483,18 @@ function meetingWall(c: Context, index: number, occupied: boolean) {
   }
 }
 
-function conferenceTable(c: Context, index: number, live: boolean) {
+function conferenceTable(c: Context, index: number, live: boolean, palette: Palette) {
+  const { meeting } = palette;
+  const room = palette.rooms[index];
   const box = brush(c);
   rounded(c, 35, 50, 42, 165, 15, '#241f394d');
   rounded(c, 34, 44, 43, 168, 16, ink);
-  rounded(c, 35, 46, 41, 164, 15, '#985048');
-  rounded(c, 35, 45, 41, 161, 15, index ? '#ffcca2' : '#ffcf86');
-  rounded(c, 37, 47, 37, 157, 13, index ? '#e68b70' : '#ef995f');
+  rounded(c, 35, 46, 41, 164, 15, meeting.tableSide);
+  rounded(c, 35, 45, 41, 161, 15, room.rim);
+  rounded(c, 37, 47, 37, 157, 13, room.table);
   for (let x = 42; x <= 70; x += 7) {
-    box(x, 55, 1, 141, index ? '#d37965' : '#d67c50');
-    for (let y = 56 + x % 13; y < 187; y += 29) box(x - 3, y, 1, 12, '#ffbf8680');
+    box(x, 55, 1, 141, room.seam);
+    for (let y = 56 + x % 13; y < 187; y += 29) box(x - 3, y, 1, 12, meeting.grain);
   }
   for (const [i, row] of seatRows.entries()) {
     const x = i % 2 ? 59 : 40, y = row + 6;
@@ -455,18 +507,18 @@ function conferenceTable(c: Context, index: number, live: boolean) {
       box(x - 3, y + 9, 18, 2, '#abaac3');
       box(x - 3, y + 11, 18, 1, ink);
     } else {
-      box(x + 1, y + 1, 11, 12, '#ac5c48');
-      box(x, y, 11, 12, '#fff0c4');
+      box(x + 1, y + 1, 11, 12, meeting.objectShadow);
+      box(x, y, 11, 12, meeting.paper);
       box(x, y, 11, 2, '#8693b8');
       for (const dy of [4, 6, 8]) box(x + 2, y + dy, dy === 8 ? 4 : 7, 1, '#aea3aa');
       box(x + 12, y + 2, 1, 9, '#523b53');
       box(x + 12, y + 10, 1, 1, '#ffc467');
     }
     const cup = i % 2 ? 45 : 64;
-    box(cup - 5, y + 9, 12, 2, '#be6649');
+    box(cup - 5, y + 9, 12, 2, meeting.cupShadow);
     box(cup + 3, y + 4, 4, 5, ink);
     box(cup - 4, y + 2, 9, 8, ink);
-    box(cup - 3, y + 2, 7, 7, '#ffefc6');
+    box(cup - 3, y + 2, 7, 7, meeting.cup);
     box(cup - 2, y + 3, 5, 2, '#76403d');
     box(cup + 4, y + 5, 2, 3, '#ffe9b2');
   }
@@ -478,18 +530,20 @@ function conferenceTable(c: Context, index: number, live: boolean) {
 
 export function conferenceRoom(
   c: Context, index: number, people: Attendee[], selected: string | undefined,
-  reaction: Reaction | null, tick: number,
+  reaction: Reaction | null, tick: number, walking: ReadonlyMap<string, unknown>,
+  palette: Palette,
 ) {
-  floor(c);
+  const { meeting } = palette;
+  floor(c, palette.floor);
   const box = brush(c);
-  const { rug, edge, seat, trim } = roomStyles[index];
-  meetingWall(c, index, people.length > 0);
+  const { rug, edge, seat, trim } = palette.rooms[index];
+  meetingWall(c, index, people.length > 0, palette);
   const { width, height: bottom } = c.canvas;
   const inset = (width - roomWidth) / 2;
   const wall = 36 + inset;
   for (const x of [0, width - wall]) {
     box(x, bottom - 7, wall, 7, ink);
-    box(x + 1, bottom - 6, wall - 2, 4, '#874650');
+    box(x + 1, bottom - 6, wall - 2, 4, meeting.divider);
     box(x + 1, bottom - 6, wall - 2, 1, trim);
   }
   if (inset >= 18) {
@@ -500,7 +554,7 @@ export function conferenceRoom(
   }
   c.save();
   c.translate(inset, 0);
-  rounded(c, 7, 40, 97, 182, 10, '#6e3749');
+  rounded(c, 7, 40, 97, 182, 10, meeting.shadow);
   rounded(c, 7, 39, 97, 181, 10, rug);
   rounded(c, 9, 41, 93, 177, 8, edge);
   rounded(c, 10, 42, 91, 175, 7, rug);
@@ -515,12 +569,13 @@ export function conferenceRoom(
       box(x - 9, y + 20, 19, 1, edge);
     }
   }
-  conferenceTable(c, index, people.some(a => a.speaking));
-  if (bottom > baseHeight && !people.some(a => a.standing)) {
+  conferenceTable(c, index, people.some(a => a.speaking), palette);
+  if (bottom > baseHeight && !walking.size && !people.some(a => a.standing)) {
     plant(c, 18, bottom - 7);
     plant(c, 92, bottom - 7);
   }
   people.forEach(({ x, y, member, standing, speaking }, i) => {
+    if (walking.has(member.id)) return;
     if (standing) rounded(c, x - 10, y + 19, 20, 5, 2, '#66314b88');
     c.save();
     c.translate(x - 11, y + ((tick + i) % 4 < 2 ? 0 : 1));
