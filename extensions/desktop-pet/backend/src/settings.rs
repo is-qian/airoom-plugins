@@ -125,7 +125,7 @@ pub(crate) fn parse(method: &str, params: &Value) -> Result<Command, String> {
         Some("update") => Ok(Command::Update(Settings::parse(params)?)),
         Some(action)
             if MOTION.clips.contains_key(action)
-                && !matches!(action, "rest" | "busy" | "depart" | "arrive") =>
+                && !matches!(action, "rest" | "busy" | "carry" | "depart" | "arrive") =>
         {
             Ok(Command::Play(action.into()))
         }

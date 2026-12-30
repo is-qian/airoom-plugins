@@ -1,3 +1,4 @@
+import type { Carry } from './carry';
 import art from '../../assets/kitten.json';
 import motion from '../../assets/motion.json';
 import { pose, type Clip, type Notice } from './motion';
@@ -40,7 +41,7 @@ export function renderer(svg: SVGSVGElement, line: boolean) {
   );
   const eyes = svg.querySelectorAll<SVGGElement>('[data-expression]');
   const badge = svg.querySelector<SVGGElement>('[data-notice]');
-  return (id: Clip, time: number, phase: number, follow: boolean) => {
+  return (id: Clip, time: number, phase: number, follow: boolean, carry?: Carry) => {
     const clip = motion.clips[id];
     if (badge) {
       badge.style.display = badge.dataset.notice === id ? 'none' : '';
@@ -58,16 +59,18 @@ export function renderer(svg: SVGSVGElement, line: boolean) {
       if (part === '/') continue;
       const layer = elements.get(part)!;
       const arm = part === 'armL' || part === 'armR';
-      const track = tracks[arm ? 'hand' + part.slice(-1) : part];
+      const joint = arm ? 'hand' + part.slice(-1) : part;
+      const track = tracks[joint];
       if (!track && !motion.base.includes(part)) {
         layer.style.display = 'none';
         continue;
       }
-      const [x, dy, turn, sx, height, alpha] = track
+      const transform = track
         ? pose(track, phase)
         : idle[part]
           ? pose(idle[part], time % motion.clips.rest.duration)
           : [0, 0, 0, 1, 1, 1];
+      const [x, dy, turn, sx, height, alpha] = carry ? carry.pose(joint, transform, motion.base.includes(part)) : transform;
       const y =
         dy -
         (line &&

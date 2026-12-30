@@ -1,3 +1,4 @@
+import { Carry } from '../src/carry.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { countsFor, frame, pose, priority, Reactions } from '../src/motion.ts';
@@ -105,4 +106,51 @@ test('the same box hides both cats at the moment of the swap', () => {
   assert.equal(pose(depart.tracks.boxFront, 0)[5], 0);
   assert.equal(pose(arrive.tracks.boxFront, arrive.duration)[5], 0);
   assert.deepEqual(pose(arrive.tracks.actor, arrive.duration), [0, 0, 0, 1, 1, 1]);
+});
+
+test('the suspended pose loops and the pads stay on the moving paws', () => {
+  const { tracks, duration } = motion.clips.carry;
+  for (const keys of Object.values(tracks)) {
+    assert.deepEqual(pose(keys, 0), pose(keys, duration));
+  }
+  for (const [hand, pad] of [['handL', 'pad'], ['handR', 'padR']]) {
+    for (let t = 0; t < duration; t += 0.02)
+      assert.deepEqual(pose(tracks[hand], t).slice(0, 5), pose(tracks[pad], t).slice(0, 5));
+  }
+});
+
+test('dragging pauses the current action and defers unread alerts until landing', () => {
+  const r = new Reactions();
+  r.play('wave', 0);
+  r.pause(true, 300);
+  r.notify({ group: 1, dm: 1 }, false, 500);
+  r.notify({ group: 1 }, false, 5000);
+  assert.equal(r.tick(8000), 'wave');
+  r.pause(false, 8000);
+  assert.equal(r.tick(8300), 'wave');
+  assert.equal(r.tick(10500), 'group');
+  assert.equal(r.tick(14000), null);
+});
+
+test('drag swings in both directions, damps and settles after release', () => {
+  const c = new Carry();
+  c.grab(0);
+  const actor = () => c.pose('actor', [0, -18, 0, 0.91, 0.97, 1], true);
+  for (let n = 1; n <= 12; n++) {
+    c.move(15, 0, 180);
+    c.tick(n * 16);
+  }
+  assert.ok(actor()[2] > 5);
+  for (let n = 13; n <= 24; n++) {
+    c.move(-15, 0, 180);
+    c.tick(n * 16);
+  }
+  assert.ok(actor()[2] < -5);
+  for (let n = 25; n <= 150; n++) c.tick(n * 16);
+  assert.ok(Math.abs(actor()[2]) < 0.01);
+  c.release();
+  c.tick(2600);
+  assert.ok(actor()[3] > 1 && actor()[4] < 0.9);
+  c.tick(2900);
+  assert.ok(!c.active);
 });

@@ -11,21 +11,72 @@ fn mix(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-// The planted foot moves back by exactly the distance the cat travels.
-fn step(distance: f64, stride: f64, phase: f64, lift: f64) -> (f64, f64) {
-    let p = (distance / stride + phase).fract();
-    if p < 0.5 {
-        ((p - 0.25) * stride, 0.)
-    } else {
-        let t = 2. * p - 1.;
-        (
-            (0.25 + t * 0.5 - ease(t)) * stride,
-            lift * (PI * t).sin().powi(2),
-        )
+struct Step {
+    x: f64,
+    height: f64,
+    curl: f64,
+    load: f64,
+}
+
+// Stance cancels the distance travelled. During swing the wrist folds before the paw reaches forward.
+fn step(distance: f64, stride: f64, phase: f64, stance: f64, lift: f64) -> Step {
+    let p = (distance / stride + phase).rem_euclid(1.);
+    let t = ((p - stance) / (1. - stance)).max(0.);
+    let arc = (PI * t).sin().powi(2);
+    Step {
+        x: (p - stance / 2. - ease(t)) * stride,
+        height: lift * arc * (1. + 0.17 * (PI * t).cos()),
+        curl: -23. * (TAU * t).sin() * (PI * t).sin(),
+        load: if p < stance {
+            (PI * (p / stance).sqrt()).sin().powi(2)
+        } else {
+            0.
+        },
     }
 }
 
-pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaze: (f64, f64)) {
+pub struct Fur {
+    pub edge: gtk::gdk::RGBA,
+    pub fill: gtk::gdk::RGBA,
+    pub outline: f64,
+}
+
+impl Fur {
+    fn leg(
+        &self,
+        ctx: &Context,
+        (x, y): (f64, f64),
+        (hip, top): (f64, f64),
+        bend: f64,
+        width: f64,
+        alpha: f64,
+    ) {
+        if width < 0.1 || alpha <= 0. {
+            return;
+        }
+        let _ = ctx.save();
+        ctx.set_line_cap(gtk::cairo::LineCap::Round);
+        let mid = 0.5 * (top + y);
+        ctx.move_to(hip, top);
+        ctx.curve_to(hip + bend, mid, x + bend * 0.55, mid, x, y);
+        for (color, w) in [(self.edge, width + self.outline), (self.fill, width)] {
+            ctx.set_source_rgba(color.red(), color.green(), color.blue(), alpha);
+            ctx.set_line_width(w);
+            let _ = ctx.stroke_preserve();
+        }
+        ctx.new_path();
+        let _ = ctx.restore();
+    }
+}
+
+pub fn draw(
+    ctx: &Context,
+    fur: &Fur,
+    paint: impl Fn(&str, f64),
+    j: Journey,
+    time: f64,
+    gaze: (f64, f64),
+) {
     let _ = ctx.save();
     if j.right {
         ctx.translate(208., 0.);
@@ -60,14 +111,14 @@ pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaz
     let crouch = (prep * PI).sin() + 0.84 * ((land * PI).sin().max(0.)).powi(3);
     let bounce = (land * TAU).sin();
     let d = j.distance;
-    let stride = if running { 108. } else { 86. };
+    let stride = if running { 112. } else { 80. };
     let cycle = d * TAU / stride;
     let spin = -d / 28.;
     let crank = spin * 0.57;
     let wave = (d / 77.).sin();
     let bob = match j.gait {
-        Gait::Walk => 4. * cycle.sin().powi(2),
-        Gait::Trot => 10. * cycle.sin().powi(2),
+        Gait::Walk => 3.2 * (cycle - 0.65).sin().powi(2),
+        Gait::Trot => 9. * (cycle - 1.25).sin().powi(2),
         Gait::Bike => 2. * (crank * 2.).sin(),
         Gait::Plane => 6. * wave,
     };
@@ -147,46 +198,49 @@ pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaz
     let paw = |x: f64, y: f64, s: f64, angle: f64, alpha: f64| {
         place("handL", (81., 179.), (x, y), angle, s, s * 0.88, alpha);
     };
-    let leg = |x: f64, y: f64, hip: f64, top: f64, s: f64| {
-        let dx = hip - x;
-        let dy = y - top;
+    let foot = |i: usize| {
+        let front = matches!(i, 0 | 2);
+        let near = i >= 2;
+        let phase = if running {
+            [0., 0.48, 0.5, 0.98]
+        } else {
+            [0., 0.24, 0.5, 0.74]
+        };
+        let stance = if running { 0.42 } else { 0.61 };
+        let lift = if running { 23. } else { 15. };
+        let f = step(
+            d,
+            stride,
+            phase[i],
+            stance,
+            if front { lift } else { lift * 0.88 },
+        );
+        let from = if front { 81. } else { 126. };
+        let x = mix(from, [80., 144., 73., 137.][i] + f.x, mount);
+        let ground = if near { 200. } else { 196. };
+        let press = f.load * mount;
+        let sy = mix(1., 0.62, mount) - 0.08 * press;
+        let y = mix(198., ground - f.height, mount) - 19. * sy;
+        let hip = mix(from, if front { 88. } else { 143. }, mount);
+        let top = mix(155., 148. - bob, mount);
+        let fold = (if front { 1. } else { -1. }) * (6. + f.height * 0.66 + 4. * f.load);
+        let alpha = if near { 1. } else { mount };
+        fur.leg(
+            ctx,
+            (x, y),
+            (hip, top),
+            fold * mount,
+            16.,
+            alpha * ease(mount * 2.),
+        );
         place(
-            "limb",
+            if front { "handL" } else { "footL" },
             (81., 179.),
             (x, y),
-            dx.atan2(dy).to_degrees(),
-            s,
-            dx.hypot(dy) / 30.,
-            ease(mount * 2.),
-        );
-    };
-    let foot = |i: usize| {
-        let base = [80., 144., 73., 137.][i];
-        let phase = [
-            0.,
-            if running { 0.5 } else { 0.29 },
-            0.5,
-            if running { 0. } else { 0.79 },
-        ][i];
-        let (dx, h) = step(d, stride, phase, if running { 25. } else { 17. });
-        let near = i >= 2;
-        let from = if i % 2 == 0 { 81. } else { 126. };
-        let x = mix(from, base + dx, mount);
-        let y = mix(179., if near { 188. - h } else { 184. - h }, mount);
-        let hip = if i % 2 == 0 { 88. } else { 143. };
-        leg(
-            x,
-            y,
-            mix(from, hip, mount),
-            mix(155., 148. - bob, mount),
-            0.64,
-        );
-        paw(
-            x,
-            y,
-            1. - 0.27 * mount,
-            dx * 0.36 * mount,
-            if near { 1. } else { mount },
+            f.curl * mount,
+            1. - 0.24 * mount + 0.08 * press,
+            sy,
+            alpha,
         );
     };
     if !(bike || flying) {
@@ -197,7 +251,11 @@ pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaz
         "body",
         (104., 194.),
         (bx, by),
-        0.,
+        if bike || flying {
+            0.
+        } else {
+            mount * 2.6 * (cycle - 0.3).sin()
+        },
         mix(1., scale_x, mount),
         mix(1., scale_y, mount),
         1.,
@@ -207,6 +265,30 @@ pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaz
         foot(2);
     }
     if bike {
+        let pedal = |side: f64| {
+            let x = 109. + side * 15. * mount * crank.cos();
+            let y = 170. + (1. - mount) * 20. + side * 15. * mount * crank.sin();
+            let near = side > 0.;
+            let hip = mix(109., if near { 131. } else { 123. }, mount);
+            let top = mix(172., 124. - bob, mount);
+            let flex = (1. - side * crank.sin()) * 0.5;
+            fur.leg(
+                ctx,
+                (x, y),
+                (hip, top),
+                -(9. + 21. * flex) * mount,
+                14. * mount,
+                mount,
+            );
+            paw(
+                x,
+                y,
+                if near { 0.69 * mount } else { 0.56 * mount },
+                side * 18. * (crank + 0.48).cos(),
+                mount,
+            );
+        };
+        pedal(-1.);
         for x in [50., 162.] {
             place(
                 "wheel",
@@ -220,24 +302,7 @@ pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaz
         }
         prop("cycle", (105., 192.), 0.);
         prop("crank", (109., 170.), crank.to_degrees());
-        let (px, py) = (109. + 15. * crank.cos(), 170. + 15. * crank.sin());
-        let foot_x = mix(109., px, mount);
-        let foot_y = mix(190., py, mount);
-        paw(
-            mix(109., 218. - px, mount),
-            mix(190., 340. - py, mount),
-            0.54 * mount,
-            0.,
-            mount,
-        );
-        leg(
-            foot_x,
-            foot_y,
-            mix(109., 131., mount),
-            mix(172., 124., mount),
-            0.63 * mount,
-        );
-        paw(foot_x, foot_y, 0.69 * mount, 8. * crank.sin(), mount);
+        pedal(1.);
     }
     if flying {
         prop("plane", (104., 166.), 0.);
@@ -296,14 +361,23 @@ pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaz
 
             let px = mix(x, tx, mount);
             let py = mix(179., ty, mount);
-            leg(
-                px,
-                py,
-                mix(x, 93. + i as f64 * 19., mount),
-                mix(155., ty - 13., mount),
-                0.64,
+            let pulse = if bike {
+                (crank + i as f64 * PI).sin()
+            } else {
+                wave
+            };
+            fur.leg(
+                ctx,
+                (px, py),
+                (
+                    mix(x, 93. + i as f64 * 19., mount),
+                    mix(155., ty - 13. - bob * 0.55, mount),
+                ),
+                8. + 3. * pulse,
+                15.,
+                ease(mount * 2.),
             );
-            paw(px, py, 1. - 0.39 * mount, 0., 1.);
+            paw(px, py, 1. - 0.39 * mount, mount * (pulse * 8. - 7.), 1.);
         }
     }
     let _ = ctx.restore();
@@ -326,15 +400,22 @@ pub fn draw(ctx: &Context, paint: impl Fn(&str, f64), j: Journey, time: f64, gaz
 mod tests {
     use super::*;
     #[test]
-    fn foot_stays_planted_then_lifts_and_returns_smoothly() {
-        for stride in [86., 108.] {
-            for d in [0., 0.125, 0.25, 0.375, 0.5] {
-                let (x, h) = step(d * stride, stride, 0., 20.);
-                assert!((x - d * stride + stride / 4.).abs() < 1e-9);
-                assert_eq!(h, 0.);
+    fn planted_feet_hold_the_ground_and_swing_without_a_jump() {
+        for (stride, stance) in [(80., 0.61), (112., 0.42)] {
+            let sample = |p| step(p * stride, stride, 0., stance, 20.);
+            for d in [0., 0.125, 0.25, 0.375] {
+                let f = sample(d);
+                assert!((f.x - (d - stance / 2.) * stride).abs() < 1e-9);
+                assert_eq!(f.height, 0.);
+                assert_eq!(f.curl, 0.);
             }
-            assert_eq!(step(0., stride, 0.75, 20.).1, 20.);
-            assert_eq!(step(0., stride, 0., 20.), step(stride, stride, 0., 20.));
+            assert!((sample((1. + stance) / 2.).height - 20.).abs() < 1e-9);
+            assert!(sample(stance + (1. - stance) * 0.25).curl < 0.);
+            assert!(sample(stance + (1. - stance) * 0.75).curl > 0.);
+            for p in [stance, 1.] {
+                let (a, b) = (sample(p - 1e-6), sample(p + 1e-6));
+                assert!((a.x - b.x).abs() < 0.001 && (a.height - b.height).abs() < 0.001);
+            }
         }
     }
 }

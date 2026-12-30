@@ -45,6 +45,7 @@ pub(crate) fn pose(track: &[Vec<f64>], time: f64) -> [f64; 6] {
 }
 
 pub(crate) struct Animation {
+    paused: Option<Instant>,
     born: Instant,
     played: Instant,
     action: String,
@@ -57,6 +58,7 @@ impl Default for Animation {
     fn default() -> Self {
         let now = Instant::now();
         Self {
+            paused: None,
             born: now,
             played: now,
             action: String::new(),
@@ -68,6 +70,14 @@ impl Default for Animation {
 }
 
 impl Animation {
+    pub fn pause(&mut self, paused: bool) {
+        if paused {
+            self.paused.get_or_insert_with(Instant::now);
+        } else if let Some(start) = self.paused.take() {
+            self.played += start.max(self.played).elapsed();
+        }
+    }
+
     pub fn play(&mut self, action: &str) {
         if action == "sleep" {
             self.queued.fill(false);
@@ -110,6 +120,9 @@ impl Animation {
     pub fn tick(&mut self, quiet: bool) -> bool {
         if quiet && self.switching() {
             self.play("");
+        }
+        if self.paused.is_some() {
+            return true;
         }
         let finished = !self.action.is_empty()
             && self.played.elapsed().as_secs_f64() >= MOTION.clips[&self.action].duration;

@@ -146,16 +146,17 @@ fn bind_events(
             | gdk::EventMask::POINTER_MOTION_MASK
             | gdk::EventMask::LEAVE_NOTIFY_MASK,
     );
-    let start = Rc::new(Cell::new(None::<(f64, f64)>));
+    let start = Rc::new(Cell::new(None::<((f64, f64), (i32, i32))>));
     let press = start.clone();
     let pet = model.clone();
     let popup = RefCell::new(None::<gtk::Menu>);
     let state = store.clone();
     window.connect_button_press_event(move |window, event| {
         match event.button() {
-            1 => press.set(Some(event.root())),
+            1 => press.set(Some((event.root(), window.position()))),
             3 => {
                 press.set(None);
+                pet.borrow_mut().carry.release();
                 let m = menu(window, &pet, &state, preview);
                 paused.set(true);
                 let block = paused.clone();
@@ -170,9 +171,28 @@ fn bind_events(
     let drag = start.clone();
     let pet = model.clone();
     window.connect_motion_notify_event(move |window, e| {
-        if let Some((x, y)) = drag.get() {
+        if let Some(((x, y), (wx, wy))) = drag.get() {
+            if !e.state().contains(gdk::ModifierType::BUTTON1_MASK) {
+                drag.set(None);
+                pet.borrow_mut().carry.release();
+                return glib::Propagation::Proceed;
+            }
             let (rx, ry) = e.root();
-            if (rx - x).hypot(ry - y) >= 5. {
+            let (dx, dy) = (rx - x, ry - y);
+            let mut p = pet.borrow_mut();
+            if !p.carry.held() {
+                if dx.hypot(dy) < 5. {
+                    return glib::Propagation::Stop;
+                }
+                p.chase.reset();
+                p.carry.grab((x, y));
+            }
+            p.carry.move_to((rx, ry));
+            drop(p);
+            // Keep the implicit button grab on X11 so release and reversals reach the cat.
+            if movement::supported(window) {
+                window.move_(wx + dx.round() as i32, wy + dy.round() as i32);
+            } else {
                 drag.set(None);
                 window.begin_move_drag(1, rx as i32, ry as i32, e.time());
             }
@@ -194,10 +214,32 @@ fn bind_events(
         pet.borrow_mut().gaze = (0., 0.);
         glib::Propagation::Proceed
     });
+    let cancel = start.clone();
+    let pet = model.clone();
+    window.connect_grab_broken_event(move |_, e| {
+        if !e.is_keyboard() {
+            cancel.set(None);
+            pet.borrow_mut().carry.release();
+        }
+        glib::Propagation::Proceed
+    });
+    let clear = start.clone();
+    window.connect_hide(move |_| clear.set(None));
     let pet = model.clone();
     window.connect_button_release_event(move |window, e| {
         if e.button() == 1 {
-            if let Some((x, y)) = start.take() {
+            let press = start.take();
+            if pet.borrow().carry.held() {
+                let mut p = pet.borrow_mut();
+                p.carry.release();
+                if movement::supported(window) {
+                    let pos = window.position();
+                    let (x, y) = movement::bounded(window, pos, p.cfg.size);
+                    if pos != (x, y) {
+                        window.move_(x, y);
+                    }
+                }
+            } else if let Some(((x, y), _)) = press {
                 let (rx, ry) = e.root();
                 if (rx - x).hypot(ry - y) < 5. {
                     let mut pet = pet.borrow_mut();
@@ -278,6 +320,8 @@ pub(crate) fn run_window(
             pet.animation.play("");
         }
         pet.chase.reset();
+        pet.carry = Default::default();
+        pet.animation.pause(false);
     });
     show_pet(&window);
     save(&window, &store, &model.borrow().cfg);
@@ -366,13 +410,29 @@ pub(crate) fn run_window(
         if window.is_visible() {
             let mut pet = model.borrow_mut();
             if pet.chase.journey.is_none()
+                && !pet.carry.active()
                 && !pet.animation.switching()
                 && last_frame.elapsed() < Duration::from_millis(30)
             {
                 return glib::ControlFlow::Continue;
             }
             last_frame = Instant::now();
-            if !paused.get() {
+            if pet.carry.held() && !supported {
+                let held = WidgetExt::display(&window)
+                    .default_seat()
+                    .and_then(|seat| seat.pointer())
+                    .zip(window.window())
+                    .is_some_and(|(pointer, surface)| {
+                        surface
+                            .device_position(&pointer)
+                            .3
+                            .contains(gdk::ModifierType::BUTTON1_MASK)
+                    });
+                if !held {
+                    pet.carry.release();
+                }
+            }
+            if !paused.get() && !pet.carry.active() {
                 movement::follow(&window, &mut pet, &mut pointer);
             } else {
                 pointer.reset();
@@ -386,7 +446,8 @@ pub(crate) fn run_window(
                 if now != position {
                     moved = Instant::now();
                     position = now;
-                } else if store.borrow().position() != Some(now)
+                } else if !pet.carry.held()
+                    && store.borrow().position() != Some(now)
                     && moved.elapsed() >= Duration::from_millis(300)
                 {
                     save(&window, &store, &pet.cfg);

@@ -3,7 +3,7 @@ import motion from '../../assets/motion.json' with { type: 'json' };
 export type Notice = 'waiting' | 'error' | 'task' | 'dm' | 'group' | 'message';
 export type Counts = Partial<Record<Notice, number>>;
 export type Clip = keyof typeof motion.clips;
-export type Action = Exclude<Clip, 'rest' | 'busy'>;
+export type Action = Exclude<Clip, 'rest' | 'busy' | 'carry'>;
 export const priority = motion.notices as Notice[];
 
 export function countsFor(input: Counts | undefined, waiting: boolean, enabled: boolean): Counts {
@@ -20,6 +20,7 @@ export function countsFor(input: Counts | undefined, waiting: boolean, enabled: 
 export class Reactions {
   private counts: Counts = {};
   private queue = new Set<Notice>();
+  private paused?: number;
   private automatic = false;
   action: Action | null = null;
   started = performance.now();
@@ -43,7 +44,16 @@ export class Reactions {
     this.tick(now);
   }
 
+  pause(paused: boolean, now: number) {
+    if (paused) this.paused ??= now;
+    else if (this.paused !== undefined) {
+      this.started += now - Math.max(this.started, this.paused);
+      this.paused = undefined;
+    }
+  }
+
   tick(now: number) {
+    if (this.paused !== undefined) return this.action;
     if (this.action && now - this.started >= motion.clips[this.action].duration * 1000)
       this.play(this.action === 'depart' ? 'arrive' : null, now);
     if (!this.action || this.action === 'sleep') {
