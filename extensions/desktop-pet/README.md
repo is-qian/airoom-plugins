@@ -2,15 +2,17 @@
 
 **English** · [简体中文](README_zh.md)
 
-Desktop Pet v1.1.4 shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
+Desktop Pet shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
+
+<img src="https://raw.githubusercontent.com/is-qian/airoom/main/docs/screenshots/desktop-pet-en.png" width="464" alt="Sample approval badge while Ginger types on a laptop">
 
 Install a compatible package in **Extensions**. If prompted, verify the source before selecting **Trust panel on this client**. Open **Desktop Pet** and choose **Show on desktop**. Drag the cat to move it. Choose **Hide pet** to keep it hidden on the next launch.
 
-With a compatible host, the cat keeps typing while anyone is working across loaded projects, even when you switch rooms. Alerts briefly interrupt typing. When work and approvals overlap, the approval badge stays visible with alerts enabled.
+The cat keeps typing while anyone is working across loaded projects, even when you switch rooms. Alerts briefly interrupt typing. When work and approvals overlap, the approval badge stays visible with alerts enabled.
 
 [Manifest](plugin.toml) · [Process](backend/src/main.rs) · [Panel](frontend/src/index.tsx)
 
-From the repository root, run `./plugin test desktop-pet` and `./plugin pack desktop-pet`.
+From the repository root, run `./plugin deps desktop-pet`, `./plugin test desktop-pet` and `./plugin pack desktop-pet`.
 
 The floating cat requests always-on-top on every workspace without taking keyboard focus.
 On Linux it prefers X11 (including XWayland) and falls back to native Wayland. A forced
@@ -35,8 +37,7 @@ without the lift and landing.
 
 Tap the face, paws or tail. Try the remaining interactions from the panel or the
 desktop context menu. The panel's **Preview alerts** buttons also work offline.
-The host sends optional counts only. A host with only `mood` still supports approval
-and working states. Opening an inactive panel can replay outstanding notices.
+The floating window receives alert counts. Message text stays in airoom. Opening an inactive panel can replay outstanding notices.
 
 | Count | Sign | Reaction |
 | --- | --- | --- |
@@ -99,7 +100,7 @@ moves over a native Wayland application. The optional [GNOME Shell extension](gn
 provides coordinates in this case. The pet window still needs XWayland. The extension
 can read the global pointer, so review its source before enabling it.
 
-1. Install Desktop Pet v1.1.2 or a compatible newer version through airoom under
+1. Install the latest Desktop Pet release through airoom under
    `~/.airoom/plugins/desktop-pet/`.
 2. From the plugin repository root run `gnome-extensions pack extensions/desktop-pet/gnome`
    or use the provided extension zip.

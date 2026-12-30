@@ -2,24 +2,37 @@
 
 [English](README.md) · **简体中文**
 
-这里维护 airoom 的独立插件、Rust SDK、React 面板和发布流水线。仓库可以单独克隆，也可以放在 airoom 的 `plugins/` 目录。构建只读取本仓库，使用自己的 Cargo 和 npm 锁文件。主程序可以在没有本仓库的情况下编译。
+这里维护 [airoom](https://github.com/is-qian/airoom) 的六个官方插件、Rust SDK、React 面板和发布流水线。仓库可以单独克隆，也可以放在 airoom 的 `plugins/` 目录。构建只读取本仓库，使用自己的 Cargo 和 npm 锁文件。主程序可以在没有本仓库的情况下编译。
 
 | 插件 | 后端 | 界面 | 额外条件 |
 | --- | --- | --- | --- |
 | 串口工具 | [serial](extensions/serial/backend/src/main.rs) | [SerialPanel](extensions/serial/frontend/src/index.tsx) | 主机有设备访问权限 |
 | 终端 | [terminal](extensions/terminal/backend/src/main.rs) | [ProjectTerminal](extensions/terminal/frontend/src/index.tsx) | 项目所在主机有可用 Shell |
 | 硬件设计 | [hardware](extensions/hardware/backend/src/main.rs) | [HardwarePanel](extensions/hardware/frontend/src/index.tsx) | KiCad 和 CAD 运行时另装 |
-| 像素办公室 | [pixel-office](extensions/pixel-office/backend/src/main.rs) | [Pixel Office](extensions/pixel-office/frontend/src/index.tsx) | 需要支持项目员工和分组的宿主 |
+| [笔记本](extensions/notebook/README_zh.md) | [notebook](extensions/notebook/backend/src/main.rs) | [Notebook](extensions/notebook/frontend/src/index.tsx) | 打开项目后可摘录聊天和搜索笔记 |
+| [像素办公室](extensions/pixel-office/README_zh.md) | [pixel-office](extensions/pixel-office/backend/src/main.rs) | [Pixel Office](extensions/pixel-office/frontend/src/index.tsx) | 需要支持项目员工和分组的宿主 |
 | [独立桌宠](extensions/desktop-pet/README_zh.md) | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | Linux x86_64 和 GTK 3 运行库，悬浮窗需本机图形桌面 |
 | Hello 示例 | [templates/basic](templates/basic/backend/src/main.rs) | [Hello](templates/basic/frontend/src/index.tsx) | 开发示例，默认不发布 |
 
+## 像素办公室与独立桌宠
+
+| [像素办公室](extensions/pixel-office/README_zh.md) · 当前项目 | [独立桌宠](extensions/desktop-pet/README_zh.md) · 跨项目提醒 |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/is-qian/airoom/main/docs/screenshots/pixel-office-zh.png" width="462" alt="两场群聊会议中，红信封标出未读私聊"> | <img src="https://raw.githubusercontent.com/is-qian/airoom/main/docs/screenshots/desktop-pet-zh.png" width="462" alt="小猫举起审批牌，下方可以试播提醒或放到桌面"> |
+
+图中使用示例团队和模拟消息。选中带红信封的员工，点击 **去私聊** 即可回复。想跟进其他已加载项目的审批和消息时，开启桌宠的 **消息提醒**。两个插件可分别安装，无需调用模型。
+
 ## 用户安装
 
-支持 Linux x86_64 和 Apple Silicon。打开右侧 **扩展**，选择安装。也可以从官方仓库的 Releases 下载已签名的安装包，保留下载包原名，点击 **从本地插件包安装或升级**。新版宿主也支持输入 GitHub 仓库链接安装和更新签名社区插件，或确认安装自己开发的未签名通用插件包。串口、终端和硬件设计仍需官方签名。插件以当前账户权限运行，界面与宿主共享 React 环境。只安装信任的插件。
+先更新并重启 airoom。使用 SSH 或浏览器时也要更新工作区服务端。当前插件使用面板 API 2，若显示 **版本不兼容**，请先保存工作，卸载旧版后重新安装。
+
+打开右侧 **扩展**，选择 **安装**。也可以从[发布页](https://github.com/is-qian/airoom-plugins/releases/latest)下载已签名的安装包，保留下载包原名，点击 **从本地插件包安装或升级**。
+
+在扩展中心输入 GitHub 仓库链接，可以安装和更新签名社区插件，或确认安装自己开发的未签名通用插件包。串口、终端和硬件设计仍需官方签名。插件以当前账户权限运行，界面与宿主共享 React 环境。只安装信任的插件。
 
 主机按账户共享安装。升级或禁用前先保存终端和硬件草稿。升级保留原启用状态。卸载保留工程、员工和外部运行时。Linux 运行 `bash extensions/hardware/scripts/install-hardware-linux.sh`，Apple Silicon 运行 `bash extensions/hardware/scripts/install-hardware-macos.sh`。Backplane KiCad 要求 macOS 26 或更新版本，详见[硬件配置](extensions/hardware/docs/hardware-audit_zh.md#安装与验证)、[原生编辑](extensions/hardware/docs/kicad-native_zh.md)和[器件库、工程导入与 BOM 编辑](extensions/hardware/docs/component-library_zh.md)。
 
-安装包由实际运行工作区的主机决定。本地 Apple Silicon 用 `macos-aarch64`。从 Mac 连接 Linux x86_64 主机时用 `linux-x86_64`。v1.2.2 只提供 Linux 包。Mac 上优先选择 `cu.*` 串口，在 airoom 指定物理波特率，外部客户端连接面板显示的虚拟串口。
+安装包由实际运行工作区的主机决定。本地 Apple Silicon 用 `macos-aarch64`。从 Mac 连接 Linux x86_64 主机时用 `linux-x86_64`。除独立桌宠仅提供 Linux x86_64 包外，其他五个插件均支持这两种平台。浏览器和 SSH 客户端仅显示桌宠面板。Mac 上优先选择 `cu.*` 串口，在 airoom 指定物理波特率，外部客户端连接面板显示的虚拟串口。
 
 ## 文档
 
@@ -37,7 +50,7 @@
 
 使用 Linux x86_64 或 Apple Silicon、当前 stable Rust、Node.js 22、npm、Python 3.11 以上、OpenSSL 3。Mac 需安装 Xcode 命令行工具，使用 arm64 原生终端，签名前将 OpenSSL 3 放在 PATH 前面。Debian 和 Ubuntu 构建依赖包括 `build-essential pkg-config libudev-dev libgtk-3-dev`。无需 airoom 源码、桌面组件或 KiCad。
 
-每个插件都在 `extensions/<id>/` 下。先进入插件仓库根目录，选择单插件或全量依赖。切换范围时重新安装依赖。
+每个插件都在 `extensions/<id>/` 下。下面的单插件示例使用独立桌宠，Apple Silicon 请将命令中的 `desktop-pet` 换成 `pixel-office`。先进入插件仓库根目录，选择单插件或全量依赖。切换范围时重新安装依赖。
 
 ```sh
 ./plugin deps desktop-pet

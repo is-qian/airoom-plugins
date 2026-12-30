@@ -2,7 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-桌宠 v1.1.4 支持 Linux x86_64，运行插件的主机需要 GTK 3。浏览器和 SSH 客户端可以使用侧栏面板。悬浮窗需要本机 Linux 图形桌面。
+独立桌宠支持 Linux x86_64，运行插件的主机需要 GTK 3。浏览器和 SSH 客户端可以使用侧栏面板。悬浮窗需要本机 Linux 图形桌面。
+
+<img src="https://raw.githubusercontent.com/is-qian/airoom/main/docs/screenshots/desktop-pet-zh.png" width="464" alt="示例审批提醒，橘猫举起审批牌">
 
 ## 显示与收回
 
@@ -28,7 +30,7 @@
 
 如果鼠标进入某些应用后小猫停下，可能是 XWayland 仍在报告上一个窗口的指针位置。GNOME 50 用户可选装 [GNOME Shell 扩展](gnome/) 来补充位置。桌宠窗口本身仍需 XWayland，桌宠须安装在默认的 `~/.airoom/plugins/desktop-pet/` 目录。仅在信任扩展源码时启用，它有权读取桌面全局指针。
 
-1. 通过 airoom 扩展中心安装桌宠 v1.1.2 或更高的兼容版本。
+1. 通过 airoom 扩展中心安装最新版独立桌宠。
 2. 在插件仓库根目录运行 `gnome-extensions pack extensions/desktop-pet/gnome`。如果已有扩展压缩包，可跳过打包。
 3. 在压缩包目录运行 `gnome-extensions install roomies-pointer@airoom.shell-extension.zip`。保存工作，注销并重新登录 GNOME，然后运行 `gnome-extensions enable roomies-pointer@airoom`。
 4. 将猫咪放到桌面，开启 **跟着鼠标走**。在原生 Wayland 窗口内将鼠标移到另一端，再切回 X11 窗口。两次都应看到猫咪靠近并停下。

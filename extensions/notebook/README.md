@@ -1,5 +1,7 @@
 # Notebook
 
+**English** · [简体中文](README_zh.md)
+
 Install and enable **Notebook** in **Extensions**. For local builds, confirm panel trust on this client. Disabling or uninstalling the extension keeps notes in their original projects.
 
 - Right-click a message and choose **Add to new note**. For an excerpt, highlight text first, then right-click and choose **Save selection as note**.
@@ -9,4 +11,4 @@ Install and enable **Notebook** in **Extensions**. For local builds, confirm pan
 
 Notes share the project database on the host running airoom. Anyone with access to the project can view them. Notes capture text only and omit attachments. Deleting the original chat removes the link and keeps the note.
 
-Version 1.1.0 requires a host with `workspaceExtension`. Close older clients and update both the host and the plugin. Opening a project imports existing notes once. The original table remains available for rollback. Later edits do not sync between versions.
+Notebook requires panel API 2 and `workspaceExtension`. Update and restart airoom before updating the plugin. Opening a project imports existing notes once. The original table remains available for rollback. Later edits do not sync between versions.
