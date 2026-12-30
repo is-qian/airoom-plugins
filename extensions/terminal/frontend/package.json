@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "react": "^19.0.0",
-    "lucide-react": "^0.487.0",
     "@airoom/sdk": "1.0.0",
-    "@airoom/terminal-screen": "1.0.0"
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "lucide-react": "^0.487.0",
+    "react": "^19.0.0"
   }
 }
