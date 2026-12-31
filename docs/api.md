@@ -94,7 +94,7 @@ Optional `activity.bmadActions` lists groups needing a BMAD decision in the curr
 
 ### Panel sessions
 
-Use [PanelProps](../sdk/react/workspace.ts). A manifest can provide an icon name and localized title and description under `locales.zh`. A resident panel stays mounted with `active=false` while hidden. Return null when inactive. Use `activity` for project activity summaries. The host shares the shortest requested `workIntervalMs` between subscribers, from 5000 to 3600000 ms.
+Use [PanelProps](../sdk/react/workspace.ts). A manifest can provide an icon name and localized title and description under `locales.zh`. Set `sidebar: false` to render controls in the extension card and omit the sidebar tab. Older hosts keep the tab. A resident panel stays mounted with `active=false` while hidden. Return null when inactive. Use `activity` for project activity summaries. The host shares the shortest requested `workIntervalMs` between subscribers, from 5000 to 3600000 ms.
 
 Use `session.request('query', params)` for ordinary backend queries. Device, shell and review methods require separate host authorization. Use `session.setIndicator(true)` for a running session. Disconnect explicitly when finished.
 

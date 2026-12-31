@@ -2,11 +2,11 @@
 
 **English** · [简体中文](README_zh.md)
 
-Desktop Pet shows a cat in the sidebar or on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients show the panel only.
+Desktop Pet shows a cat on your local Linux desktop. It requires a Linux x86_64 host with GTK 3. Browser and SSH clients can open an interactive preview from Extensions.
 
 <img src="https://raw.githubusercontent.com/is-qian/airoom/main/docs/screenshots/desktop-pet-en.png" width="464" alt="Sample approval badge while Ginger types on a laptop">
 
-Install a compatible package in **Extensions**. If prompted, verify the source before selecting **Trust panel on this client**. Open **Desktop Pet** and choose **Show on desktop**. Drag the cat to move it. Choose **Hide pet** to keep it hidden on the next launch.
+Install a compatible package in **Extensions**. If prompted, verify the source before selecting **Trust panel on this client**. Choose **Show on desktop** on the **Desktop Pet** card in **Extensions**. New hosts omit the separate sidebar tab. On older hosts use that tab for the same controls. Drag the cat to move it. Choose **Hide pet** to keep it hidden on the next launch.
 
 The cat keeps typing while anyone is working across loaded projects, even when you switch rooms. Alerts briefly interrupt typing. When work and approvals overlap, the approval badge stays visible with alerts enabled.
 
@@ -24,20 +24,21 @@ and typing should still go to the app. Check the window hints after each show wi
 `xprop -id "$(wmctrl -l | awk '/airoom .* Roomies$/ {print $1; exit}')" _NET_WM_STATE _NET_WM_DESKTOP`. Expect
 `_NET_WM_STATE_ABOVE` and desktop `4294967295` (all workspaces).
 
-## Sidebar background
+## Right-click menu
 
-The top-right button cycles through **Auto**, **Day** and **Night**. Upgrades default to Auto. Local time sets the scene to dawn at 05:00, daylight at 08:00, sunset at 17:00 and night at 19:00. The clock refreshes on focus and when the panel reopens. Each client saves its selection. The floating desktop window stays transparent.
+Right-click the cat to play, switch cats, change style, adjust size or preview six alerts. **Size → Custom** accepts any whole number from 90 to 280 pixels. Eye tracking, cursor following, reduced motion and alerts are separate switches.
+
+**Background** defaults to **Transparent**. Choose **Time of day** for a round scene that changes at 05:00, 08:00, 17:00 and 19:00 local time, or select **Day** or **Night**.
 
 ## Motion and notifications
 
-Drag the cat at least 5 pixels in the sidebar or on the desktop. The paws dangle
+Drag the cat at least 5 pixels on the desktop. The paws dangle
 and the cat swings with the pointer. On release the cat lands, resumes its activity
 and plays any queued alerts that are still unread. Reduce motion allows repositioning
 without the lift and landing.
 
-Tap the face, paws or tail. Try the remaining interactions from the panel or the
-desktop context menu. The panel's **Preview alerts** buttons also work offline.
-The floating window receives alert counts. Message text stays in airoom. Opening an inactive panel can replay outstanding notices.
+Tap the face, paws or tail. Try the remaining interactions from the desktop context menu. **Preview alerts** works without new messages.
+The floating window receives alert counts. Message text stays in airoom.
 
 | Count | Sign | Reaction |
 | --- | --- | --- |
@@ -116,17 +117,16 @@ broadcasting or recording positions. Requests pause while hidden, in the context
 menu, with reduced motion or with movement following off. Eye tracking alone uses
 X11. Run `gnome-extensions disable roomies-pointer@airoom` to return to X11 tracking.
 
-Since v1.1.3 the sidebar warns when following is limited to X11. Check the extension with `gnome-extensions info roomies-pointer@airoom`. To use airoom before signing out, quit it from the tray and launch it once with `GDK_BACKEND=x11 airoom`. This only affects that launch. Other native Wayland windows still need the extension.
+The extension card warns when following is limited to X11. Check the extension with `gnome-extensions info roomies-pointer@airoom`. To use airoom before signing out, quit it from the tray and launch it once with `GDK_BACKEND=x11 airoom`. This only affects that launch. Other native Wayland windows still need the extension.
 
 ### Restore
 
 The local panel calls `restore` even when collapsed. Failed requests retry with
 backoff. While visible, periodic restores also recover a lost worker. A successful
 hidden response stops the checks until the next explicit show. The plugin remembers visibility,
-the last settled position, the cat and cursor following in the user configuration
+the last settled position and menu preferences in the user configuration
 directory under `airoom/desktop-pet.json`. Showing is opt-in. Explicitly hiding
-the window clears that choice. Closing airoom preserves it. Other panel preferences
-stay in client storage. The panel must be enabled and trusted for startup restore.
+the window clears that choice. Closing airoom preserves it. The first launch imports existing appearance and behavior settings. The panel must be enabled and trusted for startup restore.
 Activity sync preserves menu selections. Counts and cursor coordinates are never saved.
 
 Run the graphical lifecycle test on an isolated display from the repository root

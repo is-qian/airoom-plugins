@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "airoom-plugin-desktop-pet"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "airoom-plugin-sdk",
  "gtk",

@@ -43,94 +43,24 @@ fn hide_pet(window: &gtk::Window, store: &Store, model: &Rc<RefCell<Pet>>) {
     window.hide();
 }
 
-fn menu(window: &gtk::Window, model: &Rc<RefCell<Pet>>, store: &Store, preview: bool) -> gtk::Menu {
-    let menu = gtk::Menu::new();
-    let english = model.borrow().cfg.english;
-    let cats = gtk::MenuItem::with_label(if english {
-        "Switch cat"
-    } else {
-        "切换猫咪"
-    });
-    let choices = gtk::Menu::new();
-    for (coat, (zh, en)) in [("橘子", "Ginger"), ("蓝莓", "Blueberry"), ("奶糖", "Milk")]
-        .into_iter()
-        .enumerate()
-    {
-        let item = gtk::CheckMenuItem::with_label(if english { en } else { zh });
-        let selected = model.borrow().cfg.coat == coat;
-        item.set_draw_as_radio(true);
-        item.set_active(selected);
-        item.set_sensitive(!selected);
-        let pet = model.clone();
-        let state = store.clone();
-        let weak = window.downgrade();
-        item.connect_activate(move |_| {
-            if let Some(window) = weak.upgrade() {
-                let mut p = pet.borrow_mut();
-                let mut cfg = p.cfg.clone();
-                cfg.coat = coat;
-                if p.update(cfg).is_ok() {
-                    save(&window, &state, &p.cfg);
-                    window.queue_draw();
-                }
-            }
-        });
-        choices.append(&item);
+mod menu;
+
+fn apply(window: &gtk::Window, model: &Rc<RefCell<Pet>>, cfg: Settings) -> Result<(), String> {
+    let old = model.borrow().cfg.size;
+    let size = cfg.size;
+    model.borrow_mut().update(cfg)?;
+    if !window.is_visible() {
+        model.borrow_mut().animation.play("");
     }
-    cats.set_submenu(Some(&choices));
-    menu.append(&cats);
-    let chase = gtk::CheckMenuItem::with_label(if english {
-        "Follow cursor"
-    } else {
-        "跟着鼠标走"
-    });
-    chase.set_active(model.borrow().cfg.chase);
-    chase.set_sensitive(!model.borrow().cfg.quiet && movement::supported(window));
-    let pet = model.clone();
-    let state = store.clone();
-    let weak = window.downgrade();
-    chase.connect_toggled(move |item| {
-        if let Some(window) = weak.upgrade() {
-            let mut p = pet.borrow_mut();
-            p.cfg.chase = item.is_active();
-            save(&window, &state, &p.cfg);
+    if old != size {
+        resize(window, size);
+        if movement::supported(window) {
+            let (x, y) = movement::bounded(window, window.position(), size);
+            window.move_(x, y);
         }
-    });
-    menu.append(&chase);
-    menu.append(&gtk::SeparatorMenuItem::new());
-    for (action, zh, en) in [
-        ("heart", "摸摸", "Pat"),
-        ("fish", "喂鱼", "Feed"),
-        ("toy", "抛球", "Toss ball"),
-        ("wave", "击掌", "High five"),
-        ("stretch", "伸懒腰", "Stretch"),
-        ("wash", "洗脸", "Wash"),
-        ("tailTap", "逗尾巴", "Tickle tail"),
-        ("sleep", "打盹", "Nap"),
-        if preview {
-            ("hide", "退出", "Quit")
-        } else {
-            ("hide", "收回桌宠", "Hide pet")
-        },
-    ] {
-        let item = gtk::MenuItem::with_label(if english { en } else { zh });
-        let pet = model.clone();
-        let state = store.clone();
-        let weak = window.downgrade();
-        item.connect_activate(move |_| {
-            if let Some(window) = weak.upgrade() {
-                if action == "hide" {
-                    hide_pet(&window, &state, &pet);
-                } else {
-                    pet.borrow_mut().animation.play(action);
-                    window.queue_draw();
-                }
-            }
-        });
-        menu.append(&item);
     }
-    menu.show_all();
-    menu
+    window.queue_draw();
+    Ok(())
 }
 
 fn bind_events(
@@ -157,7 +87,7 @@ fn bind_events(
             3 => {
                 press.set(None);
                 pet.borrow_mut().carry.release();
-                let m = menu(window, &pet, &state, preview);
+                let m = menu::build(window, &pet, &state, preview, paused.clone());
                 paused.set(true);
                 let block = paused.clone();
                 m.connect_deactivate(move |_| block.set(false));
@@ -342,6 +272,7 @@ pub(crate) fn run_window(
     let mut position = window.position();
     let mut moved = Instant::now();
     let mut last_frame = Instant::now();
+    let mut clock = Instant::now();
     glib::timeout_add_local(Duration::from_millis(16), move || {
         match rx.try_recv() {
             Ok((command, reply)) => {
@@ -355,12 +286,10 @@ pub(crate) fn run_window(
                 );
                 let mut cfg = model.borrow().cfg.clone();
                 match command {
-                    Command::Show(Some(input)) | Command::Update(input) => cfg = input,
-                    Command::Sync(input) | Command::Restore(input) => {
+                    Command::Update(input) => cfg = input,
+                    Command::Show(Some(input)) | Command::Sync(input) | Command::Restore(input) => {
                         cfg = input;
-                        let current = model.borrow();
-                        cfg.coat = current.cfg.coat;
-                        cfg.chase = current.cfg.chase;
+                        store.borrow().merge(&mut cfg);
                     }
                     Command::Pick(n) => cfg.coat = n,
                     Command::Chase(on) => cfg.chase = on,
@@ -372,25 +301,13 @@ pub(crate) fn run_window(
                     _ => (),
                 }
                 if cfg != model.borrow().cfg {
-                    let old = model.borrow().cfg.size;
-                    let size = cfg.size;
-                    if let Err(e) = model.borrow_mut().update(cfg) {
+                    if let Err(e) = apply(&window, &model, cfg) {
                         let _ = reply.send(Err(e));
                         return glib::ControlFlow::Continue;
                     }
-                    if !window.is_visible() {
-                        model.borrow_mut().animation.play("");
-                    }
-                    if old != size {
-                        resize(&window, size);
-                        if supported {
-                            let (x, y) = movement::bounded(&window, window.position(), size);
-                            window.move_(x, y);
-                        }
-                    }
-                    window.queue_draw();
                 }
                 if show {
+                    model.borrow_mut().hour = crate::sky::local_hour();
                     show_pet(&window);
                 }
                 if show || persist {
@@ -437,6 +354,16 @@ pub(crate) fn run_window(
             } else {
                 pointer.reset();
                 pet.chase.reset();
+            }
+            if clock.elapsed() >= Duration::from_secs(15) {
+                clock = Instant::now();
+                let hour = crate::sky::local_hour();
+                if hour != pet.hour {
+                    pet.hour = hour;
+                    if pet.cfg.background == crate::sky::Background::Auto {
+                        window.queue_draw();
+                    }
+                }
             }
             if pet.tick() {
                 window.queue_draw();

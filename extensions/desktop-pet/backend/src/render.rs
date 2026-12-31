@@ -99,6 +99,7 @@ fn layers(cfg: &Settings) -> Result<Layers, String> {
 
 pub(crate) struct Pet {
     pub cfg: Settings,
+    pub hour: i32,
     pub gaze: (f64, f64),
     pub animation: Animation,
     art: Layers,
@@ -117,6 +118,7 @@ impl Pet {
             carry: Default::default(),
             chase: Default::default(),
             cfg,
+            hour: crate::sky::local_hour(),
             gaze: (0., 0.),
             animation,
         })
@@ -158,6 +160,7 @@ impl Pet {
         ctx.set_source_rgba(0., 0., 0., 0.);
         let _ = ctx.paint();
         ctx.set_operator(cairo::Operator::Over);
+        crate::sky::draw(ctx, self.cfg.background, self.hour, self.cfg.size);
         let frame = if self.carry.active() && !self.cfg.quiet {
             ("carry", self.carry.phase(), self.carry.phase())
         } else {

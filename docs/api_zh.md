@@ -89,6 +89,7 @@ type PanelProps = {
 ### 面板会话
 
 - 新面板使用 [PanelProps](../sdk/react/workspace.ts)。在 plugin.toml 填写 `icon` 和 `locales.zh` 的 title、description，禁用时也能显示本地化信息。启用后的图标通过 `Icon` 提供。
+- `sidebar: false` 将入口放在扩展中心卡片内，省去独立标签。旧宿主忽略该字段，保留原标签。
 - `resident` 会保留组件实例，隐藏时收到 `active=false`。插件应停止渲染可见内容并清理高频操作。`fullHeight` 隐藏权限摘要，`scroll` 启用外层滚动。`activity` 提供员工、房间、审批摘要与活动事件，`workIntervalMs` 设置全局工作状态刷新间隔，范围 5000 至 3600000 毫秒。多个订阅者共用最短间隔。
 - `session.request('query', params)` 与 query 属性调用同一个插件进程。串口、终端和项目审查另有宿主授权的请求。关闭设备或 Shell 需要显式请求，离开标签只停止前台交互。`session.setIndicator(true)` 点亮标签状态。
 - Rust 调用 `airoom_plugin_sdk::panel_event("updated", data)`，面板以 `session.subscribe('plugin:updated', handler)` 订阅并在清理时调用返回的函数。名字遵循宿主插件 ID 字符限制。整条 JSON 行含换行最多 64 KiB。消息由宿主绑定插件和安装代次，面向已连接客户端，避免放入项目私密内容。重连后通过查询恢复状态。
@@ -142,20 +143,20 @@ type PanelProps = {
 
 ### 桌宠 query 接口
 
-仅本机桌面端发送控制请求。浏览器和 SSH 客户端使用面板模式。桌宠支持以下操作。
+仅本机桌面端发送控制请求。浏览器和 SSH 客户端可在扩展中心打开预览。桌宠支持以下操作。
 
 | `action` | 行为 |
 | --- | --- |
 | `status` | 查询当前状态 |
 | `show`、`hide` | 显示或收回并记住选择。`show` 省略 `mood` 时沿用已有设置 |
 | `restore` | 按保存的显示状态恢复窗口，主动收回后保持隐藏 |
-| `sync` | 同步活动和面板设置，保留右键选择的猫咪和移动跟随开关 |
+| `sync` | 同步活动、计数和语言，保留右键菜单设置 |
 | `pick`、`chase` | 分别传入整数 `coat` 或布尔值 `chase`，单独切换猫咪或移动跟随 |
 | `update` | 应用整组设置，未传的可选字段使用默认值 |
 | `heart`、`fish`、`toy`、`sleep` 等 | 在可见的悬浮窗播放互动，六个通知键也可用于试播 |
 
-`restore`、`sync` 和 `update` 要求 `mood` 为 `idle`、`busy` 或 `waiting`。`show` 传入 `mood` 时也接受同一组参数。可选字段包括画风 `style` 和猫咪 `coat`（整数 0 至 2）、边长 `size`（整数 90 至 280，默认 180）、分类计数 `notices` 和布尔值 `follow`（目光跟随）、`chase`（移动跟随）、`quiet`（减少动态）、`alerts`（消息提醒）、`english`。恢复和同步优先沿用桌面端已有的 `coat` 和 `chase`。
+`restore`、`sync` 和 `update` 要求 `mood` 为 `idle`、`busy` 或 `waiting`。`show` 传入 `mood` 时也接受同一组参数。可选字段包括画风 `style` 和猫咪 `coat`（整数 0 至 2）、边长 `size`（整数 90 至 280，默认 180）、分类计数 `notices` 和布尔值 `follow`（目光跟随）、`chase`（移动跟随）、`quiet`（减少动态）、`alerts`（消息提醒）、`english`。桌面背景 `background` 支持 `transparent`、`auto`、`day`、`night`。显示、恢复和同步优先沿用已保存的桌面外观与开关，缺失字段从客户端迁移。
 
-响应包含 `visible`、`coat`、`chase` 和 `unsaved`。窗口初始化后还会返回 `movable`。桌宠 v1.1.3 起，开启移动跟随但 GNOME 扩展读取失败时会返回 `waylandFallback: true`，提示目前只能跟随 X11 窗口。当 `unsaved` 为真时，应提示本次设置未能保存。启动恢复失败可重试 `restore`，收到 `visible: false` 后停止轮询，直到用户主动显示。
+响应包含 `visible`、`unsaved` 以及当前猫咪、画风、大小、背景和四项开关。窗口初始化后还会返回 `movable`。桌宠 v1.1.3 起，开启移动跟随但 GNOME 扩展读取失败时会返回 `waylandFallback: true`，提示目前只能跟随 X11 窗口。当 `unsaved` 为真时，应提示本次设置未能保存。启动恢复失败可重试 `restore`，收到 `visible: false` 后停止轮询，直到用户主动显示。
 
 在本地 Linux 图形桌面运行 `cargo run --locked -p airoom-plugin-desktop-pet -- --preview` 可单独预览桌宠，右键选择「退出」。虚拟 X11 测试使用 `GDK_BACKEND=x11 xvfb-run -a cargo test --locked -p airoom-plugin-desktop-pet --test lifecycle -- --include-ignored`。无显示环境运行普通测试即可。

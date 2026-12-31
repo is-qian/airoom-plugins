@@ -5,6 +5,7 @@ mod movement;
 mod pointer;
 mod render;
 mod settings;
+mod sky;
 mod travel;
 mod window;
 
@@ -64,7 +65,8 @@ fn main() -> std::io::Result<()> {
                 }
             }
             Command::Show(cfg) => {
-                if let Some(cfg) = cfg {
+                if let Some(mut cfg) = cfg {
+                    desktop.merge(&mut cfg);
                     settings = cfg;
                 }
             }

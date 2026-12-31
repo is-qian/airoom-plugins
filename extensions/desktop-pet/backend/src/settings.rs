@@ -3,6 +3,7 @@ use serde_json::Value;
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Settings {
+    pub(crate) background: crate::sky::Background,
     pub(crate) style: usize,
     pub(crate) coat: usize,
     pub(crate) size: i32,
@@ -17,6 +18,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            background: Default::default(),
             style: 0,
             coat: 0,
             size: 180,
@@ -72,6 +74,12 @@ impl Settings {
         }
         Ok(Self {
             notices,
+            background: p
+                .get("background")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|_| "Invalid background")?
+                .unwrap_or_default(),
             style: number("style", 0, 0, 2)? as usize,
             coat: number("coat", 0, 0, 2)? as usize,
             size: number("size", 180, 90, 280)? as i32,
@@ -143,6 +151,7 @@ mod tests {
         for (k, v) in [
             ("coat", json!(3)),
             ("style", json!(-1)),
+            ("background", json!("invalid")),
             ("size", json!(89)),
             ("size", json!(281)),
             ("quiet", json!(1)),
