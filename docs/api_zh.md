@@ -15,6 +15,40 @@ api = 1
 
 ID 必须唯一且匹配 `[a-z][a-z0-9-]{0,47}`。保留 project、changes、extensions、constructor、prototype、sdk 和 hello。面板入口为 `frontend/src/index.tsx`，所有面板导出 `Panel`。打包器在清单与目录写入 `panelApi: 2` 和 `api: 1`。清单缺少面板版本或版本不受支持时，宿主拒绝加载。可选 `platforms` 数组默认为 Linux x86_64 和 Apple Silicon。额外工具、二进制、静态资源、技能及工具描述由插件自身声明，见[硬件清单](../extensions/hardware/plugin.toml)。声明不授予额外宿主权限。
 
+## 声明宿主能力
+
+在 `plugin.toml` 中添加可选的 `[host]`。打包工具将它写入签名清单。先更新工作区服务和客户端，再使用自定义方法。下面的仪表插件按项目独占设备。
+
+```toml
+[host]
+scope = "workspace"
+events = ["reading"]
+release = "cancel"
+
+[host.methods]
+open = ["device"]
+status = []
+close = []
+
+[host.exclusive]
+acquire = "open"
+key = "device"
+release = "close"
+```
+
+- 面板调用 `session.request('open', 'meter-a')`。宿主按字段顺序组装参数并注入工作区，进程收到 `open` 和 `{"device":"meter-a","workspace":"…"}`。未声明的方法和参数数量错误会被拒绝。插件负责校验参数内容。
+- 当 `AIROOM_WORKSPACE_EVENTS=1` 时，进程用 `airoom_plugin_sdk::workspace_event(workspace, "reading", data)` 发送已声明的项目事件。面板用 `session.subscribe('reading', handler)` 订阅。宿主只转发已绑定工作区的事件，面板按插件、安装代次和项目匹配，单行最多 8 MiB。
+- 可选的 `host.exclusive` 在同一插件进程内限制每个项目持有一个资源，每个资源只归一个项目。成功打开后才登记，成功关闭后才释放。移除项目时，宿主向已绑定的运行进程发送 `cancel` 和 `{workspace}`。进程退出时清除登记，跨进程独占由插件或设备实现。
+- 全局插件可设置 `query = true`，使用 `session.request('query', params)`。需要本机桌面操作时加 `localOnly = true`。普通包的 `timeoutSeconds` 范围为 1 至 20 秒，官方签名包最多 600 秒。
+
+### 受保护能力
+
+官方签名包可以申请 `scope = "worktree"`，由宿主向具名方法注入 `cwd` 和 `room`。设置 `project = true` 后，面板的 `project` 请求转换为进程的 `query`，参数为 `{root, room, request}`。`fileTypes` 声明本机 `pick` 允许的扩展名。`agentQuery` 要求提供 `<id>_query` 工具描述，`mcp` 指向包内已签名的辅助程序。
+
+工作树插件可在 `[[host.tools]]` 中声明 `name`、`description` 和对象类型的 `parameters`。名称使用 `plugin_<id>_<操作>`，保留后缀 `_query`。普通 OpenAI 兼容聊天中，宿主检查员工文件权限并请求审批，通过后调用 `agent-tool`，参数为 `{workspace, owner, cwd, name, arguments}`。这些通用工具不加入 BMAD。串口插件保留旧工具名和串口权限。
+
+在 `bmad.json` 声明 `project-review` 还需启用 `project`、`agentQuery` 并提供对应工具。通用审查的受限员工操作为 `inspect` 和 `review`。KiCad 预演与发布由硬件适配器单独校验。
+
 ## 进程接口
 
 程序在安装目录中启动，以标准输入输出传输 UTF-8 JSON-RPC 2.0，每行一个完整对象，发送后刷新。标准输出只允许协议消息。宿主不保证保留标准错误。安装和启用时会启动临时实例完成握手，避免启动时自动操作设备、写入工程或产生常驻子进程。收到 EOF 应及时释放资源并退出。
@@ -23,7 +57,7 @@ ID 必须唯一且匹配 `[a-z][a-z0-9-]{0,47}`。保留 project、changes、ext
 | --- | --- | --- | --- |
 | hello | null | 包含 api 和 id 的对象，必须完全匹配 | 全部插件，由 SDK 自动处理 |
 | query | 面板传入的 JSON 对象 | 可序列化的 JSON 值 | 普通自定义插件 |
-| query、agent | root、request，用户请求还带 room | 查询或提案结果 | hardware 专用，宿主判定工作树及授权 |
+| query、agent | root、request，用户请求还带 room | 查询或提案结果 | 工程服务，宿主判定工作树及授权 |
 | status、start、write、resize、close | workspace、cwd、cols、rows、data 的相应子集 | 状态或空结果 | terminal 专用 |
 | list、open、close、monitor、stop、status、cancel、write、logs、lines | 见[方法分派](../extensions/serial/backend/src/main.rs) | 设备列表、会话状态、日志或空结果 | serial 专用 |
 
@@ -37,9 +71,9 @@ ID 必须唯一且匹配 `[a-z][a-z0-9-]{0,47}`。保留 project、changes、ext
 {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Invalid input"}}
 ```
 
-每个宿主按插件串行调用。握手等待 5 秒，普通调用等待 20 秒，硬件等待 600 秒。进程响应单行上限 128 MiB，通用面板请求体上限 64 KiB。超时、进程退出或响应 ID 错误会结束实例，下一次请求可重新启动。宿主不会自动重放请求。涉及写操作时应自行实现幂等校验和异常恢复。
+每个宿主按插件串行调用。握手等待 5 秒，普通调用默认等待 20 秒，硬件配置为 600 秒。进程响应单行上限 128 MiB，全局 query 参数上限 64 KiB。超时、进程退出或响应 ID 错误会结束实例，下一次请求可重新启动。宿主不会自动重放请求。涉及写操作时应自行实现幂等校验和异常恢复。
 
-event 通知只适用于串口和终端。允许的事件名和字段见 [SDK 类型](../sdk/rust/src/models.rs)，其他事件会导致连接关闭。通用插件不接收工作树、房间、工具授权或密钥参数。进程隔离不提供操作系统沙箱。
+旧式 `event` 通知仅用于兼容串口和终端，格式见 [SDK 类型](../sdk/rust/src/models.rs)。新插件使用 `workspace_event` 或 `panel_event`。进程隔离不提供操作系统沙箱。
 
 ## React 面板
 

@@ -42,6 +42,7 @@ for item in items:
         for key in ("locales", "icon"):
             assert manifest.get(key) == item.get(key) == spec.get(key)
         expected = contributions(directory(name), target / "plugin-catalog" / name)
+        assert manifest.get("host") == spec.get("host")
         assert manifest.get("bmad") == expected.get("bmad")
         for file, digest in manifest["sha256"].items():
             packed = archive.extractfile(name + "/" + file).read()

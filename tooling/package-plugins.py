@@ -106,6 +106,8 @@ def package_one(item, version, host, staged):
             if key in item:
                 meta[key] = item[key]
         extension = contributions(base, package)
+        if "host" in item:
+            extension["host"] = item["host"]
         if spec.get("tool"):
             tool = json.loads((package / "tool.json").read_text())
             extension["toolContributions"] = [{"name": tool["function"]["name"], "asset": "tool.json"}]

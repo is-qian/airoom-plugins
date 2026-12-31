@@ -18,22 +18,81 @@ pub fn panel_event(name: &str, data: Value) -> io::Result<()> {
     let msg = json!({"jsonrpc":"2.0","method":"panel_event","params":{"name":name,"data":data}});
     if name.len() > 48
         || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-        || matches!(name, "project" | "changes" | "extensions" | "constructor" | "prototype")
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        || matches!(
+            name,
+            "project" | "changes" | "extensions" | "constructor" | "prototype"
+        )
         || msg.to_string().len() >= 65536
     {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid panel event"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid panel event",
+        ));
     }
     send(msg)
 }
 
+pub fn workspace_event(workspace: &str, name: &str, data: Value) -> io::Result<()> {
+    let msg = json!({"jsonrpc":"2.0","method":"workspace_event","params":{
+        "workspace":workspace,"name":name,"data":data
+    }});
+    if workspace.is_empty()
+        || name.len() > 48
+        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        || matches!(
+            name,
+            "activity"
+                | "reconnect"
+                | "project"
+                | "changes"
+                | "extensions"
+                | "constructor"
+                | "prototype"
+        )
+        || msg.to_string().len() >= 8 * 1024 * 1024
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid workspace event",
+        ));
+    }
+    send(msg)
+}
+
+fn send_event(event: RuntimeEvent, scoped: bool) -> io::Result<()> {
+    if !scoped {
+        return send(json!({"jsonrpc":"2.0","method":"event","params":event}));
+    }
+    match &event {
+        RuntimeEvent::TerminalOutput { workspace_id, data } => {
+            workspace_event(workspace_id, "output", json!(data))
+        }
+        RuntimeEvent::TerminalStatusChanged { status } => {
+            workspace_event(&status.workspace_id, "status", json!(status))
+        }
+        RuntimeEvent::SerialLog { workspace_id, .. } => {
+            workspace_event(workspace_id, "log", json!(event))
+        }
+        RuntimeEvent::SerialStatusChanged { status } => {
+            workspace_event(&status.workspace_id, "status", json!(status))
+        }
+    }
+}
+
 pub fn events() -> broadcast::Sender<RuntimeEvent> {
+    let scoped = std::env::var("AIROOM_WORKSPACE_EVENTS").as_deref() == Ok("1");
     let (tx, mut rx) = broadcast::channel(1024);
     tokio::spawn(async move {
         loop {
             match rx.recv().await {
                 Ok(event) => {
-                    if send(json!({"jsonrpc":"2.0","method":"event","params":event})).is_err() {
+                    if send_event(event, scoped).is_err() {
                         break;
                     }
                 }

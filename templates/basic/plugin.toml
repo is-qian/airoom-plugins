@@ -2,3 +2,6 @@ id = "hello"
 title = "Hello"
 description = "Panel demo"
 api = 1
+
+[host]
+query = true

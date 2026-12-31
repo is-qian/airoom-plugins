@@ -5,3 +5,7 @@ platforms = ["linux-x86_64"]
 api = 1
 icon = "Cat"
 locales = { zh = { title = "独立桌宠", description = "在面板里逗猫，或在本机 Linux 桌面打开悬浮窗。" } }
+
+[host]
+query = true
+localOnly = true

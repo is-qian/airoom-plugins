@@ -4,3 +4,6 @@ description = "Create, search and edit project notes linked to chat messages."
 api = 1
 icon = "NotebookPen"
 locales = { zh = { title = "笔记本", description = "从聊天摘录或手动创建、搜索和编辑项目笔记。" } }
+
+[host]
+query = true

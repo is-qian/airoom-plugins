@@ -61,7 +61,7 @@ for file, before, after in [
 manifest = dict(id=name, title=title, description=args.description, api=1)
 (base / "plugin.toml").write_text("".join(
     f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in manifest.items()
-))
+) + "\n[host]\nquery = true\n")
 readme = base / "README.md"
 readme.write_text(readme.read_text().replace("# Hello", "# " + title).replace("Panel demo", args.description))
 if args.standalone:

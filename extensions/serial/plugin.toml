@@ -4,3 +4,43 @@ description = "Serial monitor, port control and authorized agent tools."
 api = 1
 icon = "Cable"
 locales = { zh = { title = "串口工具", description = "连接主机串口、监听数据，供已授权的员工调试。" } }
+
+[host]
+scope = "workspace"
+serialDefaults = true
+release = "cancel"
+events = ["status", "log"]
+
+[host.methods]
+status = []
+open = ["port", "baud"]
+monitor = ["port", "baud"]
+stop = ["session"]
+close = []
+write = ["data", "hex", "newline"]
+lines = ["dtr", "rts"]
+
+[[host.tools]]
+name = "serial_list_ports"
+description = "List serial/UART ports attached to the host machine."
+parameters = { type = "object", properties = {} }
+
+[[host.tools]]
+name = "serial_open"
+description = "Open a host serial port for this workspace."
+parameters = { type = "object", properties = { port_name = { type = "string", description = "Host serial port name" }, baud_rate = { type = "integer", description = "Baud rate e.g. 115200" } }, required = ["port_name"] }
+
+[[host.tools]]
+name = "serial_read_logs"
+description = "Read recent serial RX/TX logs from the connected serial port."
+parameters = { type = "object", properties = { limit = { type = "integer", description = "Maximum number of recent log lines (default 40)" } } }
+
+[[host.tools]]
+name = "serial_write"
+description = "Write text or hex bytes to the connected serial port."
+parameters = { type = "object", properties = { data = { type = "string", description = "Data string or space-separated hex bytes" }, hex_mode = { type = "boolean", description = "Set true to parse data as hex bytes" }, append_newline = { type = "boolean", description = "Append CRLF when hex_mode is false (default true)" } }, required = ["data"] }
+
+[[host.tools]]
+name = "serial_set_control_lines"
+description = "Toggle serial DTR/RTS lines (e.g. to reset MCU or enter bootloader)."
+parameters = { type = "object", properties = { dtr = { type = "boolean" }, rts = { type = "boolean" } } }

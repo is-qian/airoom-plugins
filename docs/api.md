@@ -15,6 +15,40 @@ api = 1
 
 Use a unique ID matching `[a-z][a-z0-9-]{0,47}`. Reserved names are project, changes, extensions, constructor, prototype, sdk and hello. Export Panel from `frontend/src/index.tsx`. The packer writes `panelApi: 2` and `api: 1` to the manifest and catalog. The host rejects manifests with a missing or unsupported panel version. Optional `platforms` defaults to Linux x86_64 and Apple Silicon. See the [hardware manifest](../extensions/hardware/plugin.toml) for extra tools, binaries, static files, skills and tool descriptors. Declarations grant no extra host privileges.
 
+## Host capabilities
+
+The packager includes the optional `[host]` table from `plugin.toml` in the signed manifest. Update the workspace service and client before using custom methods. This meter example reserves a device for one workspace.
+
+```toml
+[host]
+scope = "workspace"
+events = ["reading"]
+release = "cancel"
+
+[host.methods]
+open = ["device"]
+status = []
+close = []
+
+[host.exclusive]
+acquire = "open"
+key = "device"
+release = "close"
+```
+
+- Call `session.request('open', 'meter-a')`. The host maps positional arguments to the declared fields and injects the workspace. The process receives `open` with `{"device":"meter-a","workspace":"…"}`. The host checks method names and argument counts. Validate values in the plugin.
+- When `AIROOM_WORKSPACE_EVENTS=1`, use `airoom_plugin_sdk::workspace_event(workspace, "reading", data)` for a declared event. Subscribe with `session.subscribe('reading', handler)`. The host forwards events for bound workspaces. Panels match the plugin, installation generation and workspace. Each line must fit in 8 MiB.
+- Optional `host.exclusive` allows one resource per workspace and one owner per resource within a plugin process. Reservations change only after successful calls. On workspace removal, the host sends `cancel` with `{workspace}` to the bound running process. Reservations end when the process exits. Use device or plugin locks for cross-process exclusion.
+- Global plugins can set `query = true` for `session.request('query', params)`. Set `localOnly = true` to restrict calls to the local desktop. Set `timeoutSeconds` from 1 to 20 seconds. Official packages can request up to 600 seconds.
+
+### Protected capabilities
+
+Official packages can request `scope = "worktree"` to receive host-selected `cwd` and `room` in named methods. With `project = true`, a panel's `project` request maps to process method `query` with `{root, room, request}`. Use `fileTypes` for native `pick` extensions. Supply a tool descriptor named `<id>_query` for `agentQuery` and a signed helper asset for `mcp`.
+
+Worktree plugins can declare `name`, `description` and object schema `parameters` under `[[host.tools]]`. Name tools `plugin_<id>_<operation>` and avoid the reserved `_query` suffix. In ordinary OpenAI-compatible chat, the host checks agent filesystem access and requests approval before calling `agent-tool` with `{workspace, owner, cwd, name, arguments}`. BMAD excludes these generic tools. Serial retains its existing tool names and permission.
+
+A `project-review` workflow in `bmad.json` also requires `project`, `agentQuery` and the corresponding tool. Scoped agents can use `inspect` and `review`. The hardware adapter separately checks KiCad previews and publishing.
+
 ## Process protocol
 
 The host starts the program in its installation directory. Read and write UTF-8 JSON-RPC 2.0 on stdin and stdout. Send one object per line and flush after each message. Reserve stdout for the protocol. The host may discard stderr. Installation and activation launch temporary instances for the handshake. Avoid device access, project writes, and persistent child processes on startup. Release resources and exit promptly on EOF.
@@ -23,7 +57,7 @@ The host starts the program in its installation directory. Read and write UTF-8 
 | --- | --- | --- | --- |
 | `hello` | `null` | Object with exactly matching `api` and `id` values | All plugins, handled by the SDK |
 | `query` | JSON object from the panel | Any serializable JSON value | Generic plugins |
-| `query`, `agent` | `root` and `request`, plus `room` for user requests | Query or proposal result | Hardware, with host worktree selection and authorization |
+| `query`, `agent` | `root` and `request`, plus `room` for user requests | Query or proposal result | Project services with host worktree selection and authorization |
 | `status`, `start`, `write`, `resize`, `close` | Applicable subset of `workspace`, `cwd`, `cols`, `rows`, `data` | Status or empty result | Terminal |
 | `list`, `open`, `close`, `monitor`, `stop`, `status`, `cancel`, `write`, `logs`, `lines` | See [method dispatch](../extensions/serial/backend/src/main.rs) | Device list, session status, logs, or empty result | Serial |
 
@@ -37,9 +71,9 @@ Example requests, results, and an error response
 {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Invalid input"}}
 ```
 
-Each host serializes calls per plugin. Timeouts are 5 seconds for handshakes, 20 seconds for ordinary calls, and 600 seconds for hardware calls. A response line can contain up to 128 MiB. Generic panel request bodies are limited to 64 KiB. A timeout, process exit, or mismatched response ID ends the instance. The next request may start a new one. The host never replays requests automatically. Implement recovery and idempotency checks for writes.
+Each host serializes calls per plugin. Timeouts are 5 seconds for handshakes, 20 seconds for ordinary calls, and 600 seconds for hardware calls. A response line can contain up to 128 MiB. Global query arguments are limited to 64 KiB. A timeout, process exit, or mismatched response ID ends the instance. The next request may start a new one. The host never replays requests automatically. Implement recovery and idempotency checks for writes.
 
-Only serial and terminal support `event` notifications. Use the names and fields in the [SDK types](../sdk/rust/src/models.rs). Other events close the connection. Generic plugins receive no worktree, room, tool grants, or credentials as parameters. A separate process still runs with the host account's OS permissions.
+Use `workspace_event` or `panel_event` for new plugins. Legacy `event` notifications support the serial and terminal [SDK types](../sdk/rust/src/models.rs). A separate process still runs with the host account's OS permissions.
 
 ## React panels
 
