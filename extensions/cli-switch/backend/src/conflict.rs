@@ -1,5 +1,93 @@
 use crate::model::{CliKind, ConflictItem, RuntimeContext};
+use serde_json::Value;
+use std::fs;
 use std::path::Path;
+
+const CLAUDE_CONFLICT_ENV_KEYS: &[&str] = &[
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CONFIG_DIR",
+];
+
+fn claude_local_settings_has_conflict(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        // Conservatively warn if the file exists but cannot be inspected.
+        return true;
+    };
+    if raw.trim().is_empty() {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        // Conservatively warn if malformed JSON exists.
+        return true;
+    };
+    let Some(obj) = val.as_object() else {
+        return true;
+    };
+
+    if obj
+        .get("model")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return true;
+    }
+
+    if let Some(env_obj) = obj.get("env").and_then(|v| v.as_object()) {
+        for (k, v) in env_obj {
+            let is_conflict_key =
+                CLAUDE_CONFLICT_ENV_KEYS.contains(&k.as_str()) || k.starts_with("ANTHROPIC_");
+            if is_conflict_key
+                && v.as_str()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(!v.is_null())
+            {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+fn codex_env_file_has_conflict(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        // Conservatively warn if the file exists but cannot be inspected.
+        return true;
+    };
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let body = if let Some(rest) = line.strip_prefix("export") {
+            if rest.chars().next().is_some_and(char::is_whitespace) {
+                rest.trim_start()
+            } else {
+                line
+            }
+        } else {
+            line
+        };
+        let Some((name, _val)) = body.split_once('=') else {
+            continue;
+        };
+        let key = name.trim();
+        if key.starts_with("OPENAI_") || key == "CODEX_HOME" {
+            return true;
+        }
+    }
+    false
+}
 
 fn env_present(ctx: &RuntimeContext, name: &str) -> bool {
     ctx.env_vars
@@ -118,29 +206,29 @@ fn detect_claude_conflicts(ctx: &RuntimeContext, out: &mut Vec<ConflictItem>) {
     }
 
     let user_local = ctx.claude_dir().join("settings.local.json");
-    if user_local.exists() {
+    if user_local.exists() && claude_local_settings_has_conflict(&user_local) {
         out.push(file_conflict(
             CliKind::Claude,
             "claude:file:user_settings_local",
             &user_local,
             "local_settings_override",
-            "User-level ~/.claude/settings.local.json can override switched settings.json values.",
-            "存在 ~/.claude/settings.local.json，其中字段优先级高于 settings.json，可能导致切换未完全生效。",
+            "User-level ~/.claude/settings.local.json contains env or model entries that override settings.json.",
+            "~/.claude/settings.local.json 中包含覆盖 env 或 model 的配置项，可能导致切换未完全生效。",
             "Review or remove conflicting env/model entries in ~/.claude/settings.local.json.",
-            "请检查 ~/.claude/settings.local.json 中是否存在覆盖 env 或 model 的配置项。",
+            "请检查或移除 ~/.claude/settings.local.json 中覆盖供应商或模型的配置项。",
         ));
     }
 
     if let Some(ws) = &ctx.workspace_dir {
         let ws_local = ws.join(".claude/settings.local.json");
-        if ws_local.exists() && ws_local != user_local {
+        if ws_local.exists() && ws_local != user_local && claude_local_settings_has_conflict(&ws_local) {
             out.push(file_conflict(
                 CliKind::Claude,
                 "claude:file:workspace_settings_local",
                 &ws_local,
                 "workspace_settings_local_override",
-                "Project .claude/settings.local.json overrides user-level Claude settings.",
-                "当前工作区存在 .claude/settings.local.json，会覆盖用户级 Claude 配置。",
+                "Project .claude/settings.local.json contains env or model entries that override user-level Claude settings.",
+                "当前工作区 .claude/settings.local.json 中包含覆盖 env 或 model 的配置项，会覆盖用户级 Claude 配置。",
                 "Check .claude/settings.local.json in the workspace for conflicting env or model keys.",
                 "请检查项目内 .claude/settings.local.json 是否覆盖了供应商或模型配置。",
             ));
@@ -213,16 +301,16 @@ fn detect_codex_conflicts(ctx: &RuntimeContext, out: &mut Vec<ConflictItem>) {
     }
 
     let codex_env_file = ctx.codex_dir().join("env");
-    if codex_env_file.exists() {
+    if codex_env_file.exists() && codex_env_file_has_conflict(&codex_env_file) {
         out.push(file_conflict(
             CliKind::Codex,
             "codex:file:env",
             &codex_env_file,
             "codex_env_file_override",
-            "~/.codex/env exists and may inject conflicting OPENAI_* variables.",
-            "存在 ~/.codex/env 文件，可能注入冲突的 OPENAI_* 环境变量。",
-            "Inspect ~/.codex/env and remove conflicting OPENAI_API_KEY or OPENAI_BASE_URL entries.",
-            "请检查 ~/.codex/env 是否包含会覆盖配置的 OPENAI_* 变量。",
+            "~/.codex/env defines active OPENAI_* or CODEX_HOME variables that may override switched config.",
+            "~/.codex/env 中存在生效的 OPENAI_* 或 CODEX_HOME 变量定义，可能覆盖切换后的配置。",
+            "Inspect ~/.codex/env and remove or comment out conflicting OPENAI_API_KEY / OPENAI_BASE_URL / CODEX_HOME entries.",
+            "请检查 ~/.codex/env 并移除或注释会覆盖配置的 OPENAI_* / CODEX_HOME 变量。",
         ));
     }
 }

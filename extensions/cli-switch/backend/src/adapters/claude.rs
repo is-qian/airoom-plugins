@@ -72,6 +72,42 @@ pub fn validate_live(ctx: &RuntimeContext) -> Result<(), AppError> {
     Ok(())
 }
 
+fn has_non_empty_oauth_token(map: &Map<String, Value>) -> bool {
+    [
+        "accessToken",
+        "refreshToken",
+        "access_token",
+        "refresh_token",
+        "idToken",
+        "id_token",
+        "oauthToken",
+        "oauth_token",
+    ]
+    .iter()
+    .any(|k| {
+        map.get(*k)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty())
+    })
+}
+
+fn has_effective_claude_oauth(obj: &Map<String, Value>) -> bool {
+    if obj.is_empty() {
+        return false;
+    }
+    if let Some(inner_val) = obj.get("claudeAiOauth") {
+        if has_non_empty_oauth_token(obj) {
+            return true;
+        }
+        return match inner_val {
+            Value::Object(inner) => has_non_empty_oauth_token(inner),
+            Value::Null => false,
+            _ => true,
+        };
+    }
+    true
+}
+
 pub fn read_live_oauth(ctx: &RuntimeContext) -> Result<Option<LiveOAuthState>, AppError> {
     let creds_path = ctx.claude_dir().join(".credentials.json");
     if !creds_path.exists() {
@@ -88,11 +124,14 @@ pub fn read_live_oauth(ctx: &RuntimeContext) -> Result<Option<LiveOAuthState>, A
     }
     let val: Value = serde_json::from_str(&raw)
         .map_err(|e| AppError::corrupted(&creds_path, format_json_parse_error(&e)))?;
-    if !val.is_object() {
+    let Some(obj) = val.as_object() else {
         return Err(AppError::corrupted(
             &creds_path,
             "root JSON value must be an object",
         ));
+    };
+    if !has_effective_claude_oauth(obj) {
+        return Ok(None);
     }
     let (account_id, account_label) = extract_oauth_identity(&raw);
     let fp = fingerprint(&raw);

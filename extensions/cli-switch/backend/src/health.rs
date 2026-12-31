@@ -4,6 +4,8 @@ use crate::model::{
 };
 use crate::security::{format_json_parse_error, redact_sensitive};
 use serde_json::Value;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 use tokio::task::JoinSet;
@@ -23,12 +25,81 @@ struct CmdOutput {
     stderr: String,
 }
 
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
+        dirs.push(dir);
+    }
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn build_augmented_path_dirs(ctx: &RuntimeContext) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    push_unique_dir(&mut dirs, ctx.home_dir.join(".local/bin"));
+    push_unique_dir(&mut dirs, ctx.home_dir.join(".gemini/antigravity-cli/bin"));
+    push_unique_dir(&mut dirs, ctx.home_dir.join(".npm-global/bin"));
+    push_unique_dir(&mut dirs, ctx.home_dir.join(".bun/bin"));
+    #[cfg(target_os = "macos")]
+    {
+        push_unique_dir(&mut dirs, PathBuf::from("/opt/homebrew/bin"));
+        push_unique_dir(&mut dirs, PathBuf::from("/opt/homebrew/sbin"));
+        push_unique_dir(&mut dirs, PathBuf::from("/usr/local/bin"));
+    }
+    let existing_path = ctx
+        .env_vars
+        .get("PATH")
+        .map(OsString::from)
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    for dir in std::env::split_paths(&existing_path) {
+        push_unique_dir(&mut dirs, dir);
+    }
+    dirs
+}
+
+fn resolve_agy_executable(ctx: &RuntimeContext) -> (OsString, Option<OsString>) {
+    let search_dirs = build_augmented_path_dirs(ctx);
+    let augmented_path = std::env::join_paths(&search_dirs).ok();
+
+    let raw_bin = Path::new(&ctx.agy_bin);
+    // Preserve explicit paths (e.g. CLI_SWITCH_AGY_BIN=/custom/path/agy or mock scripts in tests).
+    if raw_bin.components().count() > 1 {
+        return (OsString::from(&ctx.agy_bin), augmented_path);
+    }
+
+    for dir in &search_dirs {
+        let candidate = dir.join(raw_bin);
+        if is_executable_file(&candidate) {
+            return (candidate.into_os_string(), augmented_path);
+        }
+    }
+
+    (OsString::from(&ctx.agy_bin), augmented_path)
+}
+
 async fn run_agy_command(
     ctx: &RuntimeContext,
     args: &[&str],
     timeout_dur: Duration,
 ) -> Result<CmdOutput, AppError> {
-    let mut cmd = Command::new(&ctx.agy_bin);
+    let (resolved_bin, augmented_path) = resolve_agy_executable(ctx);
+    let mut cmd = Command::new(&resolved_bin);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -37,10 +108,18 @@ async fn run_agy_command(
 
     // Ensure isolated HOME when running tests via CLI_SWITCH_HOME.
     cmd.env("HOME", &ctx.home_dir);
+    if let Some(path_env) = augmented_path {
+        cmd.env("PATH", path_env);
+    }
 
     let child = cmd.spawn().map_err(|e| {
+        let code = if e.kind() == std::io::ErrorKind::NotFound {
+            "agy_not_found"
+        } else {
+            "agy_command_error"
+        };
         AppError::new(
-            "agy_command_error",
+            code,
             format!("Failed to run '{} {}': {e}", ctx.agy_bin, args.join(" ")),
         )
     })?;
@@ -112,7 +191,7 @@ fn parse_agy_server_status(out: &CmdOutput, known_secrets: &[String]) -> AgyServ
 
             if matches!(
                 status_lower.as_deref(),
-                Some("not_running" | "stopped" | "down")
+                Some("not_running" | "stopped" | "down" | "inactive")
             ) {
                 return AgyServerStatus {
                     state: "not_running".to_string(),
@@ -216,6 +295,9 @@ fn parse_agy_server_status(out: &CmdOutput, known_secrets: &[String]) -> AgyServ
         || lower.contains("server is stopped")
         || lower.contains("status: stopped")
         || lower.contains("state: stopped")
+        || lower.contains("status: inactive")
+        || lower.contains("state: inactive")
+        || lower.trim() == "inactive"
         || lower.contains("not started")
     {
         return AgyServerStatus {
@@ -553,7 +635,7 @@ pub async fn check_agy_health(
     let server_status = check_agy_server_status(ctx, known_secrets).await;
 
     let login_res = run_agy_command(ctx, &["login", "--status"], AGY_CMD_TIMEOUT).await;
-    let (logged_in, account_label, login_note) = match login_res {
+    let (logged_in, account_label, guidance_en, guidance_zh) = match login_res {
         Ok(out) => {
             let combined = format!("{}\n{}", out.stdout.trim(), out.stderr.trim())
                 .trim()
@@ -566,33 +648,52 @@ pub async fn check_agy_health(
                 || lower.contains("logged out")
                 || lower.contains("unauthenticated");
             if is_logged_out {
-                (false, None, Some(safe))
+                let en = if !safe.is_empty() {
+                    format!("Not signed in ({safe}). Run 'agy login' in your terminal to sign in.")
+                } else {
+                    "Not signed in. Run 'agy login' in your terminal to sign in.".to_string()
+                };
+                let zh = "当前未登录 agy，请在终端中运行 `agy login` 完成登录后再捕获或切换档案。"
+                    .to_string();
+                (false, None, Some(en), Some(zh))
             } else {
                 let email = extract_email_or_account(&safe);
-                (true, email, None)
+                (true, email, None, None)
             }
         }
-        Err(err) => (
-            false,
-            None,
-            Some(redact_sensitive(&err.message, known_secrets)),
-        ),
+        Err(err) => {
+            let safe_err = redact_sensitive(&err.message, known_secrets);
+            let (en, zh) = if err.code == "agy_not_found" {
+                (
+                    format!(
+                        "Could not find '{}' executable in PATH or user bin directories (~/.local/bin, ~/.gemini/antigravity-cli/bin). Install agy or set CLI_SWITCH_AGY_BIN.",
+                        ctx.agy_bin
+                    ),
+                    format!(
+                        "未在 PATH 或常见用户目录（~/.local/bin、~/.gemini/antigravity-cli/bin）中找到 `{}` 可执行文件，无法检测 agy 登录状态。请确认已安装 agy 或设置 CLI_SWITCH_AGY_BIN。",
+                        ctx.agy_bin
+                    ),
+                )
+            } else {
+                (
+                    format!(
+                        "Failed to check agy login status ({safe_err}). Verify 'agy login --status' in your terminal."
+                    ),
+                    format!(
+                        "执行 agy 登录状态检查失败（{safe_err}），请在终端运行 `agy login --status` 排查。"
+                    ),
+                )
+            };
+            (false, None, Some(en), Some(zh))
+        }
     };
 
     if !logged_in {
         return AgyHealthResponse {
             logged_in: false,
             account_label: None,
-            login_guidance_en: Some(match login_note {
-                Some(ref note) if !note.is_empty() => {
-                    format!("Not signed in ({note}). Run 'agy login' in your terminal to sign in.")
-                }
-                _ => "Not signed in. Run 'agy login' in your terminal to sign in.".to_string(),
-            }),
-            login_guidance_zh: Some(
-                "当前未登录 agy，请在终端中运行 `agy login` 完成登录后再捕获或切换档案。"
-                    .to_string(),
-            ),
+            login_guidance_en: guidance_en,
+            login_guidance_zh: guidance_zh,
             server_status,
             usage_summary: None,
             usage_items: Vec::new(),
@@ -698,110 +799,203 @@ fn is_sensitive_usage_key(key: &str) -> bool {
         || lower.contains("authorization")
 }
 
+fn format_agy_bucket_window(bucket: &serde_json::Map<String, Value>) -> Option<String> {
+    if let Some(window) = bucket.get("window").and_then(|v| v.as_str()).map(str::trim) {
+        if !window.is_empty() {
+            return Some(match window {
+                "weekly" => "Weekly".to_string(),
+                "5h" => "5h".to_string(),
+                other => other.to_string(),
+            });
+        }
+    }
+    bucket
+        .get("name")
+        .or_else(|| bucket.get("label"))
+        .or_else(|| bucket.get("id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn summarize_usage_json(val: &Value, known_secrets: &[String]) -> (String, Vec<AgyUsageItem>) {
     let mut items = Vec::new();
     let mut headline_parts = Vec::new();
 
-    if let Some(obj) = val.as_object() {
-        for meta_key in ["plan", "tier", "subscription", "account", "email"] {
-            if let Some(s) = obj.get(meta_key).and_then(|v| v.as_str()) {
-                let safe = redact_sensitive(s, known_secrets);
-                headline_parts.push(format!("{meta_key}: {safe}"));
+    // 1. Native `agy usage --json` format: `command.data.groups[].buckets[]` (or `data.groups[]` / `groups[]`).
+    let groups_opt = val
+        .get("command")
+        .and_then(|c| c.get("data"))
+        .and_then(|d| d.get("groups"))
+        .and_then(|g| g.as_array())
+        .or_else(|| {
+            val.get("data")
+                .and_then(|d| d.get("groups"))
+                .and_then(|g| g.as_array())
+        })
+        .or_else(|| val.get("groups").and_then(|g| g.as_array()));
+
+    if let Some(groups) = groups_opt {
+        for group in groups {
+            let Some(gobj) = group.as_object() else {
+                continue;
+            };
+            let group_name = gobj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Antigravity");
+            let Some(buckets) = gobj.get("buckets").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for bucket in buckets {
+                let Some(bobj) = bucket.as_object() else {
+                    continue;
+                };
+                let rem_pct = bobj
+                    .get("remaining_fraction")
+                    .or_else(|| bobj.get("remainingFraction"))
+                    .and_then(|v| v.as_f64())
+                    .filter(|f| (0.0..=1.0).contains(f))
+                    .map(|f| (f * 100.0).clamp(0.0, 100.0))
+                    .or_else(|| {
+                        bobj.get("remaining_percent")
+                            .or_else(|| bobj.get("remainingPercent"))
+                            .and_then(|v| v.as_f64())
+                            .map(|p| p.clamp(0.0, 100.0))
+                    });
+                let Some(rem_pct) = rem_pct else {
+                    continue;
+                };
+                let percent_used = Some((100.0 - rem_pct).clamp(0.0, 100.0));
+                let reset_at = bobj
+                    .get("reset_time")
+                    .or_else(|| bobj.get("reset_at"))
+                    .or_else(|| bobj.get("resetAt"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| redact_sensitive(s, known_secrets));
+                let label = match format_agy_bucket_window(bobj) {
+                    Some(win) => format!("{group_name} · {win}"),
+                    None => group_name.to_string(),
+                };
                 items.push(AgyUsageItem {
-                    label: meta_key.to_string(),
-                    value: safe,
-                    percent_used: None,
-                    reset_at: None,
+                    label: redact_sensitive(&label, known_secrets),
+                    value: format!("{rem_pct:.0}% remaining"),
+                    percent_used,
+                    reset_at,
                 });
             }
         }
+    }
 
-        // Common array fields: quotas / models / buckets / items / limits
-        for arr_key in ["quotas", "models", "buckets", "limits", "usage", "items"] {
-            if let Some(arr) = obj.get(arr_key).and_then(|v| v.as_array()) {
-                for entry in arr {
-                    if let Some(eobj) = entry.as_object() {
-                        let label = eobj
-                            .get("model")
-                            .or_else(|| eobj.get("name"))
-                            .or_else(|| eobj.get("label"))
-                            .or_else(|| eobj.get("id"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(arr_key);
+    if items.is_empty() {
+        if let Some(obj) = val.as_object() {
+            for meta_key in ["plan", "tier", "subscription", "account", "email"] {
+                if let Some(s) = obj.get(meta_key).and_then(|v| v.as_str()) {
+                    let safe = redact_sensitive(s, known_secrets);
+                    headline_parts.push(format!("{meta_key}: {safe}"));
+                    items.push(AgyUsageItem {
+                        label: meta_key.to_string(),
+                        value: safe,
+                        percent_used: None,
+                        reset_at: None,
+                    });
+                }
+            }
 
-                        let percent_used = eobj
-                            .get("percent_used")
-                            .or_else(|| eobj.get("used_percent"))
-                            .and_then(|v| v.as_f64())
-                            .or_else(|| {
-                                eobj.get("remaining_percent")
-                                    .or_else(|| eobj.get("remainingPercent"))
-                                    .and_then(|v| v.as_f64())
-                                    .map(|rem| (100.0 - rem).clamp(0.0, 100.0))
-                            })
-                            .or_else(|| {
-                                eobj.get("remaining_fraction")
-                                    .or_else(|| eobj.get("remainingFraction"))
-                                    .and_then(|v| v.as_f64())
-                                    .map(|f| ((1.0 - f) * 100.0).clamp(0.0, 100.0))
-                            });
+            // Common array fields: quotas / models / buckets / items / limits
+            for arr_key in ["quotas", "models", "buckets", "limits", "usage", "items"] {
+                if let Some(arr) = obj.get(arr_key).and_then(|v| v.as_array()) {
+                    for entry in arr {
+                        if let Some(eobj) = entry.as_object() {
+                            let label = eobj
+                                .get("model")
+                                .or_else(|| eobj.get("name"))
+                                .or_else(|| eobj.get("label"))
+                                .or_else(|| eobj.get("id"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(arr_key);
 
-                        let reset_at = eobj
-                            .get("reset_at")
-                            .or_else(|| eobj.get("resetAt"))
-                            .or_else(|| eobj.get("reset_time"))
-                            .and_then(|v| v.as_str())
-                            .map(|s| redact_sensitive(s, known_secrets));
+                            let percent_used = eobj
+                                .get("percent_used")
+                                .or_else(|| eobj.get("used_percent"))
+                                .and_then(|v| v.as_f64())
+                                .or_else(|| {
+                                    eobj.get("remaining_percent")
+                                        .or_else(|| eobj.get("remainingPercent"))
+                                        .and_then(|v| v.as_f64())
+                                        .map(|rem| (100.0 - rem).clamp(0.0, 100.0))
+                                })
+                                .or_else(|| {
+                                    eobj.get("remaining_fraction")
+                                        .or_else(|| eobj.get("remainingFraction"))
+                                        .and_then(|v| v.as_f64())
+                                        .map(|f| ((1.0 - f) * 100.0).clamp(0.0, 100.0))
+                                });
 
-                        let value = if let Some(used) = eobj.get("used") {
-                            if let Some(limit) = eobj.get("limit") {
-                                format!("{used} / {limit}")
+                            let reset_at = eobj
+                                .get("reset_at")
+                                .or_else(|| eobj.get("resetAt"))
+                                .or_else(|| eobj.get("reset_time"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| redact_sensitive(s, known_secrets));
+
+                            let value = if let Some(used) = eobj.get("used") {
+                                if let Some(limit) = eobj.get("limit") {
+                                    format!("{used} / {limit}")
+                                } else {
+                                    used.to_string()
+                                }
+                            } else if let Some(rem) = eobj
+                                .get("remaining_percent")
+                                .or_else(|| eobj.get("remainingPercent"))
+                                .and_then(|v| v.as_f64())
+                            {
+                                format!("{rem:.0}% remaining")
+                            } else if let Some(pct) = percent_used {
+                                format!("{pct:.0}% used")
+                            } else if let Some(status) =
+                                eobj.get("status").and_then(|v| v.as_str())
+                            {
+                                redact_sensitive(status, known_secrets)
                             } else {
-                                used.to_string()
-                            }
-                        } else if let Some(rem) = eobj
-                            .get("remaining_percent")
-                            .or_else(|| eobj.get("remainingPercent"))
-                            .and_then(|v| v.as_f64())
-                        {
-                            format!("{rem:.0}% remaining")
-                        } else if let Some(pct) = percent_used {
-                            format!("{pct:.0}% used")
-                        } else if let Some(status) = eobj.get("status").and_then(|v| v.as_str()) {
-                            redact_sensitive(status, known_secrets)
-                        } else {
-                            "available".to_string()
-                        };
+                                "available".to_string()
+                            };
 
-                        items.push(AgyUsageItem {
-                            label: redact_sensitive(label, known_secrets),
-                            value: redact_sensitive(&value, known_secrets),
-                            percent_used,
-                            reset_at,
-                        });
+                            items.push(AgyUsageItem {
+                                label: redact_sensitive(label, known_secrets),
+                                value: redact_sensitive(&value, known_secrets),
+                                percent_used,
+                                reset_at,
+                            });
+                        }
                     }
                 }
             }
-        }
 
-        // If no structured array was matched, include safe top-level primitive fields.
-        if items.is_empty() {
-            for (k, v) in obj {
-                if is_sensitive_usage_key(k) {
-                    continue;
+            // If no structured array was matched, include safe top-level primitive fields.
+            if items.is_empty() {
+                for (k, v) in obj {
+                    if is_sensitive_usage_key(k) {
+                        continue;
+                    }
+                    let val_str = match v {
+                        Value::String(s) => redact_sensitive(s, known_secrets),
+                        Value::Number(n) => n.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => continue,
+                    };
+                    items.push(AgyUsageItem {
+                        label: k.clone(),
+                        value: val_str,
+                        percent_used: None,
+                        reset_at: None,
+                    });
                 }
-                let val_str = match v {
-                    Value::String(s) => redact_sensitive(s, known_secrets),
-                    Value::Number(n) => n.to_string(),
-                    Value::Bool(b) => b.to_string(),
-                    _ => continue,
-                };
-                items.push(AgyUsageItem {
-                    label: k.clone(),
-                    value: val_str,
-                    percent_used: None,
-                    reset_at: None,
-                });
             }
         }
     }

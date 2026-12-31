@@ -2069,3 +2069,172 @@ async fn regression_d04_probe_strictly_respects_4s_per_endpoint_timeout_ceiling(
 
     server.abort();
 }
+
+#[tokio::test]
+async fn regression_d05_agy_path_resolution_inactive_status_and_native_usage_groups() {
+    let h = TestHarness::new("reg-d05-agy-compat");
+
+    // 1. Place mock `agy` inside $HOME/.local/bin/agy while PATH excludes $HOME/.local/bin.
+    let local_bin_dir = h.home.join(".local/bin");
+    fs::create_dir_all(&local_bin_dir).unwrap();
+    let agy_path = local_bin_dir.join("agy");
+    fs::write(
+        &agy_path,
+        r#"#!/usr/bin/env sh
+if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+  echo "Signed in as dev@example.test (Google OAuth)."
+  exit 0
+fi
+if [ "$1" = "server" ] && [ "$2" = "status" ]; then
+  echo "Status: inactive"
+  exit 0
+fi
+if [ "$1" = "usage" ] && [ "$2" = "--json" ]; then
+  cat <<'EOF'
+{"conversation_id":"","status":"SUCCESS","duration_seconds":0,"num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.97,"reset_time":"2027-01-07T02:25:37Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.93,"reset_time":"2026-12-31T07:25:37Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"2027-01-04T08:12:33Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}
+EOF
+  exit 0
+fi
+exit 1
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&agy_path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // Minimal system PATH that intentionally omits ~/.local/bin.
+    let mut env_vars = BTreeMap::new();
+    env_vars.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
+    let ctx = h.ctx_with(env_vars, "agy".to_string(), None);
+
+    let health = dispatch_query(&ctx, json!({"action": "agy_health"}))
+        .await
+        .unwrap();
+    assert_eq!(health["logged_in"], true);
+    assert_eq!(health["account_label"], "dev@example.test");
+    assert_eq!(health["server_status"]["state"], "not_running");
+
+    let items = health["usage_items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0]["label"], "Gemini Models · Weekly");
+    assert_eq!(items[0]["value"], "97% remaining");
+    assert_eq!(items[1]["label"], "Gemini Models · 5h");
+    assert_eq!(items[1]["value"], "93% remaining");
+    assert_eq!(items[2]["label"], "Claude and GPT models · Weekly");
+    assert_eq!(items[2]["value"], "100% remaining");
+    assert_eq!(items[3]["label"], "Claude and GPT models · 5h");
+    assert_eq!(items[3]["value"], "100% remaining");
+
+    // Switching agy with `Status: inactive` should succeed directly without restarting.
+    let token_a = r#"{"email":"a@example.test","sub":"sub-a","refresh_token":"1//a"}"#;
+    let token_b = r#"{"email":"b@example.test","sub":"sub-b","refresh_token":"1//b"}"#;
+    let token_path = h.write_file(".gemini/antigravity-cli/antigravity-oauth-token", token_a);
+    let _pa = dispatch_query(
+        &ctx,
+        json!({"action": "capture_live", "cli": "agy", "name": "A", "bind_active": true}),
+    )
+    .await
+    .unwrap();
+    fs::write(&token_path, token_b).unwrap();
+    let pb = dispatch_query(&ctx, json!({"action": "capture_live", "cli": "agy", "name": "B"}))
+        .await
+        .unwrap();
+    fs::write(&token_path, token_a).unwrap();
+
+    let applied = dispatch_query(
+        &ctx,
+        json!({"action": "apply_profile", "id": pb["profile"]["id"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(applied["agy_server_action"], "not_running_direct_switch");
+    assert_eq!(fs::read_to_string(&token_path).unwrap(), token_b);
+
+    // 2. When `agy` executable cannot be found anywhere, guidance must distinguish not-found from logged-out.
+    let h_missing = TestHarness::new("reg-d05-agy-missing");
+    let mut empty_path_env = BTreeMap::new();
+    empty_path_env.insert("PATH".to_string(), "/nonexistent-dir-for-cli-switch-test".to_string());
+    let ctx_missing = h_missing.ctx_with(empty_path_env, "agy".to_string(), None);
+    let health_missing = dispatch_query(&ctx_missing, json!({"action": "agy_health"}))
+        .await
+        .unwrap();
+    assert_eq!(health_missing["logged_in"], false);
+    assert!(
+        health_missing["login_guidance_zh"]
+            .as_str()
+            .unwrap()
+            .contains("未在 PATH"),
+        "Expected missing binary guidance in Chinese, got: {:?}",
+        health_missing["login_guidance_zh"]
+    );
+    assert!(
+        health_missing["login_guidance_en"]
+            .as_str()
+            .unwrap()
+            .contains("Could not find 'agy'"),
+        "Expected missing binary guidance in English, got: {:?}",
+        health_missing["login_guidance_en"]
+    );
+}
+
+#[tokio::test]
+async fn regression_d06_precise_conflict_filtering_and_empty_claude_credentials() {
+    let h = TestHarness::new("reg-d06-false-positives");
+
+    // 1. Commented-only ~/.codex/env and non-conflicting ~/.claude/settings.local.json must NOT trigger conflicts.
+    h.write_file(
+        ".codex/env",
+        "# export OPENAI_API_KEY=sk-old-commented\n# export OPENAI_BASE_URL=https://old.test\nOTHER_VAR=1\n",
+    );
+    h.write_file(
+        ".claude/settings.local.json",
+        r#"{"permissions":{"allow":["Bash(ls:*)"]},"outputStyle":"concise"}"#,
+    );
+
+    // 2. Logged-out empty shell ~/.claude/.credentials.json must NOT report unmanaged_credentials.
+    h.write_file(
+        ".claude/settings.json",
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://relay.example.test","ANTHROPIC_AUTH_TOKEN":"sk-ant-live-123456"}}"#,
+    );
+    h.write_file(
+        ".claude/.credentials.json",
+        r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}"#,
+    );
+
+    let ctx = h.ctx();
+    let status = dispatch_query(&ctx, json!({"action": "status"}))
+        .await
+        .unwrap();
+    let conflicts = status["conflicts"].as_array().unwrap();
+    assert!(
+        conflicts.is_empty(),
+        "Expected zero conflicts for commented .codex/env and permissions-only settings.local.json, got: {conflicts:?}"
+    );
+    assert_eq!(status["live_summary"]["claude"]["unmanaged_credentials"], false);
+    assert_eq!(status["live_summary"]["claude"]["detected_mode"], "api_relay");
+
+    // 3. Adding an active OPENAI_BASE_URL in ~/.codex/env and ANTHROPIC_BASE_URL in settings.local.json MUST trigger conflicts.
+    h.write_file(
+        ".codex/env",
+        "# commented\nexport OPENAI_BASE_URL=https://override.example.test\n",
+    );
+    h.write_file(
+        ".claude/settings.local.json",
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://override.example.test"},"permissions":{"allow":[]}}"#,
+    );
+
+    let status2 = dispatch_query(&ctx, json!({"action": "status"}))
+        .await
+        .unwrap();
+    let sources: Vec<&str> = status2["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["source"].as_str().unwrap())
+        .collect();
+    assert!(sources.iter().any(|s| s.ends_with(".codex/env")));
+    assert!(sources.iter().any(|s| s.ends_with("settings.local.json")));
+}
