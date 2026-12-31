@@ -1,5 +1,62 @@
 {
   "schema": 1,
+  "stages": {
+    "design": {
+      "title": "Hardware architecture", "titleZh": "硬件方案设计",
+      "flows": ["feature"], "skills": ["hardware-architecture", "component-selection"],
+      "description": "需求分析后、方案设计前，给出供电预算、器件选型、接口约束、风险及待确认参数。"
+    },
+    "components": {
+      "title": "Component selection and datasheet checks", "titleZh": "器件选型与手册核对",
+      "flows": ["feature", "fix"], "skills": ["component-selection", "datasheet-review"],
+      "description": "关键器件选型或替代时，在原理图定稿前交付候选料号、推荐工作条件、封装引脚对照、手册依据及替换风险。"
+    },
+    "mechanical": {
+      "title": "Mechanical and enclosure design", "titleZh": "机械结构设计",
+      "flows": ["feature", "fix"], "skills": ["mechanical-design"],
+      "description": "涉及零件、外壳或整机结构时交付尺寸基准、材料、公差、安装孔、开窗和紧固方案。结构约束影响 PCB 时先交给布局人员，已有板卡按确认版本设计，装配干涉另行复核。"
+    },
+    "pcba": {
+      "title": "PCBA development", "titleZh": "PCBA 开发",
+      "flows": ["feature", "fix"], "skills": ["kicad-schematic", "component-selection"],
+      "description": "在开发实现前交付原理图连接、器件与封装、BOM、网络变更及 ERC 核对清单，供布局布线和工程实现使用。"
+    },
+    "simulation": {
+      "title": "Circuit simulation", "titleZh": "电路仿真",
+      "flows": ["feature", "fix", "review"], "skills": ["power-integrity", "hardware-architecture", "hardware-design"],
+      "description": "按电路或网表版本列出模型、激励、负载、扫描或瞬态条件及判据。分别报告已运行的仿真结果、模型局限和待实测项，缺少输入时交付验证计划。"
+    },
+    "layout": {
+      "title": "PCB layout", "titleZh": "PCB Layout 布局布线",
+      "flows": ["feature", "fix"], "skills": ["kicad-pcb-layout", "kicad-routing"],
+      "description": "依据原理图和结构约束，在开发实现前交付板框、叠层、关键器件布局、走线和回流路径方案及 DRC 核对项。"
+    },
+    "electrical": {
+      "title": "Power and signal integrity", "titleZh": "电源与信号完整性", "review": true,
+      "flows": ["feature", "fix", "review"], "skills": ["signal-integrity", "power-integrity"],
+      "description": "按布局版本核对电源压降、热余量、关键信号参考平面、阻抗和差分偏斜。指出问题网络、估算条件、改线建议和测量要求。"
+    },
+    "assembly": {
+      "title": "Assembly and interference checks", "titleZh": "装配与干涉检查", "review": true,
+      "flows": ["feature", "fix", "review"], "skills": ["mechanical-design"],
+      "description": "对同版 PCBA 与结构方案核对安装孔、器件包络、接口插拔、紧固件、线缆与拆装空间。记录模型覆盖、最小间隙、干涉位置和未验证项，区分几何检查与实物试装。"
+    },
+    "firmware": {
+      "title": "Firmware pin verification", "titleZh": "固件引脚核对", "review": true,
+      "flows": ["feature", "fix", "review"], "skills": ["hardware-firmware-integration", "embedded-debugging"],
+      "description": "按板卡与固件版本逐脚对照 MCU 封装、网络、引脚复用、方向及上电状态。涉及 CubeMX 时核实配置快照，列出冲突、未核实项和联调要求，不烧录或操作实机。"
+    },
+    "manufacturing": {
+      "title": "Manufacturability and fabrication review", "titleZh": "可制造性与生产资料复核", "review": true,
+      "flows": ["feature", "fix", "review"], "skills": ["dfm-review", "hardware-review"],
+      "description": "有生产交付要求时，按设计版本、板厂工艺与批次核对 DFM、Gerber、钻孔、BOM 和贴装坐标，列出阻塞项及证据缺口，不导出、放行或投产。"
+    },
+    "review": {
+      "title": "Hardware review", "titleZh": "硬件审查", "review": true,
+      "flows": ["feature", "fix", "review"], "skills": ["hardware-review", "dfm-review"],
+      "description": "最终审查前独立核对设计版本、ERC、DRC、制造及测试证据，按严重程度列出问题、缺失证据及复验方法。"
+    }
+  },
   "workflow": {
     "kind": "project-review",
     "defaultChecks": ["ERC", "DRC"],
@@ -24,22 +81,24 @@
     {"id":"manufacturing","title":"Manufacturing","titleZh":"制造复核","team":{"build":["dfm-review","kicad-pcb-layout"],"review":["hardware-review","dfm-review"]}}
   ],
   "skills": [
-    {"id":"system-design","bind":["architecture-design","hardware-architecture","business-analysis","product-planning"],"stages":["analyze","business","product","design","specialist"],"chat":true},
+    {"id":"system-design","bind":["architecture-design","hardware-architecture","business-analysis","product-planning"],"stages":["analyze","business","product","design","specialist","hardware:design"],"chat":true},
     {"id":"workflow-planning","bind":["architecture-design","hardware-architecture","story-decomposition","bmad-team-planning"],"stages":["analyze","design","breakdown","specialist"],"chat":true},
-    {"id":"acceptance-plan","bind":["architecture-design","acceptance-criteria","test-design","delivery-check","hardware-review","code-review"],"stages":["analyze","design","breakdown","test","review","specialist"]},
+    {"id":"acceptance-plan","bind":["architecture-design","acceptance-criteria","test-design","delivery-check","hardware-review","code-review"],"stages":["analyze","design","breakdown","test","review","specialist","hardware:review"]},
     {"id":"board-design","bind":["hardware-design","kicad-schematic","kicad-pcb-layout","kicad-routing","feature-implementation"],"stages":["build"],"tool":"hardware_query"},
-    {"id":"firmware-check","checks":["CubeMX"],"bind":["hardware-firmware-integration","embedded-debugging","independent-testing","hardware-review"],"stages":["specialist","design","build","test","review"],"tool":"hardware_query"},
-    {"id":"design-audit","bind":["hardware-review","code-review","independent-testing","test-design","hardware-firmware-integration","dfm-review"],"stages":["specialist","test","review"],"tool":"hardware_query"},
-    {"id":"engineering-check","bind":["mechanical-design","hardware-architecture","hardware-design","power-integrity","signal-integrity","kicad-routing"],"stages":["specialist","design","build","test","review"],"tool":"hardware_query"},
+    {"id":"component-check","bind":["component-selection","datasheet-review"],"stages":["hardware:components"],"tool":"hardware_query"},
+    {"id":"mechanical-check","bind":["mechanical-design"],"stages":["hardware:mechanical","hardware:assembly"],"tool":"hardware_query"},
+    {"id":"firmware-check","checks":["CubeMX"],"bind":["hardware-firmware-integration","embedded-debugging","independent-testing","hardware-review"],"stages":["specialist","design","build","test","review","hardware:firmware"],"tool":"hardware_query"},
+    {"id":"design-audit","bind":["hardware-review","code-review","independent-testing","test-design","hardware-firmware-integration","dfm-review"],"stages":["specialist","test","review","hardware:manufacturing","hardware:review"],"tool":"hardware_query"},
+    {"id":"engineering-check","bind":["mechanical-design","hardware-architecture","hardware-design","power-integrity","signal-integrity","kicad-routing"],"stages":["specialist","design","build","test","review","hardware:design","hardware:pcba","hardware:layout","hardware:simulation","hardware:electrical","hardware:review"],"tool":"hardware_query"},
     {"id":"hardware-design","chat":true,"tool":"hardware_query"},
     {"id":"component-selection","chat":true,"tool":"hardware_query"},
     {"id":"datasheet-review","chat":true,"tool":"hardware_query"},
-    {"id":"kicad-schematic","chat":true,"tool":"hardware_query"},
-    {"id":"kicad-pcb-layout","chat":true,"tool":"hardware_query"},
-    {"id":"kicad-routing","chat":true,"tool":"hardware_query"},
-    {"id":"power-integrity","chat":true,"tool":"hardware_query"},
-    {"id":"signal-integrity","chat":true,"tool":"hardware_query"},
+    {"id":"kicad-schematic","stages":["hardware:pcba"],"chat":true,"tool":"hardware_query"},
+    {"id":"kicad-pcb-layout","stages":["hardware:layout"],"chat":true,"tool":"hardware_query"},
+    {"id":"kicad-routing","stages":["hardware:layout"],"chat":true,"tool":"hardware_query"},
+    {"id":"power-integrity","stages":["hardware:electrical"],"chat":true,"tool":"hardware_query"},
+    {"id":"signal-integrity","stages":["hardware:electrical"],"chat":true,"tool":"hardware_query"},
     {"id":"mechanical-design","chat":true,"tool":"hardware_query"},
-    {"id":"hardware-review","chat":true,"tool":"hardware_query"}
+    {"id":"hardware-review","stages":["hardware:review"],"chat":true,"tool":"hardware_query"}
   ]
 }

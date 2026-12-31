@@ -1,5 +1,32 @@
 """Attach optional workflow metadata to the signed package manifest."""
 import json
+import re
+import unicodedata
+
+
+def validate_stages(stages):
+    def line(value, limit):
+        return (isinstance(value, str) and value.strip() and len(value) <= limit
+                and not any(unicodedata.category(c) == "Cc" for c in value))
+
+    if not isinstance(stages, dict) or len(stages) > 24:
+        raise ValueError("Expected up to 24 BMAD stages")
+    for key, stage in stages.items():
+        if (not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", key)
+                or key in {"project", "changes", "extensions", "constructor", "prototype"}
+                or not isinstance(stage, dict)
+                or set(stage) - {"title", "titleZh", "description", "flows", "skills", "review"}):
+            raise ValueError("Invalid BMAD stage " + key)
+        flows, skills = stage.get("flows"), stage.get("skills", [])
+        if (not all(line(stage.get(k), 80) for k in ("title", "titleZh"))
+                or not line(stage.get("description"), 500)
+                or not isinstance(flows, list) or not flows
+                or not all(f in ("feature", "fix", "review") for f in flows)
+                or len(set(flows)) != len(flows)
+                or not isinstance(skills, list) or len(skills) > 24
+                or not all(line(s, 128) for s in skills)
+                or not isinstance(stage.get("review", False), bool)):
+            raise ValueError("Invalid BMAD stage definition " + key)
 
 
 def contributions(directory, package):
@@ -7,6 +34,7 @@ def contributions(directory, package):
     if not spec.is_file():
         return {}
     data = json.loads(spec.read_text())
+    validate_stages(data.get("stages", {}))
     checks = data.get("checks", [])
     workflow = data.get("workflow")
     if workflow is not None:
@@ -23,7 +51,7 @@ def contributions(directory, package):
         raise ValueError("Placement regeneration requires a declared Placement check")
     skills = json.loads((package / "skills.json").read_text()) if (package / "skills.json").exists() else {}
     ids = set()
-    for rule in data["skills"]:
+    for rule in data.get("skills", []):
         key = rule["id"]
         if key in ids:
             raise ValueError("Duplicate contribution " + key)

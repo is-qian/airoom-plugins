@@ -83,6 +83,7 @@ type PanelProps = {
 
 - 使用 `schema: 1`。技能 `id` 唯一并与 Markdown 文件头一致。打包时读取受签名保护的 `skills.json`，或将插件 `skills` 目录中对应的文档嵌入清单。员工偏好以 `plugin:skill` 表示手动绑定，`!plugin:skill` 表示禁用，两者都移除后恢复自动匹配。
 - `bind` 声明自动关联的基础技能，`chat` 控制对话加载，`stages` 限定任务阶段。技能上的 `checks` 非空时须命中已选项目。所需 `tool` 必须实际可用。以上声明均不能授权。
+- 顶层 `stages` 用本地 ID 注册最多 24 个可选标准分工。每项填写 `title`、`titleZh`、`description` 和适用的 `flows`，可用 `skills` 列出优先匹配的技能。宿主将启用的阶段以 `插件ID:阶段ID` 发布到 `BMAD_TEAM_CATALOG.stages.plugins`。任务卡的 `team[].stage` 和技能的 `stages` 使用完整 ID。每项在同一任务中最多一次，按行序执行，权限只读。`review: true` 允许排在开发之后的审查阶段用 `[BMAD_FIX]` 请求返工。阶段被停用或定义变化时，宿主保留原进度并阻止继续执行。
 - `team` 按阶段列出基础技能的优先顺序。`tracks` 提供专业方向 ID、中英文名称和对应阶段的推荐覆盖项。只在已有群成员中推荐。
 - 顶层 `checks` 声明可选检查项目。宿主适配器负责工程范围、权限和证据校验。仅新增清单声明无法注册可执行的任务操作。
 - `sharedInputs` 列出可共享输入的其他检查项。例如 `I2C` 和 `MOSFET` 可以从 `power` 获取电源轨电压。宿主仍校验输入摘要，只有勾选的项目参与验收。

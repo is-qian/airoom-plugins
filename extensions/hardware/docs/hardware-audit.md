@@ -8,6 +8,14 @@ Chat and the hardware panel share the [Rust service](../backend/src/hardware/mod
 
 [Install and test](#installation-and-verification) · [Review a batch](#combined-review-and-manufacturing-batches) · [Check firmware](#stm32cubemx-pin-consistency) · [Budget power](#power-tree-and-load-budget) · [Check copper](#pcb-voltage-drop-and-current-density) · [Select a fabricator](#fabricator-presets)
 
+## BMAD assignments
+
+The architect and the task form share the enabled plugin’s [stage catalog](../bmad.json). Select the stages needed for hardware architecture, component selection, mechanical design, PCBA development, simulation, PCB layout, power and signal integrity, assembly checks, firmware pins, manufacturing or hardware review.
+
+For an enclosure on an existing board, select mechanical design and add an assembly check if needed. If the board also changes, put mechanical constraints before layout and check the revised assembly after Build. A review can include assembly checks without adding a design stage.
+
+To query the board, link the project and allow queries during plugin stages. Select required checks separately and supply the corresponding inputs for Assembly, Simulation or CubeMX. Plugin stages are read-only. Saving copies and operating devices require separate approval.
+
 ## Quick acceptance checks
 
 1. Search for `R_0805` in an empty project. Preview the four-layer example and reject it. Check that the directory stays unchanged. Preview again, approve, inspect the drawings, and separately preview and save the production package.
