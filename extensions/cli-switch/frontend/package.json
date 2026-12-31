@@ -1,0 +1,13 @@
+{
+  "name": "@airoom/panel-cli-switch",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@airoom/sdk": "1.0.0",
+    "lucide-react": "^0.487.0",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "react-dom": "^19.3.1"
+  }
+}

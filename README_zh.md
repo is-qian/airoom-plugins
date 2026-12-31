@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-这里维护 [airoom](https://github.com/is-qian/airoom) 的六个官方插件、Rust SDK、React 面板和发布流水线。仓库可以单独克隆，也可以放在 airoom 的 `plugins/` 目录。构建只读取本仓库，使用自己的 Cargo 和 npm 锁文件。主程序可以在没有本仓库的情况下编译。
+这里维护 [airoom](https://github.com/is-qian/airoom) 的七个官方插件、Rust SDK、React 面板和发布流水线。仓库可以单独克隆，也可以放在 airoom 的 `plugins/` 目录。构建只读取本仓库，使用自己的 Cargo 和 npm 锁文件。主程序可以在没有本仓库的情况下编译。
 
 | 插件 | 后端 | 界面 | 额外条件 |
 | --- | --- | --- | --- |
@@ -12,6 +12,7 @@
 | [笔记本](extensions/notebook/README_zh.md) | [notebook](extensions/notebook/backend/src/main.rs) | [Notebook](extensions/notebook/frontend/src/index.tsx) | 打开项目后可摘录聊天和搜索笔记 |
 | [像素办公室](extensions/pixel-office/README_zh.md) | [pixel-office](extensions/pixel-office/backend/src/main.rs) | [Pixel Office](extensions/pixel-office/frontend/src/index.tsx) | 需要支持项目员工和分组的宿主 |
 | [独立桌宠](extensions/desktop-pet/README_zh.md) | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | Linux x86_64 和 GTK 3 运行库，悬浮窗需本机图形桌面 |
+| [CLI 切换器](extensions/cli-switch/README_zh.md) | [cli-switch](extensions/cli-switch/backend/src/main.rs) | [CLI Switch](extensions/cli-switch/frontend/src/index.tsx) | 项目所在主机安装 Claude Code、Codex CLI 或 agy |
 | Hello 示例 | [templates/basic](templates/basic/backend/src/main.rs) | [Hello](templates/basic/frontend/src/index.tsx) | 开发示例，默认不发布 |
 
 ## 像素办公室与独立桌宠
@@ -32,7 +33,7 @@
 
 主机按账户共享安装。升级或禁用前先保存终端和硬件草稿。升级保留原启用状态。卸载保留工程、员工和外部运行时。Linux 运行 `bash extensions/hardware/scripts/install-hardware-linux.sh`，Apple Silicon 运行 `bash extensions/hardware/scripts/install-hardware-macos.sh`。Backplane KiCad 要求 macOS 26 或更新版本，详见[硬件配置](extensions/hardware/docs/hardware-audit_zh.md#安装与验证)、[原生编辑](extensions/hardware/docs/kicad-native_zh.md)和[器件库、工程导入与 BOM 编辑](extensions/hardware/docs/component-library_zh.md)。
 
-安装包由实际运行工作区的主机决定。本地 Apple Silicon 用 `macos-aarch64`。从 Mac 连接 Linux x86_64 主机时用 `linux-x86_64`。除独立桌宠仅提供 Linux x86_64 包外，其他五个插件均支持这两种平台。浏览器和 SSH 客户端仅显示桌宠面板。Mac 上优先选择 `cu.*` 串口，在 airoom 指定物理波特率，外部客户端连接面板显示的虚拟串口。
+安装包由实际运行工作区的主机决定。本地 Apple Silicon 用 `macos-aarch64`。从 Mac 连接 Linux x86_64 主机时用 `linux-x86_64`。除独立桌宠仅提供 Linux x86_64 包外，其他六个插件均支持这两种平台。浏览器和 SSH 客户端仅显示桌宠面板。Mac 上优先选择 `cu.*` 串口，在 airoom 指定物理波特率，外部客户端连接面板显示的虚拟串口。
 
 ## 文档
 

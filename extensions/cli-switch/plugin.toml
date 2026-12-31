@@ -1,0 +1,7 @@
+id = "cli-switch"
+title = "CLI Switch"
+description = "Manage and safely switch provider profiles and accounts for Claude Code, Codex CLI, and agy."
+api = 1
+platforms = ["linux-x86_64", "macos-aarch64"]
+icon = "ArrowLeftRight"
+locales = { zh = { title = "CLI 切换器", description = "统一管理并安全切换 Claude Code、Codex CLI 与 agy 的供应商和账号配置。" } }

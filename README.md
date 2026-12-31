@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_zh.md)
 
-This repository contains the six official [airoom](https://github.com/is-qian/airoom) plugins, their React panels, the Rust SDK and the release workflow. Clone it on its own or under `plugins/` in an airoom checkout. Each repository builds independently.
+This repository contains the seven official [airoom](https://github.com/is-qian/airoom) plugins, their React panels, the Rust SDK and the release workflow. Clone it on its own or under `plugins/` in an airoom checkout. Each repository builds independently.
 
 | Plugin | Backend | Panel | Host requirements |
 | --- | --- | --- | --- |
@@ -12,6 +12,7 @@ This repository contains the six official [airoom](https://github.com/is-qian/ai
 | [Notebook](extensions/notebook/README.md) | [notebook](extensions/notebook/backend/src/main.rs) | [Notebook](extensions/notebook/frontend/src/index.tsx) | An open project for saving and searching notes |
 | [Pixel Office](extensions/pixel-office/README.md) | [pixel-office](extensions/pixel-office/backend/src/main.rs) | [Pixel Office](extensions/pixel-office/frontend/src/index.tsx) | Host with project roster and group support |
 | [Desktop Pet](extensions/desktop-pet/README.md) | [desktop-pet](extensions/desktop-pet/backend/src/main.rs) | [Desktop Pet](extensions/desktop-pet/frontend/src/index.tsx) | Linux x86_64 with GTK 3, local desktop for the floating window |
+| [CLI Switch](extensions/cli-switch/README.md) | [cli-switch](extensions/cli-switch/backend/src/main.rs) | [CLI Switch](extensions/cli-switch/frontend/src/index.tsx) | Local Claude Code, Codex CLI, or agy installation on the project host |
 | Hello example | [templates/basic](templates/basic/backend/src/main.rs) | [Hello](templates/basic/frontend/src/index.tsx) | Development only, excluded from releases by default |
 
 ## Pixel Office and Desktop Pet
@@ -32,7 +33,7 @@ Plugins run with your account permissions and share React with the host. Install
 
 Save terminal work and hardware drafts before upgrading or disabling a plugin. Upgrades preserve the enabled state. Uninstalling leaves projects, agents, and external runtimes in place. For hardware design, see [runtime setup](extensions/hardware/docs/hardware-audit.md#installation-and-verification) and run `bash extensions/hardware/scripts/install-hardware-linux.sh` on Linux or `bash extensions/hardware/scripts/install-hardware-macos.sh` on Apple Silicon. Backplane KiCad requires macOS 26 or later.
 
-Choose the package for the machine running the workspace. A local Mac uses `macos-aarch64`. A Linux x86_64 host accessed from a Mac uses `linux-x86_64`. Five plugins support both platforms. Desktop Pet requires a Linux x86_64 host. Browser and SSH clients show the pet in the panel only. On macOS select a `cu.*` serial device and set the hardware baud rate in airoom. External clients use the virtual port shown in the panel.
+Choose the package for the machine running the workspace. A local Mac uses `macos-aarch64`. A Linux x86_64 host accessed from a Mac uses `linux-x86_64`. Six plugins support both platforms. Desktop Pet requires a Linux x86_64 host. Browser and SSH clients show the pet in the panel only. On macOS select a `cu.*` serial device and set the hardware baud rate in airoom. External clients use the virtual port shown in the panel.
 
 ## Documentation
 
