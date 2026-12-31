@@ -74,12 +74,28 @@ fn collect_json_secret_strings(val: &Value, out: &mut Vec<String>) {
         Value::Object(map) => {
             for (k, v) in map {
                 let lower = k.to_ascii_lowercase();
-                let is_secret_key = lower.contains("token")
-                    || lower.contains("secret")
-                    || lower.contains("key")
-                    || lower.contains("password")
-                    || lower.contains("credential")
-                    || lower.contains("authorization");
+                let is_non_secret_meta = matches!(
+                    lower.as_str(),
+                    "id_token_email"
+                        | "token_type"
+                        | "tokentype"
+                        | "token_uri"
+                        | "token_endpoint"
+                        | "auth_method"
+                        | "auth_mode"
+                        | "expiry"
+                        | "expires_in"
+                        | "expires_at"
+                        | "expiresat"
+                        | "writer_id"
+                );
+                let is_secret_key = !is_non_secret_meta
+                    && (lower.contains("token")
+                        || lower.contains("secret")
+                        || lower.contains("key")
+                        || lower.contains("password")
+                        || lower.contains("credential")
+                        || lower.contains("authorization"));
                 if is_secret_key {
                     if let Some(s) = v.as_str() {
                         if s.len() >= 6 {
@@ -388,13 +404,24 @@ pub fn to_profile_view(profile: &StoredProfile, active_id: Option<&str>) -> Prof
         },
     };
 
+    let mut config = profile.config.clone();
+    if profile.mode == AuthMode::OauthSnapshot {
+        let (resolved_id, resolved_label) = resolve_stored_oauth_identity(profile);
+        if config.account_id.is_none() {
+            config.account_id = resolved_id;
+        }
+        if config.account_label.is_none() {
+            config.account_label = resolved_label;
+        }
+    }
+
     ProfileView {
         id: profile.id.clone(),
         cli: profile.cli,
         mode: profile.mode,
         name: profile.name.clone(),
         notes: profile.notes.clone(),
-        config: profile.config.clone(),
+        config,
         has_secret,
         secret_masked,
         is_active: active_id == Some(profile.id.as_str()),
@@ -427,6 +454,40 @@ pub fn to_backup_view(snapshot: &BackupSnapshot) -> BackupView {
     }
 }
 
+/// Resolve effective OAuth `(account_id, account_label)` for a stored profile,
+/// falling back to re-parsing `secret.oauth_raw` when older snapshots were saved
+/// before the provider's identity fields were recognized.
+pub fn resolve_stored_oauth_identity(profile: &StoredProfile) -> (Option<String>, Option<String>) {
+    let mut account_id = profile
+        .config
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut account_label = profile
+        .config
+        .account_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if account_id.is_none() || account_label.is_none() {
+        if let Some(raw) = profile.secret.oauth_raw.as_deref() {
+            let (parsed_id, parsed_label) = extract_oauth_identity(raw);
+            if account_id.is_none() {
+                account_id = parsed_id;
+            }
+            if account_label.is_none() {
+                account_label = parsed_label;
+            }
+        }
+    }
+
+    (account_id, account_label)
+}
+
 /// Extract a non-secret account identity (`account_id`, `account_label`) from OAuth JSON / JWT payloads.
 /// Used by Q1 to reliably distinguish refresh token rotation of the SAME account from switching accounts.
 pub fn extract_oauth_identity(raw: &str) -> (Option<String>, Option<String>) {
@@ -438,8 +499,12 @@ pub fn extract_oauth_identity(raw: &str) -> (Option<String>, Option<String>) {
     let direct_email = find_string_paths(
         &val,
         &[
+            &["id_token_email"],
             &["email"],
             &["account_email"],
+            &["token", "id_token_email"],
+            &["token", "email"],
+            &["tokens", "email"],
             &["user", "email"],
             &["account", "email"],
             &["claudeAiOauth", "email"],
@@ -458,6 +523,8 @@ pub fn extract_oauth_identity(raw: &str) -> (Option<String>, Option<String>) {
             &["sub"],
             &["user_id"],
             &["userId"],
+            &["token", "account_id"],
+            &["token", "sub"],
             &["tokens", "account_id"],
             &["claudeAiOauth", "accountUuid"],
             &["claudeAiOauth", "organizationUuid"],
@@ -473,6 +540,8 @@ pub fn extract_oauth_identity(raw: &str) -> (Option<String>, Option<String>) {
     for path in &[
         &["id_token"][..],
         &["idToken"][..],
+        &["token", "id_token"][..],
+        &["token", "access_token"][..],
         &["tokens", "id_token"][..],
         &["tokens", "access_token"][..],
         &["access_token"][..],

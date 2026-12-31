@@ -576,21 +576,24 @@ async fn handle_apply_profile(ctx: &RuntimeContext, params: Value) -> Result<Val
                     let stored_raw = store.profiles[prev_idx].secret.oauth_raw.as_deref();
                     if stored_raw != Some(live_oauth.raw.as_str()) {
                         // Q1: Only Sync-Back when account identity is confirmed identical!
-                        let identity_confirmed = store.profiles[prev_idx]
-                            .config
-                            .account_id
-                            .as_deref()
-                            .is_some_and(|stored_acc| {
+                        let (stored_account_id, _) =
+                            crate::security::resolve_stored_oauth_identity(&store.profiles[prev_idx]);
+                        let identity_confirmed = stored_account_id.as_deref().is_some_and(
+                            |stored_acc| {
                                 live_oauth
                                     .account_id
                                     .as_deref()
                                     .is_some_and(|live_acc| live_acc == stored_acc)
-                            });
+                            },
+                        );
 
                         if identity_confirmed {
                             let prev = &mut store.profiles[prev_idx];
                             prev.secret.oauth_raw = Some(live_oauth.raw);
                             prev.config.credential_fingerprint = Some(live_oauth.fingerprint);
+                            if prev.config.account_id.is_none() {
+                                prev.config.account_id = live_oauth.account_id;
+                            }
                             if live_oauth.account_label.is_some() {
                                 prev.config.account_label = live_oauth.account_label;
                             }

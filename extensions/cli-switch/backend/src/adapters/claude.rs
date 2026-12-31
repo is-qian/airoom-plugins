@@ -4,7 +4,9 @@ use crate::model::{
     AppError, AuthMode, ClaudeAuthEnvKey, CliKind, LiveCliSummary, ProfileConfig, RuntimeContext,
     StoredProfile, StoredSecret,
 };
-use crate::security::{extract_oauth_identity, fingerprint, format_json_parse_error};
+use crate::security::{
+    extract_oauth_identity, fingerprint, format_json_parse_error, resolve_stored_oauth_identity,
+};
 use crate::transaction::FileOperation;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -257,10 +259,13 @@ pub fn inspect_live(
         summary.unmanaged_credentials = match active_profile {
             None => true,
             Some(p) if p.mode != AuthMode::OauthSnapshot => true,
-            Some(p) => match (&p.config.account_id, &o.account_id) {
-                (Some(a), Some(b)) => a != b,
-                _ => p.config.credential_fingerprint.as_deref() != Some(o.fingerprint.as_str()),
-            },
+            Some(p) => {
+                let (stored_account_id, _) = resolve_stored_oauth_identity(p);
+                match (&stored_account_id, &o.account_id) {
+                    (Some(a), Some(b)) => a != b,
+                    _ => p.config.credential_fingerprint.as_deref() != Some(o.fingerprint.as_str()),
+                }
+            }
         };
     }
 

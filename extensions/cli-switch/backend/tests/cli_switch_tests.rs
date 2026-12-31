@@ -2238,3 +2238,152 @@ async fn regression_d06_precise_conflict_filtering_and_empty_claude_credentials(
     assert!(sources.iter().any(|s| s.ends_with(".codex/env")));
     assert!(sources.iter().any(|s| s.ends_with("settings.local.json")));
 }
+
+#[tokio::test]
+async fn regression_d07_agy_id_token_email_identity_and_legacy_fallback() {
+    let h = TestHarness::new("reg-d07-agy-id-token-email");
+
+    let token_a_initial = r#"{"token":{"access_token":"ya29.a0-old-access-token-111111","token_type":"Bearer","refresh_token":"1//0g-refresh-a-999999","expiry":"2026-12-31T06:00:00Z","expires_in":3599},"auth_method":"oauth","id_token_email":"user-a@example.com","writer_id":"writer-a"}"#;
+    let token_a_rotated = r#"{"token":{"access_token":"ya29.a0-new-access-token-222222","token_type":"Bearer","refresh_token":"1//0g-refresh-a-999999","expiry":"2026-12-31T07:00:00Z","expires_in":3599},"auth_method":"oauth","id_token_email":"user-a@example.com","writer_id":"writer-a"}"#;
+    let token_b = r#"{"token":{"access_token":"ya29.a0-user-b-access-333333","token_type":"Bearer","refresh_token":"1//0g-refresh-b-888888","expiry":"2026-12-31T08:00:00Z","expires_in":3599},"auth_method":"oauth","id_token_email":"user-b@example.com","writer_id":"writer-b"}"#;
+    let token_c_unmanaged = r#"{"token":{"access_token":"ya29.a0-user-c-access-444444","token_type":"Bearer","refresh_token":"1//0g-refresh-c-777777","expiry":"2026-12-31T09:00:00Z","expires_in":3599},"auth_method":"oauth","id_token_email":"user-c@example.com","writer_id":"writer-c"}"#;
+
+    let agy_script = h.home.join("fake-agy-d07.sh");
+    fs::write(
+        &agy_script,
+        r#"#!/usr/bin/env sh
+if [ "$1" = "server" ] && [ "$2" = "status" ]; then
+  echo "Status: inactive"
+  exit 0
+fi
+exit 0
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&agy_script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let ctx = h.ctx_with(BTreeMap::new(), agy_script.to_string_lossy().to_string(), None);
+
+    // 1. Capture profile A and B from real agy token structure.
+    let token_path = h.write_file(".gemini/antigravity-cli/antigravity-oauth-token", token_b);
+    let cap_b = dispatch_query(
+        &ctx,
+        json!({"action": "capture_live", "cli": "agy", "name": "agy-b", "bind_active": false}),
+    )
+    .await
+    .unwrap();
+    let id_b = cap_b["profile"]["id"].as_str().unwrap().to_string();
+    assert_eq!(cap_b["profile"]["config"]["account_id"], "user-b@example.com");
+    assert_eq!(cap_b["profile"]["config"]["account_label"], "user-b@example.com");
+
+    fs::write(&token_path, token_a_initial).unwrap();
+    let cap_a = dispatch_query(
+        &ctx,
+        json!({"action": "capture_live", "cli": "agy", "name": "agy-a", "bind_active": true}),
+    )
+    .await
+    .unwrap();
+    let id_a = cap_a["profile"]["id"].as_str().unwrap().to_string();
+    assert_eq!(cap_a["profile"]["config"]["account_id"], "user-a@example.com");
+    assert_eq!(cap_a["profile"]["config"]["account_label"], "user-a@example.com");
+
+    // 2. Simulate a legacy stored profile A saved before `id_token_email` was parsed (account_id/label = null).
+    let store_path = ctx.data_dir.join("store.json");
+    let mut store_json: Value =
+        serde_json::from_str(&fs::read_to_string(&store_path).unwrap()).unwrap();
+    for p in store_json["profiles"].as_array_mut().unwrap() {
+        if p["id"].as_str() == Some(id_a.as_str()) {
+            p["config"]["account_id"] = Value::Null;
+            p["config"]["account_label"] = Value::Null;
+        }
+    }
+    fs::write(&store_path, serde_json::to_string_pretty(&store_json).unwrap()).unwrap();
+
+    // 3. Simulate agy refreshing short-lived access_token & expiry on disk for the same account.
+    fs::write(&token_path, token_a_rotated).unwrap();
+
+    // status must NOT flag unmanaged_credentials, and list_profiles must surface resolved account_label.
+    let status = dispatch_query(&ctx, json!({"action": "status"}))
+        .await
+        .unwrap();
+    assert_eq!(status["live_summary"]["agy"]["unmanaged_credentials"], false);
+    assert_eq!(
+        status["live_summary"]["agy"]["account_label"],
+        "user-a@example.com"
+    );
+    let status_serialized = serde_json::to_string(&status).unwrap();
+    assert!(!status_serialized.contains("ya29.a0-new-access-token-222222"));
+    assert!(!status_serialized.contains("1//0g-refresh-a-999999"));
+
+    let listed = dispatch_query(&ctx, json!({"action": "list_profiles", "cli": "agy"}))
+        .await
+        .unwrap();
+    let prof_a_view = listed["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"].as_str() == Some(id_a.as_str()))
+        .unwrap();
+    assert_eq!(prof_a_view["config"]["account_id"], "user-a@example.com");
+    assert_eq!(prof_a_view["config"]["account_label"], "user-a@example.com");
+
+    // Verify metadata keys (id_token_email / token_type) are NOT collected as secrets, while real tokens are.
+    let loaded_store = airoom_plugin_cli_switch::store::load_store(&ctx).unwrap();
+    let known_secrets = airoom_plugin_cli_switch::security::collect_known_secrets(&loaded_store);
+    assert!(!known_secrets.iter().any(|s| s == "user-a@example.com"));
+    assert!(!known_secrets.iter().any(|s| s == "Bearer"));
+    assert!(known_secrets.iter().any(|s| s == "ya29.a0-old-access-token-111111"));
+    assert!(known_secrets.iter().any(|s| s == "1//0g-refresh-a-999999"));
+
+    // 4. Switching A -> B must Sync-Back rotated token into legacy profile A (and backfill account_id),
+    //    and switching B -> A must restore the rotated token.
+    let rev = status["revision"].as_u64().unwrap();
+    let switched_b = dispatch_query(
+        &ctx,
+        json!({"action": "apply_profile", "id": id_b, "revision": rev}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched_b["synced_back_profile_id"], id_a);
+    assert_eq!(switched_b["unmanaged_backed_up"], false);
+    assert_eq!(fs::read_to_string(&token_path).unwrap(), token_b);
+
+    // Sync-Back must also backfill account_id on the legacy profile in store.json.
+    let updated_store = airoom_plugin_cli_switch::store::load_store(&ctx).unwrap();
+    let updated_a = updated_store
+        .profiles
+        .iter()
+        .find(|p| p.id == id_a)
+        .unwrap();
+    assert_eq!(
+        updated_a.config.account_id.as_deref(),
+        Some("user-a@example.com")
+    );
+
+    let rev2 = switched_b["revision"].as_u64().unwrap();
+    let switched_a = dispatch_query(
+        &ctx,
+        json!({"action": "apply_profile", "id": id_a, "revision": rev2}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched_a["unmanaged_backed_up"], false);
+    assert_eq!(fs::read_to_string(&token_path).unwrap(), token_a_rotated);
+
+    // 5. Replacing disk token with a DIFFERENT account must still be flagged as unmanaged_credentials.
+    fs::write(&token_path, token_c_unmanaged).unwrap();
+    let status_diff = dispatch_query(&ctx, json!({"action": "status"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        status_diff["live_summary"]["agy"]["unmanaged_credentials"],
+        true
+    );
+    assert_eq!(
+        status_diff["live_summary"]["agy"]["account_label"],
+        "user-c@example.com"
+    );
+}
