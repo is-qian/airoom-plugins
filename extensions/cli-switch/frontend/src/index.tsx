@@ -30,6 +30,8 @@ import {
   extractErrorCode,
   filterConflicts,
   formatProbeBadge,
+  readActiveCli,
+  saveActiveCli,
   supportsApiRelay,
 } from './logic';
 import type {
@@ -58,7 +60,7 @@ const iconBtn =
 
 export function Panel({ lang, query, session, workspacePath, refresh }: PanelProps) {
   const [uiLang, setUiLang] = useState<UiLang>(() => resolveLang(lang));
-  const [activeCli, setActiveCli] = useState<CliKind>('claude');
+  const [activeCli, setActiveCli] = useState<CliKind>(() => readActiveCli());
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
   const [backups, setBackups] = useState<BackupView[]>([]);
@@ -321,11 +323,14 @@ export function Panel({ lang, query, session, workspacePath, refresh }: PanelPro
     }
   }, [client]);
 
+  const agyAutoCheckedRef = useRef(false);
+
   useEffect(() => {
-    if (activeCli === 'agy' && !agyHealth && !agyChecking) {
+    if (activeCli === 'agy' && !agyAutoCheckedRef.current) {
+      agyAutoCheckedRef.current = true;
       void handleCheckAgyHealth();
     }
-  }, [activeCli, agyHealth, agyChecking, handleCheckAgyHealth]);
+  }, [activeCli, handleCheckAgyHealth]);
 
   function cliLabel(cli: CliKind): string {
     if (cli === 'claude') return t.cliClaude;
@@ -386,6 +391,7 @@ export function Panel({ lang, query, session, workspacePath, refresh }: PanelPro
                 aria-pressed={selected}
                 onClick={() => {
                   setActiveCli(cli);
+                  saveActiveCli(cli);
                   setConfirmDeleteId(null);
                   setNotice('');
                 }}

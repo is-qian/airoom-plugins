@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getT, resolveLang } from '../src/i18n.ts';
 import {
+  ACTIVE_CLI_STORAGE_KEY,
   buildCreatePayload,
   buildUpdatePayload,
   extractErrorCode,
   filterConflicts,
   formatProbeBadge,
   initialFormState,
+  readActiveCli,
+  saveActiveCli,
   supportsApiRelay,
 } from '../src/logic.ts';
 
@@ -103,4 +106,51 @@ test('extractErrorCode, filterConflicts, and formatProbeBadge handle structured 
     formatProbeBadge({ profile_id: '1', profile_name: 'a', url: 'http://x', authenticated: false, ok: false, status: 'timeout', latency_ms: 4001 }),
     'timeout · 4001ms',
   );
+});
+
+test('readActiveCli and saveActiveCli persist tab selection and ignore invalid or unavailable storage', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const restore = () => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  };
+
+  try {
+    const store = new Map();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+      },
+    });
+
+    assert.equal(readActiveCli(), 'claude');
+
+    saveActiveCli('agy');
+    assert.equal(store.get(ACTIVE_CLI_STORAGE_KEY), 'agy');
+    assert.equal(readActiveCli(), 'agy');
+
+    saveActiveCli('codex');
+    assert.equal(readActiveCli(), 'codex');
+
+    store.set(ACTIVE_CLI_STORAGE_KEY, 'unknown-cli');
+    assert.equal(readActiveCli(), 'claude');
+
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: () => {
+          throw new Error('blocked');
+        },
+        setItem: () => {
+          throw new Error('blocked');
+        },
+      },
+    });
+    assert.doesNotThrow(() => saveActiveCli('agy'));
+    assert.equal(readActiveCli(), 'claude');
+  } finally {
+    restore();
+  }
 });

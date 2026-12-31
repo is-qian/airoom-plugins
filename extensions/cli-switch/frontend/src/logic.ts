@@ -9,6 +9,30 @@ import type {
 
 export const CLI_ORDER: CliKind[] = ['claude', 'codex', 'agy'];
 
+export const ACTIVE_CLI_STORAGE_KEY = 'airoom:cli-switch:active-cli';
+
+export function isCliKind(value: unknown): value is CliKind {
+  return value === 'claude' || value === 'codex' || value === 'agy';
+}
+
+export function readActiveCli(): CliKind {
+  try {
+    const saved = globalThis.localStorage?.getItem(ACTIVE_CLI_STORAGE_KEY);
+    if (isCliKind(saved)) return saved;
+  } catch {
+    // Ignore storage access errors in restricted environments.
+  }
+  return 'claude';
+}
+
+export function saveActiveCli(cli: CliKind): void {
+  try {
+    globalThis.localStorage?.setItem(ACTIVE_CLI_STORAGE_KEY, cli);
+  } catch {
+    // Ignore storage access errors in restricted environments.
+  }
+}
+
 export function supportsApiRelay(cli: CliKind): boolean {
   return cli === 'claude' || cli === 'codex';
 }
