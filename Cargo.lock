@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "airoom-plugin-hardware"
-version = "1.2.5"
+version = "1.2.6"
 dependencies = [
  "airoom-plugin-sdk",
  "base64 0.22.1",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "airoom-plugin-notebook"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "airoom-plugin-sdk",
  "serde_json",
@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "airoom-plugin-serial"
-version = "1.1.3"
+version = "1.1.4"
 dependencies = [
  "airoom-plugin-sdk",
  "chrono",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "airoom-plugin-terminal"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "airoom-plugin-sdk",
  "dashmap",
