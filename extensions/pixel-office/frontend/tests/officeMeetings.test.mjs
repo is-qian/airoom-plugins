@@ -27,7 +27,7 @@ test('two concurrent groups keep their rooms through silence and changes of spea
   const step = session();
   assert.deepEqual(step(), [null, null]);
   assert.deepEqual(step(turn('a', 'design', 'a1'))[0],
-    { name: 'design', memberIds: ['a', 'b'], speakerIds: ['a'] });
+    { roomId: 'design', name: 'design', memberIds: ['a', 'b'], speakerIds: ['a'] });
   const both = step(turn('c', 'qa', 'c1'), turn('b', 'design', 'b1'));
   assert.deepEqual(names(both), ['design', 'qa']);
   assert.deepEqual(both.map(m => m.speakerIds), [['a', 'b'], ['c']]);
@@ -70,7 +70,7 @@ test('initial snapshot, waiting approvals, renames, deleted employees and remove
   assert.deepEqual(step()[0].speakerIds, []);
   assert.deepEqual(step({ type: 'approval_resolved', approval_id: 'request', workspace_id: 'p' })[0].speakerIds, ['a']);
   assert.deepEqual(step({ ...snapshot, rooms: [{ ...group('design', 'b', 'b', 'gone'), name: 'New' }] })[0],
-    { name: 'New', memberIds: ['b'], speakerIds: [] });
+    { roomId: 'design', name: 'New', memberIds: ['b'], speakerIds: [] });
   assert.deepEqual(step({ ...snapshot, rooms: [] }), [null, null]);
 });
 

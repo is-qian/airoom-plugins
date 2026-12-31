@@ -56,6 +56,8 @@ Scope styles locally and use complete Tailwind class names. The builder generate
 
 Pixel Office computes seating and private message counts from `activity` and uses `activity.openChat(id)` to start a chat. Desktop Pet derives its mood and alert counts from activity across projects.
 
+Optional `activity.bmadActions` lists groups needing a BMAD decision in the current project. Match by `roomId`, display `roomName` and the localized `label`, and call `open()` to view the task without confirming it. Older hosts may only provide the cross-project count in `tasks`.
+
 ### Panel sessions
 
 Use [PanelProps](../sdk/react/workspace.ts). A manifest can provide an icon name and localized title and description under `locales.zh`. A resident panel stays mounted with `active=false` while hidden. Return null when inactive. Use `activity` for project activity summaries. The host shares the shortest requested `workIntervalMs` between subscribers, from 5000 to 3600000 ms.

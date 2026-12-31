@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "airoom-plugin-pixel-office"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "airoom-plugin-sdk",
  "serde_json",

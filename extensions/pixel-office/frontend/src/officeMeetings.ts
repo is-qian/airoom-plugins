@@ -5,7 +5,7 @@ type WorkspaceActivity = Pick<WorkspaceSnapshot, 'agent_activity' | 'pending_app
 
 type ActivityEvent = Parameters<typeof applyActivityEvent>[1];
 type MeetingRoom = Pick<Room, 'name' | 'member_ids'>;
-export type OfficeMeeting = { name: string; memberIds: string[]; speakerIds: string[] };
+export type OfficeMeeting = { roomId: string; name: string; memberIds: string[]; speakerIds: string[] };
 type Schedule = {
   groups: Map<string, MeetingRoom>;
   activity: WorkspaceActivity;
@@ -66,7 +66,7 @@ function schedule(groups: Schedule['groups'], activity: WorkspaceActivity, previ
     if (!id) return null;
     const room = groups.get(id)!;
     return {
-      name: room.name,
+      roomId: id, name: room.name,
       memberIds: room.member_ids,
       speakerIds: room.member_ids.filter(member => speakers.get(id)?.has(member)),
     };

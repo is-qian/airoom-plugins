@@ -22,6 +22,8 @@ Two meeting rooms sit side by side at the top of the floor. When work starts in 
 
 Meetings stay open through pauses. A private task for any participant or a new meeting with a shared member clears the old room. Opening a chat alone has no effect. The two groups with the most recent task starts have priority. Other groups can take a free room later. Only the display changes. No chats or tasks are stopped.
 
+On hosts that provide group BMAD actions, an amber exclamation bubble lights up the chalkboard when a task needs a decision, reply, acceptance, rework or help with a blocker. Click the board or a footer entry to open that group's task. The footer includes groups without a visible meeting. Reading chat leaves the reminder in place until the task no longer needs attention.
+
 Local time controls the view outside. Dawn starts at 05:00, day at 08:00, dusk at 17:00 and night at 19:00. Reduced motion skips walking and idle animations while keeping the view current.
 
 ## Build from source

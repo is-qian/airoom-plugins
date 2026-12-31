@@ -1,4 +1,4 @@
-import type { PanelProps, WorkspaceExtension } from '@airoom/sdk/workspace';
+import type { PanelActivity, PanelProps, WorkspaceExtension } from '@airoom/sdk/workspace';
 export function workspaceExtension(lang: string): WorkspaceExtension {
   const zh = lang.startsWith('zh');
   return {
@@ -14,7 +14,7 @@ import { Frame, moodText, translate, type Translator } from '@airoom/roomies-ui'
 import {
   animal, conferenceRoom, deskRow, hallway, officeWindow, partition, sign, species, walker, type Reaction,
 } from './art';
-import { meetingLayout, officeAreas, officeLayout, roomWidth, unreadInbox, windowTime, type Group, type Meeting, type Member } from './office';
+import { meetingLayout, officeAreas, officeLayout, roomWidth, unreadInbox, windowTime, type Group, type Member } from './office';
 import { hallHeight, partitionHeight, rowHeight, updateWalks, walkFrame, walkMap, windowHeight, type Walks } from './walk';
 import { palettes, readTheme, saveTheme, type Palette } from './theme';
 
@@ -35,6 +35,17 @@ function UnreadBubble({ count, right }: { count?: number; right?: boolean }) {
       <path fill="#ff9c8b" d="M3 1h12v1h1v1h1v8h-1v1h-2v4h-1v-1h-1v-1h-2v-1H3v-1H2v-1H1V3h1V2h1Z" />
       <path fill="#e72941" d="M3 2h12v1h1v8h-1v1h-2v2h-1v-1h-1v-1H3v-1H2V3h1Z" />
       <path fill="#fff9e6" d="M4 4h10v1h-2v1h-2v1H8V6H6V5H4ZM4 6h2v1h2v1h2V7h2V6h2v4H4Z" />
+    </svg>
+  );
+}
+
+function TaskBubble() {
+  return (
+    <svg className="task-bubble" aria-hidden viewBox="0 0 16 16" shapeRendering="crispEdges">
+      <path fill="#421f25" d="M2 0h12v2h2v10h-2v2h-4v2H6v-2H2v-2H0V2h2Z" />
+      <path fill="#ffb335" d="M3 1h10v1h2v9h-2v2H9v2H7v-2H3v-2H1V2h2Z" />
+      <path fill="#fff0a6" d="M3 1h10v1H3v2H2V2h1Z" />
+      <path fill="#421f25" d="M7 3h2v5H7zm0 6h2v2H7z" />
     </svg>
   );
 }
@@ -241,7 +252,7 @@ function Walkers({ floor, walks, height, team, selected, pick, reaction, speaker
 
 import { useReducer } from 'react';
 import type { ActivityEvent } from '@airoom/sdk/workspace';
-import { officeSchedules } from './officeMeetings';
+import { officeSchedules, type OfficeMeeting } from './officeMeetings';
 import { projectOffice } from './roomActivity';
 
 export function Panel(props: PanelProps) {
@@ -252,11 +263,16 @@ export function Panel(props: PanelProps) {
     if (project) update(project);
   }, [project]);
   useLayoutEffect(() => session.subscribe<ActivityEvent>('activity', update), [session]);
+  const pending = !!activity?.bmadActions?.length;
+  useEffect(() => {
+    session.setIndicator(pending);
+    return () => session.setIndicator(false);
+  }, [session, pending]);
   if (!active || !activity) return null;
   const id = project?.workspace.id;
   const team = projectOffice(project ?? null, activity.statuses, id ? schedules.get(id)?.meetings : [],
     id ? activity.unread[id] : undefined);
-  return <Office key={id} lang={props.lang} {...team} openChat={activity.openChat} />;
+  return <Office key={id} lang={props.lang} {...team} openChat={activity.openChat} bmadActions={activity.bmadActions} />;
 }
 
 function Office({
@@ -265,12 +281,14 @@ function Office({
   groups,
   meetings,
   openChat,
+  bmadActions = [],
 }: {
   lang: string;
   team: Member[];
   groups: Group[];
-  meetings: (Meeting | null)[];
+  meetings: (OfficeMeeting | null)[];
   openChat: (id: string) => void;
+  bmadActions?: PanelActivity['bmadActions'];
 }) {
   const t = translate(lang);
   const [theme, setTheme] = useState(readTheme);
@@ -353,6 +371,10 @@ function Office({
     .office-map .walking:is(:hover,:focus-visible,[aria-pressed=true]) .plate{display:flex}
     .office-map .meeting-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     .office-map .board{position:absolute;left:16%;width:68%;display:flex;align-items:center;justify-content:center;font-size:min(4.4cqw,15px);letter-spacing:.04em;font-weight:700;color:#fff9d9;line-height:1.2}
+    .roomies .office-map button.board{left:11%;width:78%;gap:1cqw;padding:0 1cqw;border:1px solid #ffbf54;border-radius:2px;background:#542e19;color:#fff4be;box-shadow:0 0 6px #ffb33288}
+    .roomies .office-map button.board:hover,.roomies .bmad-inbox button:hover{background:#77441a}
+    .roomies .task-bubble{width:17px;flex:none}
+    .office-map .board .task-bubble{width:min(5.5cqw,20px)}
     .roomies .office-map button.desk.attendee{bottom:auto;padding:0;border-radius:2px}
     .office-map .attendee .plate{padding:0 min(1cqw,3px);font-size:min(3.8cqw,12px);line-height:1.16;border-radius:1cqw;box-shadow:0 1px #30223955}
     .office-map .desk.attendee.speaking .plate{color:#093735;border-color:#efffda;background:#84ffcd}
@@ -362,6 +384,11 @@ function Office({
     .office-map .standing .dm-bubble{left:-6%;width:46%}
     .office-map .walking .dm-bubble{top:-3%;left:0;width:44%}
     @media(prefers-reduced-motion:no-preference){
+      .roomies .task-bubble{animation:office-task 2.4s ease-in-out infinite}
+      @keyframes office-task{
+        0%,100%{filter:brightness(.92)}
+        50%{filter:brightness(1.22) drop-shadow(0 0 4px #ffb327)}
+      }
       .office-map .dm-bubble{animation:office-unread 2.4s ease-in-out infinite}
       @keyframes office-unread{
         0%,100%{filter:brightness(.88) drop-shadow(0 0 1px #ff244433)}
@@ -377,6 +404,12 @@ function Office({
     .office-map .desk:hover .plate{border-color:#ffe2a8}
     .office-map .desk[aria-pressed=true] .plate{border-color:#89e5ca;background:#164944;color:#caffef}
     .office-map .clip,.office-footer .clip{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .roomies .bmad-inbox{max-height:96px;overflow:auto;margin-bottom:9px}
+    .roomies .bmad-inbox button{width:100%;padding:4px 8px;background:#482c1d;border-color:#c88635;color:#ffe097;font-size:12px;text-align:left}
+    .roomies .bmad-inbox button+button{margin-top:4px}
+    .bmad-inbox svg{flex:none}
+    .bmad-inbox .clip{flex:1}
+    .bmad-inbox .clip span{display:block;overflow:hidden;text-overflow:ellipsis;color:#fff1db}
     .roomies .office-footer{position:sticky;bottom:-16px;margin:12px -16px -16px;padding:10px 16px 14px;background:#191b30;border-top:1px solid #383b59}
     .roomies .office-footer canvas{width:30px;flex:none}
     .office-footer .identity{display:flex;gap:9px;align-items:center}
@@ -402,14 +435,22 @@ function Office({
         <div className="meeting-pair">
           {rooms.map(({ name, people }, index) => {
             const title = name || t('会议室 ', 'Room ') + (index ? 'B' : 'A');
+            const action = bmadActions.find(a => a.roomId === meetings[index]?.roomId);
+            const board = { top: 8 / height * 100 + '%', height: 17 / height * 100 + '%' };
             return (
               <div className="meetings" role="group" key={index} aria-label={title}>
                 <SceneCanvas width={width / 2} height={height} draw={(c, tick) => conferenceRoom(
                   c, index, people, selected?.id, selected?.id === id ? reaction : null, tick, walks, palette,
                 )} />
-                <div className="board" style={{ top: 8 / height * 100 + '%', height: 17 / height * 100 + '%' }}>
-                  <span className="clip" title={title}>{title}</span>
-                </div>
+                {action ? (
+                  <button type="button" className="board" style={board} onClick={action.open}
+                    title={title + ' · BMAD · ' + action.label} aria-label={title + ' · BMAD · ' + action.label}>
+                    <TaskBubble />
+                    <span className="clip">{title}</span>
+                  </button>
+                ) : (
+                  <div className="board" style={board}><span className="clip" title={title}>{title}</span></div>
+                )}
                 {people.map(({ member, x, y, standing, speaking }) => {
                   if (walks.has(member.id)) return null;
                   const position = standing ? t('站立', 'Standing') : t('就座', 'Seated');
@@ -481,12 +522,28 @@ function Office({
             speakers={new Set(rooms.flatMap(room => room.people.filter(a => a.speaking).map(a => a.member.id)))} />
         )}
       </div>
-      {!selected ? (
+      {!selected && (
         <p className="hint">
           {t('当前项目还没有员工。', 'This project has no employees yet.')}
         </p>
-      ) : (
+      )}
+      {(selected || bmadActions.length > 0) && (
         <div className="office-footer">
+          {bmadActions.length > 2 && (
+            <small className="waiting">{t(`共 ${bmadActions.length} 项 BMAD 待办`, `${bmadActions.length} pending BMAD tasks`)}</small>
+          )}
+          {bmadActions.length > 0 && (
+            <div className="bmad-inbox" aria-live="polite">
+              {bmadActions.map(action => (
+                <button key={action.roomId} type="button" onClick={action.open}
+                  title={action.roomName + ' · BMAD · ' + action.label}>
+                  <TaskBubble />
+                  <span className="clip">BMAD · {action.label}<span>{action.roomName}</span></span>
+                  <ChevronRight size={15} />
+                </button>
+              ))}
+            </div>
+          )}
           {next && (
             <button className="dm-inbox" onClick={() => openChat(next.id)}
               title={memberLabel(next, t, t('查看私聊', 'Open chat'))}>
@@ -496,27 +553,29 @@ function Office({
               <ChevronRight size={15} />
             </button>
           )}
-          <div className="identity">
-            <Portrait role={selected.role} />
-            <div className="clip">
-              <b className="clip" title={selected.name + ' · ' + selected.role}>{selected.name} · {selected.role}</b>
-              <small className={selected.mood + ' clip'} title={currentRoom?.name}>
-                {speaking ? speakingText : currentRoom && selected.mood === 'idle'
-                  ? t('参会中', 'In meeting') : moodText(selected.mood, t)}
-                {currentRoom && ' · ' + currentRoom.name}
-              </small>
+          {selected && <>
+            <div className="identity">
+              <Portrait role={selected.role} />
+              <div className="clip">
+                <b className="clip" title={selected.name + ' · ' + selected.role}>{selected.name} · {selected.role}</b>
+                <small className={selected.mood + ' clip'} title={currentRoom?.name}>
+                  {speaking ? speakingText : currentRoom && selected.mood === 'idle'
+                    ? t('参会中', 'In meeting') : moodText(selected.mood, t)}
+                  {currentRoom && ' · ' + currentRoom.name}
+                </small>
+              </div>
             </div>
-          </div>
-          <div className="line">
-            <button onClick={() => pick(selected)}>
-              <Heart size={15} color="#ff9d9e" />
-              {t('摸摸头', 'Pat')}
-            </button>
-            <button className="primary" onClick={() => openChat(selected.id)}>
-              <MessageCircle size={15} />
-              {t('去私聊', 'Chat')}
-            </button>
-          </div>
+            <div className="line">
+              <button onClick={() => pick(selected)}>
+                <Heart size={15} color="#ff9d9e" />
+                {t('摸摸头', 'Pat')}
+              </button>
+              <button className="primary" onClick={() => openChat(selected.id)}>
+                <MessageCircle size={15} />
+                {t('去私聊', 'Chat')}
+              </button>
+            </div>
+          </>}
         </div>
       )}
     </Frame>

@@ -1,4 +1,5 @@
 import type { Mood } from '@airoom/roomies-ui';
+import type { OfficeMeeting } from './officeMeetings';
 
 export type Member = { id: string; name: string; role: string; mood: Mood; groupId?: string | null; unread?: number };
 
@@ -54,7 +55,6 @@ export function windowTime(now: Date) {
   return { phase, progress } as const;
 }
 
-export type Meeting = { name: string; memberIds: string[]; speakerIds: string[] };
 export const seatColumns = [22, 88];
 export const seatRows = [50, 95, 140, 185];
 const rowHeight = 45;
@@ -84,7 +84,7 @@ function meetingPosition(index: number, count: number) {
   return { x, y: baseHeight + row * rowHeight };
 }
 
-export function meetingLayout(team: Member[], meetings: (Meeting | null)[]) {
+export function meetingLayout(team: Member[], meetings: (OfficeMeeting | null)[]) {
   const available = new Map(team.map(member => [member.id, member]));
   const away = new Set<string>();
   const rooms = [0, 1].map(index => {

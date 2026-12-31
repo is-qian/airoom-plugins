@@ -104,6 +104,8 @@ type PanelProps = {
 
 像素办公室根据 `activity` 的项目员工、分组、未读私聊与活动事件自行安排会议座位，使用 `activity.openChat(id)` 打开私聊。[独立桌宠](../extensions/desktop-pet/README_zh.md)根据已加载项目的工作状态和未读计数计算心情和提醒。收起侧栏后保留组件以同步悬浮窗。
 
+可选的 `activity.bmadActions` 列出当前项目需要人工处理的群聊任务。用 `roomId` 匹配会议室，`roomName` 和 `label` 用于展示。`open()` 打开对应任务，不会自动确认。旧宿主可能仅提供跨项目总数 `tasks`。
+
 ### 桌宠 query 接口
 
 仅本机桌面端发送控制请求。浏览器和 SSH 客户端使用面板模式。桌宠支持以下操作。
